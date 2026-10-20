@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -139,6 +140,41 @@ int poll(std::span<PollFd> fds, int64_t timeout_ns);
 
 // Writes 8-bit RGB pixels (rows top to bottom) as a PNG. Returns -errno.
 int write_png(const std::string& path, int width, int height, std::span<const uint8_t> rgb);
+
+// ---- display --------------------------------------------------------------
+//
+// Guest windows shown as host windows. Updates come from the emulation
+// thread; input callbacks run on the UI thread (receivers hop threads).
+
+struct WindowUpdate {
+    int x = 0, y = 0, width = 0, height = 0;    // guest display coordinates, top-left origin
+    int level = 0;
+    bool visible = false;
+    bool has_frame = false;                     // a new frame: xRGB bytes, `rowbytes` per row
+    std::vector<uint8_t> frame;
+    uint32_t rowbytes = 0;
+    int restack = 0;                            // 1: to the front, -1: to the back
+};
+
+class Display {
+public:
+    virtual ~Display() = default;
+    // Thread-safe.
+    virtual void update(uint32_t id, WindowUpdate u) = 0;
+    virtual void close(uint32_t id) = 0;
+
+    // Input in guest display coordinates. etype is a CGEventType (1 down,
+    // 2 up, 5 moved, 6 dragged); flags are CGEventFlags.
+    std::function<void(int etype, double gx, double gy, int clicks, uint32_t flags)> on_mouse;
+    std::function<void(int keycode, uint32_t ch, bool down, uint32_t flags)> on_key;
+
+    // Runs the host UI on this thread (the main thread) while `work` runs on
+    // another; returns work's result once it finishes.
+    virtual int run(std::function<int()> work) = 0;
+};
+
+// The host's display, or nullptr when this host has none.
+std::unique_ptr<Display> create_display();
 
 // ---- process --------------------------------------------------------------
 

@@ -1,0 +1,230 @@
+// Live host windows on macOS (Cocoa).
+//
+// Each guest window on screen gets a borderless NSWindow (the guest draws
+// its own Aqua frame). Every flush hands the backing store to the window's
+// layer as a CGImage: guest pixels are big-endian xRGB words, which
+// CoreGraphics takes as they are. Mouse and key events go back through the
+// Display callbacks.
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+
+#include <atomic>
+#include <map>
+#include <mutex>
+#include <set>
+#include <thread>
+
+#include "host/host.h"
+
+namespace champagne::host {
+class MacDisplay;
+}
+
+static champagne::host::MacDisplay* g_display = nullptr;
+static const CGFloat kOriginX = 80, kOriginY = 60;  // the guest display's top-left on the host screen
+
+namespace champagne::host {
+
+class MacDisplay final : public Display {
+public:
+    void update(uint32_t id, WindowUpdate u) override {
+        std::lock_guard g(mutex_);
+        auto& p = pending_[id];
+        bool had_frame = p.has_frame;
+        std::vector<uint8_t> old_frame;
+        uint32_t old_rowbytes = p.rowbytes;
+        if (had_frame && !u.has_frame) old_frame = std::move(p.frame);
+        int restack = u.restack ? u.restack : p.restack;
+        p = std::move(u);
+        p.restack = restack;
+        if (had_frame && !p.has_frame) {
+            p.has_frame = true;
+            p.frame = std::move(old_frame);
+            p.rowbytes = old_rowbytes;
+        }
+        closed_.erase(id);
+    }
+
+    void close(uint32_t id) override {
+        std::lock_guard g(mutex_);
+        pending_.erase(id);
+        closed_.insert(id);
+    }
+
+    int run(std::function<int()> work) override;
+
+    void tick();
+    std::pair<double, double> global_point();
+
+private:
+    std::mutex mutex_;
+    std::map<uint32_t, WindowUpdate> pending_;
+    std::set<uint32_t> closed_;
+    std::map<uint32_t, NSWindow*> windows_;
+    std::atomic<bool> done_{false};
+    bool activated_ = false;
+};
+
+}  // namespace champagne::host
+
+using champagne::host::MacDisplay;
+
+@interface ChampagneView : NSView
+@end
+
+@implementation ChampagneView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
+- (void)mouse:(int)etype event:(NSEvent*)e {
+    if (!g_display || !g_display->on_mouse) return;
+    auto [gx, gy] = g_display->global_point();
+    int clicks = (int)MAX(1, e.clickCount);
+    uint32_t flags = 0x100 | ((uint32_t)e.modifierFlags & 0xFF0000);
+    g_display->on_mouse(etype, gx, gy, clicks, flags);
+}
+- (void)mouseDown:(NSEvent*)e { [self mouse:1 event:e]; }
+- (void)mouseUp:(NSEvent*)e { [self mouse:2 event:e]; }
+- (void)mouseDragged:(NSEvent*)e { [self mouse:6 event:e]; }
+- (void)mouseMoved:(NSEvent*)e { [self mouse:5 event:e]; }
+- (void)key:(BOOL)down event:(NSEvent*)e {
+    if (!g_display || !g_display->on_key) return;
+    NSString* chars = e.charactersIgnoringModifiers;
+    uint32_t c = chars.length ? [chars characterAtIndex:0] : 0;
+    uint32_t flags = 0x100 | ((uint32_t)e.modifierFlags & 0xFF0000);
+    g_display->on_key(e.keyCode, c, down, flags);
+}
+- (void)keyDown:(NSEvent*)e { [self key:YES event:e]; }
+- (void)keyUp:(NSEvent*)e { [self key:NO event:e]; }
+@end
+
+@interface ChampagneWindow : NSWindow
+@end
+
+@implementation ChampagneWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
+@end
+
+@interface ChampagneTicker : NSObject
+@end
+
+@implementation ChampagneTicker
+- (void)tick:(NSTimer*)t {
+    if (g_display) g_display->tick();
+}
+@end
+
+namespace champagne::host {
+
+namespace {
+
+CGFloat screen_top() { return NSScreen.mainScreen.frame.size.height; }
+
+NSRect host_rect(int x, int y, int w, int h) {
+    return NSMakeRect(kOriginX + x, screen_top() - kOriginY - y - h, w, h);
+}
+
+}  // namespace
+
+std::pair<double, double> MacDisplay::global_point() {
+    NSPoint m = NSEvent.mouseLocation;
+    return {m.x - kOriginX, screen_top() - m.y - kOriginY};
+}
+
+void MacDisplay::tick() {
+    std::map<uint32_t, WindowUpdate> pending;
+    std::set<uint32_t> closed;
+    {
+        std::lock_guard g(mutex_);
+        pending.swap(pending_);
+        closed.swap(closed_);
+    }
+    for (uint32_t wid : closed) {
+        auto it = windows_.find(wid);
+        if (it == windows_.end()) continue;
+        [it->second orderOut:nil];
+        windows_.erase(it);
+    }
+    for (auto& [wid, p] : pending) {
+        if (p.width <= 1 || p.height <= 1) continue;
+        NSWindow* win = nil;
+        auto it = windows_.find(wid);
+        if (it != windows_.end()) {
+            win = it->second;
+        } else {
+            if (!p.has_frame) continue;                 // nothing to show yet
+            win = [[ChampagneWindow alloc] initWithContentRect:host_rect(p.x, p.y, p.width, p.height)
+                                                     styleMask:NSWindowStyleMaskBorderless
+                                                       backing:NSBackingStoreBuffered
+                                                         defer:NO];
+            ChampagneView* view = [[ChampagneView alloc] initWithFrame:NSMakeRect(0, 0, p.width, p.height)];
+            view.wantsLayer = YES;
+            win.contentView = view;
+            win.acceptsMouseMovedEvents = YES;
+            win.hasShadow = YES;
+            win.opaque = NO;
+            win.releasedWhenClosed = NO;
+            windows_[wid] = win;
+        }
+        [win setFrame:host_rect(p.x, p.y, p.width, p.height) display:NO];
+        // menus and floating panels float; the guest menu bar hides with the app
+        win.level = (p.level < 24 || p.level >= 100) ? p.level : 3;
+        win.hidesOnDeactivate = p.level >= 3;
+        if (p.has_frame && !p.frame.empty()) {
+            CFDataRef data = CFDataCreate(nullptr, p.frame.data(), CFIndex(p.frame.size()));
+            CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGImageRef img = CGImageCreate(size_t(p.width), size_t(p.height), 8, 32, p.rowbytes, cs,
+                                           CGBitmapInfo(kCGImageAlphaNoneSkipFirst) | CGBitmapInfo(kCGBitmapByteOrder32Big), provider, nullptr,
+                                           false, kCGRenderingIntentDefault);
+            win.contentView.layer.contents = (__bridge id)img;
+            CGImageRelease(img);
+            CGColorSpaceRelease(cs);
+            CGDataProviderRelease(provider);
+            CFRelease(data);
+        }
+        if (p.visible && !win.visible) {
+            if (!activated_) {
+                // like any launched app, come to the front with the first window
+                activated_ = true;
+                [NSApp activateIgnoringOtherApps:YES];
+            }
+            [win orderFront:nil];
+        } else if (!p.visible && win.visible) {
+            [win orderOut:nil];
+        }
+        if (p.visible && p.restack > 0) [win orderFront:nil];
+        else if (p.visible && p.restack < 0) [win orderBack:nil];
+    }
+    if (done_) {
+        [NSApp stop:nil];
+        NSEvent* e = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+                                       timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+        [NSApp postEvent:e atStart:YES];
+    }
+}
+
+int MacDisplay::run(std::function<int()> work) {
+    @autoreleasepool {
+        g_display = this;
+        NSApplication* app = NSApplication.sharedApplication;
+        app.activationPolicy = NSApplicationActivationPolicyRegular;
+        std::atomic<int> code{0};
+        std::thread worker([&] {
+            code = work();
+            done_ = true;
+        });
+        ChampagneTicker* ticker = [ChampagneTicker new];
+        [NSTimer scheduledTimerWithTimeInterval:1.0 / 60 target:ticker selector:@selector(tick:) userInfo:nil repeats:YES];
+        [app activateIgnoringOtherApps:YES];
+        [app run];
+        worker.join();
+        g_display = nullptr;
+        return code;
+    }
+}
+
+std::unique_ptr<Display> create_display() { return std::make_unique<MacDisplay>(); }
+
+}  // namespace champagne::host

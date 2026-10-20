@@ -1,0 +1,53 @@
+#include "services/windowserver/compositor/host_sink.h"
+
+namespace champagne::services::ws {
+
+HostSink::HostSink(kernel::Kernel& k, WindowServer& ws, host::Display& display) : ws_(ws), display_(display) {
+    display_.on_mouse = [this](int etype, double gx, double gy, int clicks, uint32_t flags) {
+        std::lock_guard g(mutex_);
+        inbox_.push_back([this, etype, gx, gy, clicks, flags] { ws_.mouse_input(etype, gx, gy, clicks, flags); });
+    };
+    display_.on_key = [this](int keycode, uint32_t ch, bool down, uint32_t flags) {
+        std::lock_guard g(mutex_);
+        inbox_.push_back([this, keycode, ch, down, flags] { ws_.key_input(keycode, ch, down, flags); });
+    };
+    k.add_poller([this] {
+        std::vector<std::function<void()>> todo;
+        {
+            std::lock_guard g(mutex_);
+            todo.swap(inbox_);
+        }
+        for (auto& f : todo) f();
+        return true;                    // a live session never exits for being idle
+    });
+}
+
+host::WindowUpdate HostSink::geometry(const Window& w) const {
+    host::WindowUpdate u;
+    u.x = w.x0;
+    u.y = w.y0;
+    u.width = w.width();
+    u.height = w.height();
+    u.level = w.level;
+    u.visible = w.ordered;
+    return u;
+}
+
+void HostSink::send(const Window& w, bool with_frame, int restack) {
+    host::WindowUpdate u = geometry(w);
+    u.restack = restack;
+    if (with_frame && w.pixels && w.width() > 1 && w.height() > 1) {
+        u.has_frame = true;
+        u.frame = ws_.frame_xrgb(w);
+        u.rowbytes = w.rowbytes;
+    }
+    display_.update(w.wid, std::move(u));
+}
+
+void HostSink::flushed(const Window& w) { send(w, true); }
+void HostSink::ordered(const Window& w) { send(w, w.flushes > 0); }
+void HostSink::moved(const Window& w) { send(w, false); }
+void HostSink::restacked(const Window& w, bool front) { send(w, false, front ? 1 : -1); }
+void HostSink::closed(const Window& w) { display_.close(w.wid); }
+
+}  // namespace champagne::services::ws

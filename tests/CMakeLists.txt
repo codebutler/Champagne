@@ -1,8 +1,16 @@
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
 add_executable(champagne_unit_tests
     unit/main.cpp
     unit/test_macho.cpp
+    unit/test_plist.cpp
+    unit/test_vm.cpp
 )
-target_link_libraries(champagne_unit_tests PRIVATE champagne_core champagne_host)
-target_compile_definitions(champagne_unit_tests PRIVATE CHAMPAGNE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(champagne_unit_tests PRIVATE champagne_kernel champagne_cpu champagne_host champagne_core)
 add_test(NAME unit COMMAND champagne_unit_tests)
-add_test(NAME layers COMMAND python3 ${PROJECT_SOURCE_DIR}/tools/check_layers.py ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME layers COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/check_layers.py ${PROJECT_SOURCE_DIR}/src)
+
+# These need CHAMPAGNE_ROOT in the environment and are skipped without it.
+add_test(NAME guest COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/guest/run_guest_tests.py $<TARGET_FILE:champagne>)
+add_test(NAME gui_textedit COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_textedit_test.py $<TARGET_FILE:champagne>)
+set_tests_properties(guest gui_textedit PROPERTIES SKIP_RETURN_CODE 77)

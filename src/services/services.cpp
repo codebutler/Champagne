@@ -21,6 +21,10 @@ Services::Services(kernel::Kernel& k, const Options& o) {
             return false;
         });
     }
+    if (o.display) {
+        live = std::make_unique<ws::HostSink>(k, *windowserver, *o.display);
+        windowserver->add_sink(live.get());
+    }
 }
 
 Services::~Services() = default;

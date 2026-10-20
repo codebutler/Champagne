@@ -8,4 +8,5 @@ champagne_layer(services SOURCES
     windowserver/events.cpp
     windowserver/input.cpp
     windowserver/compositor/png_sink.cpp
+    windowserver/compositor/host_sink.cpp
     DEPS champagne_kernel champagne_host champagne_core)

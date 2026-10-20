@@ -126,24 +126,36 @@ int main(int argc, char** argv) {
         std::format("__CF_USER_TEXT_ENCODING={:#x}:0:0", cfg.uid),
     };
     prepare_overlay(cfg.root, cfg.overlay, cfg.uid, cfg.user, cfg.home);
-    (void)window;
 
-    uint64_t t0 = host::monotonic_ns();
-    int code;
-    try {
-        kernel::Kernel k(cfg, cpu::create_backend());
-        services::Options so;
-        so.screenshot = screenshot;
-        services::Services svc(k, so);
-        kernel::SpawnOptions o;
-        o.uid = cfg.uid;
-        k.spawn(program, args, env, o);
-        code = k.run();
-        svc.finish();
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "champagne: %s\n", e.what());
-        return 1;
+    std::unique_ptr<host::Display> display;
+    if (window) {
+        display = host::create_display();
+        if (!display) {
+            std::fprintf(stderr, "champagne: --window: this host has no display support yet\n");
+            return 2;
+        }
     }
+    uint64_t t0 = host::monotonic_ns();
+    auto session = [&]() -> int {
+        try {
+            kernel::Kernel k(cfg, cpu::create_backend());
+            services::Options so;
+            so.screenshot = screenshot;
+            so.display = display.get();
+            services::Services svc(k, so);
+            kernel::SpawnOptions o;
+            o.uid = cfg.uid;
+            k.spawn(program, args, env, o);
+            int c = k.run();
+            svc.finish();
+            return c;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "champagne: %s\n", e.what());
+            return 1;
+        }
+    };
+    // With live windows the host UI owns the main thread and the kernel runs on another.
+    int code = display ? display->run(session) : session();
     std::fflush(stdout);
     std::fprintf(stderr, "[champagne] exit %d after %.2fs\n", code, double(host::monotonic_ns() - t0) / 1e9);
     return code;

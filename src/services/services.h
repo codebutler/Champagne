@@ -7,6 +7,7 @@
 #include "services/asl/asl.h"
 #include "services/launchd/bootstrap.h"
 #include "services/securityd/securityd.h"
+#include "services/windowserver/compositor/host_sink.h"
 #include "services/windowserver/compositor/png_sink.h"
 #include "services/windowserver/windowserver.h"
 
@@ -14,6 +15,7 @@ namespace champagne::services {
 
 struct Options {
     std::string screenshot;         // PNG path, or empty
+    host::Display* display = nullptr;   // live host windows, or none
 };
 
 class Services {
@@ -28,6 +30,7 @@ public:
     std::unique_ptr<Logger> logger;
     std::unique_ptr<ws::WindowServer> windowserver;
     std::unique_ptr<ws::PngSink> png;
+    std::unique_ptr<ws::HostSink> live;
 };
 
 }  // namespace champagne::services
