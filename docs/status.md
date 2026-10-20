@@ -21,7 +21,7 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
 | TextEdit | works (reference screenshot test) |
 | Stickies, Font Book, Dictionary, Calculator | their windows draw (smoke test `gui_apps`) |
 | Calculator | works: draws and calculates (`12+30=` gives 42), through the `appkit-no-layer-backing` override; its layer-backed view would need Core Animation over OpenGL ([layer-backed-views.md](layer-backed-views.md)) |
-| Preview | starts, shows no window (normal without a document) |
+| Preview | starts with only its menu bar (normal without a document); File > Open... shows the open panel (test `gui_open_panel`) |
 
 **The CoreImage crash (fixed).** Calculator, Font Book and Dictionary used to
 crash in `QuartzCore\`_fe_fragment_render_quad` (the prototype too). CoreImage
@@ -56,10 +56,19 @@ match what the emulated CPU reports through `cpuid`.
   `vfork` is a `fork`. `execve` (with `#!` scripts) and `posix_spawn` work;
   `posix_spawn` ignores file actions and attributes.
 * **Sockets are a stub.** `AF_UNIX` to syslog is accepted; `socketpair` is a
-  host pair; everything else is refused.
+  host pair (read, write, `sendto`/`recvfrom`, `recvmsg`); everything else is
+  refused.
+* **IOKit is a registry without drivers** (`src/services/iokit`): the root,
+  the platform expert, IOResources and the power root domain. Lookups,
+  matching (by class and name), properties, iterators and notification
+  registration work; user-client methods answer `kIOReturnUnsupported` and
+  notifications never fire. No framebuffer or HID services.
+* **No file-system change notifications** (FSEvents, `EVFILT_VNODE`). Open
+  and save panels poll their directories and fontd rescans the font folders,
+  so a session with a panel open uses about half a core and never goes idle.
 * **Services nobody answers** (clients tolerate it): DirectoryService,
   notifyd, configd, distnoted, DiskArbitration, FSEvents, the pasteboard,
-  mds, the Dock, `tsm.uiserver`, IOKit.
+  mds, the Dock, `tsm.uiserver`.
 * **`confstr(_CS_DARWIN_USER_CACHE_DIR)` fails** (needs the membership
   service and `dirhelper`).
 * **psynch condition variables** use pending-wakeup counts (rare spurious

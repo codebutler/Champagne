@@ -30,6 +30,7 @@ enum Cat : uint32_t {
     Cpu = 1u << 16,     // CPU backend
     Mach = 1u << 17,    // Mach traps
     Hle = 1u << 18,     // guest-function overrides applied
+    IoKit = 1u << 19,   // IOKit requests
 };
 
 bool enabled(Cat c);

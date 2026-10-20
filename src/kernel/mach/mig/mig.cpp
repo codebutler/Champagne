@@ -596,6 +596,10 @@ std::optional<KMsg> host_statistics(Ctx& c) {
 
 std::optional<KMsg> null_port(Ctx& c) { return mig_reply_complex(c.req, {port_desc(nullptr, MACH_MSG_TYPE_PORT_SEND)}); }
 
+std::optional<KMsg> host_get_io_master(Ctx& c) {
+    return mig_reply_complex(c.req, {port_desc(c.task.kernel().io_master_port(), MACH_MSG_TYPE_PORT_SEND)});
+}
+
 std::optional<KMsg> clock_get_time(Ctx& c) {
     uint64_t ns = c.task.kernel().now();
     Writer w;
@@ -687,7 +691,7 @@ const std::unordered_map<int32_t, std::pair<const char*, Handler>>& handlers() {
         {200, {"host_info", host_info}},
         {201, {"host_kernel_version", host_kernel_version}},
         {202, {"host_page_size", host_page_size}},
-        {205, {"host_get_io_master", null_port}},
+        {205, {"host_get_io_master", host_get_io_master}},
         {206, {"host_get_clock_service", host_get_clock_service}},
         {216, {"host_statistics", host_statistics}},
         {217, {"host_request_notification", just_ok}},

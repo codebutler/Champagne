@@ -1,6 +1,6 @@
 // Sockets: a stub. AF_UNIX connections to syslog are accepted and their
-// messages printed; socketpair is a host socket pair; everything else is
-// refused.
+// messages printed; socketpair is a host socket pair (recvfrom and recvmsg
+// read it, in files.cpp); everything else is refused.
 #include <cstdio>
 #include <regex>
 
@@ -105,7 +105,7 @@ void add_socket_calls(Registry& r) {
     r["sendto"] = sys_sendto;
     r["sendmsg"] = sys_sendmsg;
     r["setsockopt"] = r["shutdown"] = zero;
-    for (const char* n : {"getsockname", "getpeername", "bind", "listen", "accept", "recvfrom", "recvmsg"})
+    for (const char* n : {"getsockname", "getpeername", "bind", "listen", "accept"})
         r[n] = nosys;
 }
 

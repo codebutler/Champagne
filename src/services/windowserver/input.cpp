@@ -181,12 +181,14 @@ void WindowServer::click(double gx, double gy) {
 
 // CHAMPAGNE_INPUT: "click X,Y; drag X,Y,X2,Y2; type text; key N; wait S".
 // Coordinates are local to the largest window (global with gclick/gdrag).
-// Starts 2 s after a document-sized window has drawn.
+// Starts 2 s after a document-sized window has drawn, or 6 s after any
+// window has (apps such as Preview open with only the menu bar).
 void WindowServer::start_input_script(const std::string& script) {
     struct State {
         std::vector<std::string> steps;
         size_t i = 0;
         uint64_t next = 0;
+        uint64_t first_window = 0;
     };
     auto st = std::make_shared<State>();
     std::stringstream ss(script);
@@ -200,18 +202,26 @@ void WindowServer::start_input_script(const std::string& script) {
         bool pending = st->i < st->steps.size() || now < st->next;
         if (st->i >= st->steps.size()) return pending;
         Window* doc = nullptr;
-        for (auto& [id, w] : windows_)
-            if (w->flushes && w->ordered && std::min(w->width(), w->height()) > 100 &&
+        bool any = false;
+        for (auto& [id, w] : windows_) {
+            if (!w->flushes || !w->ordered) continue;
+            any = true;
+            if (std::min(w->width(), w->height()) > 100 &&
                 (!doc || w->width() * w->height() > doc->width() * doc->height()))
                 doc = w.get();
-        if (!doc) return pending;
-        if (!st->next) st->next = now + 2'000'000'000;
+        }
+        if (any && !st->first_window) st->first_window = now;
+        if (!st->next) {
+            if (doc) st->next = now + 2'000'000'000;
+            else if (st->first_window && now - st->first_window > 6'000'000'000) st->next = now;
+            else return pending;
+        }
         if (now < st->next) return pending;
         std::string step = st->steps[st->i++];
         size_t sp = step.find(' ');
         std::string cmd = step.substr(0, sp), arg = sp == std::string::npos ? "" : step.substr(sp + 1);
         bool global = !cmd.empty() && cmd[0] == 'g';
-        double ox = global ? 0 : doc->x0, oy = global ? 0 : doc->y0;
+        double ox = global || !doc ? 0 : doc->x0, oy = global || !doc ? 0 : doc->y0;
         std::vector<double> nums;
         {
             std::stringstream ns(arg);

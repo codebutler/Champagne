@@ -88,6 +88,9 @@ public:
     // ---- ports ----------------------------------------------------------------
     mach::PortRef bootstrap_port() const { return bootstrap_; }
     void set_bootstrap_port(mach::PortRef p) { bootstrap_ = std::move(p); }
+    // IOKit's master port (host_get_io_master), served by the IOKit service.
+    mach::PortRef io_master_port() const { return io_master_; }
+    void set_io_master_port(mach::PortRef p) { io_master_ = std::move(p); }
     mach::PortRef host_port() const { return host_port_; }
     mach::PortRef clock_port() const { return clock_port_; }
 
@@ -157,7 +160,7 @@ private:
     int next_pid_ = 100;
     uint64_t next_tid_ = 1;
 
-    mach::PortRef bootstrap_, host_port_, clock_port_;
+    mach::PortRef bootstrap_, host_port_, clock_port_, io_master_;
     std::shared_ptr<vm::MemObject> commpage_;
     std::map<std::string, std::shared_ptr<Shm>> shm_;
 

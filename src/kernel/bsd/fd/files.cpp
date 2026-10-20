@@ -136,6 +136,54 @@ int64_t sys_read(Sys& s) {
     });
 }
 
+// recvfrom/recvmsg: only socketpairs (host sockets) carry data here. The
+// sender is unnamed; MSG_DONTWAIT doesn't block.
+constexpr uint32_t kMSG_DONTWAIT = 0x80;
+
+std::vector<iovec64> read_iov(Sys& s, uint64_t iov, uint32_t cnt);
+
+int64_t recv_host(Sys& s, const FileRef& f, uint64_t n, uint32_t flags,
+                  std::function<void(GuestMemory&, const uint8_t*, size_t)> deliver) {
+    if (f->host_fd < 0) throw Errno{kENOTCONN};
+    if ((flags & kMSG_DONTWAIT) && !host_ready(f->host_fd, false)) throw Errno{kEAGAIN};
+    int fd = f->host_fd;
+    return io_or_park(s, f, false, [fd, n, deliver](GuestMemory& m) -> int64_t {
+        std::vector<uint8_t> tmp(n);
+        int64_t r = host::fs::read(fd, tmp.data(), n);
+        if (r >= 0) deliver(m, tmp.data(), size_t(r));
+        return r;
+    });
+}
+
+int64_t sys_recvfrom(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    uint64_t buf = s.a[1], fromlen = s.a[5];
+    return recv_host(s, f, s.a[2], s.uarg(3), [buf, fromlen](GuestMemory& m, const uint8_t* d, size_t n) {
+        m.write(buf, d, n);
+        if (fromlen) m.w32(fromlen, 0);
+    });
+}
+
+int64_t sys_recvmsg(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    // struct msghdr: name, namelen @8, iov @16, iovlen @24, control @32, controllen @40, flags @44
+    uint64_t hdr = s.a[1];
+    auto iov = read_iov(s, s.mem.r64(hdr + 16), s.mem.r32(hdr + 24));
+    uint64_t total = 0;
+    for (auto& v : iov) total += v.len;
+    return recv_host(s, f, total, s.uarg(2), [hdr, iov](GuestMemory& m, const uint8_t* d, size_t n) {
+        for (auto& v : iov) {
+            size_t k = std::min<size_t>(n, v.len);
+            m.write(v.base, d, k);
+            d += k;
+            n -= k;
+        }
+        m.w32(hdr + 8, 0);
+        m.w32(hdr + 40, 0);
+        m.w32(hdr + 44, 0);
+    });
+}
+
 int64_t sys_pread(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
     std::vector<uint8_t> tmp(s.a[2]);
@@ -754,6 +802,8 @@ void add_file_calls(Registry& r) {
     r["open_extended"] = sys_open_extended;
     r["close"] = sys_close;
     r["read"] = sys_read;
+    r["recvfrom"] = sys_recvfrom;
+    r["recvmsg"] = sys_recvmsg;
     r["pread"] = sys_pread;
     r["write"] = sys_write;
     r["pwrite"] = sys_pwrite;

@@ -70,7 +70,7 @@ build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEd
 |---|---|
 | `CHAMPAGNE_LOG` | comma-separated categories: `sys` (with `CHAMPAGNE_TRACE=1`: every syscall), `msg`, `mig`, `asl`, `boot`, `task`, `thread`, `ws`, `wsall`, `file`, `vm`, `attr`, `sock`, `sysctl`, `securityd`, `sched`, `all` |
 | `CHAMPAGNE_DAEMONS` | launchd jobs allowed to start (default: coreservicesd, fontd, FontWorker) |
-| `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2`; starts 2 s after a document-sized window draws |
+| `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2` (coordinates in the largest window; `gclick`, `gdrag`, `gmove` take screen coordinates); starts 2 s after a document-sized window draws, or 6 s after any window does |
 | `CHAMPAGNE_SLICE`, `CHAMPAGNE_STALL` | time slice (20 ms) and stall-breaker threshold (200 ms) |
 | `CHAMPAGNE_HLE` | guest-function overrides: `off`, or `-name,...` to disable some (see docs/architecture.md) |
 | `CHAMPAGNE_BREAK` | debugging: `_symbol,_symbol+0x2a,...` prints registers and a backtrace when guest code gets there |

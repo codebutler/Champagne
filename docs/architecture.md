@@ -41,7 +41,7 @@ Headers live next to their sources and are included from `src/`
 | `src/kernel/exec` | mapping the executable and dyld, the initial stack |
 | `src/kernel/mach` | ports, name spaces, `mach_msg`, traps, semaphores, kernel MIG servers |
 | `src/kernel/bsd` | system calls: processes, files, memory, threads, kqueue, sockets, sysctl, the VFS |
-| `src/services` | launchd's bootstrap, securityd, ASL, the WindowServer and its compositor |
+| `src/services` | launchd's bootstrap, securityd, ASL, IOKit (the master port and a small registry), the WindowServer and its compositor |
 | `src/gen` | generated tables (syscalls, CGS routines, commpage, Blowfish); see `tools/codegen` |
 
 ## Execution

@@ -52,11 +52,11 @@ frameworks.
    PNG sink, host windows). The request layouts are in
    `tools/research/cgs/layouts.json`. `FlushSurface` 29299 carries an
    out-of-line buffer, possibly how a software renderer presents.
-2. **A minimal IOKit service.** Enough for a framebuffer service per display
-   (`ServiceForDisplayNumber`), the properties `CVDisplayLink` reads, and
-   display notifications. Other gaps want IOKit too: coreservicesd's "could
-   not get iokit object for disk0s2", Dictionary's "IORegisterForSystemPower
-   failed".
+2. **IOKit framebuffer services.** The IOKit service exists now
+   (`src/services/iokit`, a registry without drivers). It needs a framebuffer
+   service per display (`ServiceForDisplayNumber`), the properties
+   `CVDisplayLink` reads, and display notifications. coreservicesd's "could
+   not get iokit object for disk0s2" wants a disk in the registry too.
 3. **OpenGL through the guest's own software renderer.** 10.6 ships Apple's
    software OpenGL renderer (`OpenGL.framework/Resources/GLRendererFloat.bundle`,
    driven by `GLEngine.bundle`). CGL must be able to choose it when no
