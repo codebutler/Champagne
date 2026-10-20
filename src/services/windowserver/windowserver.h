@@ -1,0 +1,158 @@
+// A host-side WindowServer for Snow Leopard's (10.6, x86-64) CoreGraphics
+// clients. The protocol is in docs/protocols/cgs-protocol-10.6.md: message
+// bodies, shared records and regions are little-endian; only the CGEvent
+// payload inside event datagrams stays big-endian.
+//
+// Bulk data lives in "shmem" regions the client maps with MapShmem: shared
+// memory objects mapped into the guest task, so the host reads window pixels
+// directly. Windows use depth 4 (memory bytes x,R,G,B), which 10.6 clients
+// still accept.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "services/service.h"
+
+namespace champagne::kernel::vm {
+class MemObject;
+}
+
+namespace champagne::services::ws {
+
+constexpr int kDisplayWidth = 1024, kDisplayHeight = 768;
+
+class Shmem {
+public:
+    Shmem(uint32_t id, size_t size);
+    uint32_t id() const { return id_; }
+    size_t size() const { return size_; }
+    uint8_t* data() const;
+    const std::shared_ptr<kernel::vm::MemObject>& object() const { return obj_; }
+    // Maps into a task (once per task); returns the guest address.
+    uint64_t map_into(kernel::Task& t);
+
+    void le32(size_t off, std::initializer_list<uint32_t> v);
+    void lef(size_t off, std::initializer_list<float> v);
+    uint32_t rd32(size_t off) const;
+    void put(size_t off, const void* d, size_t n);
+
+private:
+    uint32_t id_;
+    size_t size_;
+    std::shared_ptr<kernel::vm::MemObject> obj_;
+    std::map<kernel::Task*, uint64_t> maps_;
+};
+
+struct Conn {
+    uint32_t cid = 0;
+    PortRef port, event_port;
+    Shmem* shmem = nullptr;
+    int pid = 0;
+    std::string name;
+    std::vector<uint8_t> stream;
+    bool activated = false;
+};
+
+struct Window {
+    uint32_t wid = 0;
+    Conn* conn = nullptr;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    uint32_t backing_type = 0;
+    int level = 0;
+    bool ordered = false;
+    Shmem *info = nullptr, *lock = nullptr, *backing = nullptr, *guard = nullptr, *pixels = nullptr, *alpha = nullptr;
+    uint32_t rowbytes = 0, alpha_rowbytes = 0;
+    bool has_alpha = false;
+    int flushes = 0;
+    uint32_t seed = 0;
+    int64_t z = 0;
+    std::map<std::string, std::vector<int32_t>> regions;
+    int width() const { return x1 - x0; }
+    int height() const { return y1 - y0; }
+};
+
+// Gets told about changes, to show them (PNG, host windows).
+class Sink {
+public:
+    virtual ~Sink() = default;
+    virtual void flushed(const Window&) {}
+    virtual void ordered(const Window&) {}
+    virtual void moved(const Window&) {}
+    virtual void restacked(const Window&, bool front) {}
+    virtual void closed(const Window&) {}
+};
+
+class WindowServer final : public Service {
+public:
+    explicit WindowServer(kernel::Kernel& k);
+    ~WindowServer() override;
+
+    const std::map<uint32_t, std::unique_ptr<Window>>& windows() const { return windows_; }
+    void add_sink(Sink* s) { sinks_.push_back(s); }
+
+    // The window as opaque xRGB rows (alpha windows over a light backdrop).
+    std::vector<uint8_t> frame_xrgb(const Window& w) const;
+    // The desktop: every ordered-in window with a backing store, by level, as RGB.
+    std::vector<uint8_t> composite_rgb() const;
+
+    // Input from the host (global display coordinates, top-left origin).
+    void mouse_input(int etype, double gx, double gy, int clicks = 1, uint32_t flags = 0x100);
+    void key_input(int keycode, uint32_t ch, bool down, uint32_t flags = 0x100);
+    void key(int keycode, uint32_t ch, bool shift);
+    void click(double gx, double gy);
+
+protected:
+    std::optional<KMsg> handle(KMsg& m) override;
+
+private:
+    Shmem* new_shmem(size_t size);
+    void setup_displays();
+    std::optional<KMsg> generic(KMsg& m);
+    KMsg ok(const KMsg& m, const std::vector<uint8_t>& payload = {});
+    Conn* conn_of(const KMsg& m);
+    Window* window_arg(const KMsg& m, size_t off = 0);
+    kernel::Task* task_of(const KMsg& m);
+
+    std::optional<KMsg> create_window(KMsg& m, uint32_t type, const std::vector<int32_t>& shape, uint32_t options);
+    void fill_window_info(Window& w, bool bump = true);
+    void make_backing(Window& w);
+    void set_ordered(Window& w, bool on, bool front = true);
+    void raise(Window& w, bool front);
+    void reshape(Window* w, const std::vector<int32_t>& region);
+    void move_window(Window& w, int dx, int dy);
+    void flush(Window* w);
+    void activate(Conn& c);
+    void post_event(Conn& c, const std::vector<uint8_t>& payload);
+    Window* window_at(double gx, double gy);
+    Window* key_window_now();
+    void start_input_script(const std::string& script);
+
+    std::map<uint32_t, std::unique_ptr<Shmem>> shmems_;
+    uint32_t next_shmem_ = 0x100;
+    std::map<const kernel::mach::Port*, std::unique_ptr<Conn>> conns_;
+    uint32_t next_cid_ = 0x5003;
+    std::map<uint32_t, std::unique_ptr<Window>> windows_;
+    uint32_t next_wid_ = 0x10;
+    std::vector<Sink*> sinks_;
+    Window *grab_ = nullptr, *key_window_ = nullptr;
+    struct Drag {
+        Window* w;
+        double sx, sy;
+        int ox, oy;
+    };
+    std::optional<Drag> drag_;
+    int64_t ztop_ = 0;
+    uint32_t evnum_ = 0;
+    PortRef death_watch_;
+    Shmem *display_lock_ = nullptr, *display_table_ = nullptr, *event_shmem_ = nullptr, *framebuffer_ = nullptr;
+    std::map<std::pair<int32_t, std::string>, int> seen_;
+    uint64_t started_;
+    bool first_document_ = false;
+};
+
+}  // namespace champagne::services::ws

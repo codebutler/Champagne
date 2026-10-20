@@ -36,6 +36,11 @@ void Scheduler::remove(Thread* t) {
     std::erase(threads_, t);
 }
 
+void Scheduler::detach(Thread& t) {
+    unlink(t);
+    std::erase(threads_, &t);
+}
+
 void Scheduler::unlink(Thread& t) {
     for (WaitQueue* q : t.waiting_on) std::erase(q->waiters_, &t);
     t.waiting_on.clear();
@@ -59,8 +64,8 @@ void Scheduler::block(Thread& t, Wait w) {
 }
 
 void Scheduler::wake(Thread& t, WakeReason why) {
-    if (t.run != Thread::State::Blocked || t.woken) return;
     unlink(t);
+    if (t.run != Thread::State::Blocked || t.woken) return;
     t.woken = true;
     t.wake_reason = why;
 }

@@ -1,0 +1,682 @@
+#include "services/windowserver/windowserver.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <format>
+#include <regex>
+
+#include "core/log.h"
+#include "core/util/bytes.h"
+#include "host/host.h"
+#include "kernel/task.h"
+#include "kernel/thread.h"
+#include "kernel/vm/address_space.h"
+#include "services/windowserver/events.h"
+
+namespace champagne::services::ws {
+
+using namespace champagne::abi;
+using kernel::mach::Descriptor;
+using kernel::mach::mig_reply;
+using kernel::mach::mig_reply_complex;
+using kernel::mach::port_desc;
+using kernel::mach::PortRight;
+
+namespace {
+
+struct CgsRoutine {
+    int32_t id;
+    const char* name;
+    bool simple;
+    uint32_t reply_size;        // 0: no reply, or a variable-size one
+    bool complex;
+    const char* descs;          // p port, o out-of-line memory, P out-of-line ports
+};
+
+constexpr CgsRoutine kCgsRoutines[] = {
+#include "gen/cgs_routines.inc"
+};
+
+constexpr uint32_t kCGMajor = 545, kCGMinor = 0;
+constexpr uint32_t kAllegianceI386 = 0x69333836;    // anything but 'ppc ' means "no byte swapping"
+constexpr int32_t kCGErrorFailure = 1000;
+constexpr uint32_t kDepth = 4;                      // x,R,G,B in memory (0x1004 would be B,G,R,x)
+constexpr uint32_t kDisplayId = 0x04272A40;
+constexpr size_t kPage = 0x1000;
+constexpr size_t SB_VALID = 0x3B4, SB_CURSOR = 0x3B8;     // scoreboard offsets, 10.6
+constexpr size_t INFO_SHAPE = 0x100, INFO_VIS = 0x140;
+
+const CgsRoutine* routine(int32_t id) {
+    auto it = std::lower_bound(std::begin(kCgsRoutines), std::end(kCgsRoutines), id,
+                               [](const CgsRoutine& r, int32_t v) { return r.id < v; });
+    return it != std::end(kCgsRoutines) && it->id == id ? &*it : nullptr;
+}
+
+// A one-rectangle CGS region: bands {y, nWords, x0, x1, ...} ending in 0x7fffffff.
+std::vector<int32_t> rect_region(int x0, int y0, int x1, int y1) {
+    return {INT32_MIN, 2, y0, 4, x0, x1, y1, 2, 0x7FFFFFFF};
+}
+
+void region_bounds(const std::vector<int32_t>& r, int* x0, int* y0, int* x1, int* y1) {
+    std::vector<int32_t> xs, ys;
+    size_t i = 0;
+    while (i + 1 < r.size()) {
+        int32_t y = r[i], n = r[i + 1];
+        if (y == 0x7FFFFFFF || n < 2) break;
+        if (y != INT32_MIN) ys.push_back(y);
+        for (size_t j = i + 2; j < i + size_t(n) && j < r.size(); j++) xs.push_back(r[j]);
+        i += size_t(n);
+    }
+    if (xs.empty() || ys.empty()) {
+        *x0 = *y0 = *x1 = *y1 = 0;
+        return;
+    }
+    *x0 = *std::min_element(xs.begin(), xs.end());
+    *x1 = *std::max_element(xs.begin(), xs.end());
+    *y0 = *std::min_element(ys.begin(), ys.end());
+    *y1 = *std::max_element(ys.begin(), ys.end());
+}
+
+std::vector<uint8_t> mode_description() {
+    std::vector<uint8_t> d(200);
+    const uint32_t a[10] = {0, 3, kDisplayWidth, kDisplayHeight, 4, kDisplayWidth * 4, 32, 8, 3, 60};
+    for (int i = 0; i < 10; i++) store_le32(&d[size_t(4 * i)], a[i]);
+    store_le32(&d[0x28], 72);
+    store_le32(&d[0x2C], 72);
+    const char* enc = "--------RRRRRRRRGGGGGGGGBBBBBBBB";
+    std::memcpy(&d[0x30], enc, 32);
+    const uint32_t b[5] = {1, 0xC8, 60 << 16, 7, 0x1000};
+    for (int i = 0; i < 5; i++) store_le32(&d[0xB4 + size_t(4 * i)], b[i]);
+    return d;
+}
+
+std::vector<int32_t> ints_at(const KMsg& m, size_t off, size_t n) {
+    std::vector<int32_t> v;
+    const uint8_t* a = args(m);
+    size_t sz = args_size(m);
+    for (size_t i = 0; i < n && off + 4 * i + 4 <= sz; i++) v.push_back(int32_t(load_le32(a + off + 4 * i)));
+    return v;
+}
+
+uint32_t u32_at(const KMsg& m, size_t off) {
+    return off + 4 <= args_size(m) ? load_le32(args(m) + off) : 0;
+}
+
+std::vector<int32_t> ool_ints(const KMsg& m) {
+    std::vector<int32_t> v;
+    if (m.descs.empty()) return v;
+    const auto& d = m.descs[0].data;
+    for (size_t i = 0; i + 4 <= d.size(); i += 4) v.push_back(int32_t(load_le32(&d[i])));
+    return v;
+}
+
+// A MIG variable-length string at argument offset `off`: the text, and the offset after it.
+std::pair<std::string, size_t> mig_string(const KMsg& m, size_t off) {
+    uint32_t cnt = u32_at(m, off + 4);
+    const uint8_t* a = args(m);
+    size_t sz = args_size(m);
+    size_t start = off + 8;
+    std::string s = start < sz ? cstring_field(a + start, std::min<size_t>(cnt, sz - start)) : "";
+    return {s, off + 8 + ((cnt + 3) & ~3u)};
+}
+
+// The first CoreGraphics/HIServices/HIToolbox/AppKit frame on the sending thread, for logs.
+std::string caller(kernel::Kernel& k) {
+    kernel::Thread* t = k.current();
+    if (!t) return "?";
+    std::string bt = t->task().backtrace(t->state, 12);
+    static const std::regex re(R"((CoreGraphics|HIServices|HIToolbox|AppKit)`(\S+))");
+    std::smatch m;
+    std::string::const_iterator it = bt.begin();
+    while (std::regex_search(it, bt.cend(), m, re)) {
+        if (m[2].str().find("mach_msg") == std::string::npos) return m[1].str() + "`" + m[2].str();
+        it = m[0].second;
+    }
+    return "?";
+}
+
+}  // namespace
+
+// ---- Shmem ------------------------------------------------------------------------------
+
+Shmem::Shmem(uint32_t id, size_t size) : id_(id), size_(kernel::vm::round_page(size)) {
+    obj_ = kernel::vm::MemObject::shared(size_);
+}
+
+uint8_t* Shmem::data() const { return obj_->data(); }
+
+uint64_t Shmem::map_into(kernel::Task& t) {
+    auto it = maps_.find(&t);
+    if (it != maps_.end()) return it->second;
+    auto a = t.vm().find_free(size_, 0x200000000);
+    if (!a) throw std::bad_alloc();
+    t.vm().map_object(*a, size_, 3, obj_, 0, true);
+    maps_[&t] = *a;
+    return *a;
+}
+
+void Shmem::le32(size_t off, std::initializer_list<uint32_t> v) {
+    for (uint32_t x : v) {
+        store_le32(data() + off, x);
+        off += 4;
+    }
+}
+
+void Shmem::lef(size_t off, std::initializer_list<float> v) {
+    for (float x : v) {
+        uint32_t b;
+        std::memcpy(&b, &x, 4);
+        store_le32(data() + off, b);
+        off += 4;
+    }
+}
+
+uint32_t Shmem::rd32(size_t off) const { return load_le32(data() + off); }
+void Shmem::put(size_t off, const void* d, size_t n) { std::memcpy(data() + off, d, n); }
+
+// ---- the server ----------------------------------------------------------------------
+
+WindowServer::WindowServer(kernel::Kernel& k) : Service(k, "windowserver"), started_(host::monotonic_ns()) {
+    death_watch_ = std::make_shared<kernel::mach::Port>("ws-session");
+    setup_displays();
+    std::string script = host::getenv("CHAMPAGNE_INPUT");
+    if (!script.empty()) start_input_script(script);
+}
+
+WindowServer::~WindowServer() {
+    for (auto& [p, c] : conns_) c->port->receiver = nullptr;
+}
+
+Shmem* WindowServer::new_shmem(size_t size) {
+    auto s = std::make_unique<Shmem>(next_shmem_++, size);
+    Shmem* p = s.get();
+    shmems_[p->id()] = std::move(s);
+    return p;
+}
+
+// Display lock, display table (one 1024x768 display) and scoreboard.
+void WindowServer::setup_displays() {
+    display_lock_ = new_shmem(kPage);
+    Shmem* t = display_table_ = new_shmem(kPage);
+    t->le32(0, {1, 1, 1, 1, 1});                    // count, seeds (sync seed 1: no Sync on lock)
+    size_t r = 0x20;
+    t->le32(r, {kDisplayId});
+    auto md = mode_description();
+    t->put(r + 4, md.data(), md.size());
+    t->lef(r + 0xD0, {0, 0, float(kDisplayWidth), float(kDisplayHeight)});
+    t->lef(r + 0xE0, {0, 0, float(kDisplayWidth), float(kDisplayHeight)});
+    t->put(r + 0x100, "nknutriv", 8);
+    const uint8_t flags[4] = {1, 1, 1, 1};          // online, active, main
+    t->put(r + 0x10C, flags, 4);
+    event_shmem_ = new_shmem(kPage);
+    const uint8_t one = 1;
+    event_shmem_->put(SB_VALID, &one, 1);
+    event_shmem_->lef(SB_CURSOR, {kDisplayWidth / 2.0f, kDisplayHeight / 2.0f});
+    framebuffer_ = new_shmem(size_t(kDisplayWidth) * 4 * kDisplayHeight);
+}
+
+KMsg WindowServer::ok(const KMsg& m, const std::vector<uint8_t>& payload) { return mig_reply(m, 0, payload); }
+
+Conn* WindowServer::conn_of(const KMsg& m) {
+    auto it = conns_.find(m.remote.port.get());
+    return it == conns_.end() ? nullptr : it->second.get();
+}
+
+Window* WindowServer::window_arg(const KMsg& m, size_t off) {
+    auto it = windows_.find(u32_at(m, off));
+    return it == windows_.end() ? nullptr : it->second.get();
+}
+
+kernel::Task* WindowServer::task_of(const KMsg& m) {
+    if (m.descs.empty() || !m.descs[0].right.port) return nullptr;
+    auto* t = std::get_if<kernel::mach::TaskObj>(&m.descs[0].right.port->kobj);
+    return t ? t->task : nullptr;
+}
+
+std::optional<KMsg> WindowServer::generic(KMsg& m) {
+    const CgsRoutine* r = routine(m.id);
+    if (log::enabled(log::Ws)) {
+        std::string who = caller(k_);
+        if (seen_[{m.id, who}]++ == 0) CHP_LOG(Ws, "generic {} {} from {}", m.id, r ? r->name : "?", who);
+    }
+    if (!m.local) return std::nullopt;
+    if (!r || r->reply_size == 0) return mig_reply(m, kCGErrorFailure);
+    if (!r->complex) return ok(m, std::vector<uint8_t>(r->reply_size - 36));
+    KMsg out;
+    out.id = m.id + 100;
+    out.remote = m.local;
+    size_t dsize = 0;
+    for (const char* c = r->descs; *c; c++) {
+        Descriptor d;
+        if (*c == 'p') d = port_desc(nullptr, MACH_MSG_TYPE_PORT_SEND), dsize += 12;
+        else if (*c == 'o') d.kind = Descriptor::Kind::Ool, dsize += 16;
+        else d.kind = Descriptor::Kind::OolPorts, d.ports_type = MACH_MSG_TYPE_PORT_SEND, dsize += 16;
+        out.descs.push_back(std::move(d));
+    }
+    size_t n = r->reply_size - 28 - dsize;
+    out.body.assign(n, 0);
+    if (n >= 8) std::memcpy(out.body.data(), kNdrRecord, 8);
+    return out;
+}
+
+void WindowServer::activate(Conn& c) {
+    if (c.activated) return;
+    c.activated = true;
+    CHP_LOG(Ws, "activating {}", c.name);
+    post_event(c, cg_event(13, 0, 0, 0, 0, 0, 0x100, {{F_SUBTYPE, {1}}}));
+}
+
+void WindowServer::post_event(Conn& c, const std::vector<uint8_t>& payload) {
+    CHP_LOG(Ws, "event type {} -> {}", load_be32(payload.data() + 8), c.name);
+    Writer w;
+    w.u32(0).u32(uint32_t(payload.size())).bytes(payload);
+    c.stream.insert(c.stream.end(), w.buf.begin(), w.buf.end());
+    c.shmem->le32(0, {uint32_t(c.stream.size())});
+    if (c.event_port && !c.event_port->dead) {
+        KMsg ping;
+        ping.id = 29201;                            // EventPing
+        ping.remote = PortRight{c.event_port, MACH_MSG_TYPE_PORT_SEND};
+        kernel::mach::deliver(std::move(ping));
+    }
+}
+
+std::optional<KMsg> WindowServer::create_window(KMsg& m, uint32_t type, const std::vector<int32_t>& shape,
+                                                uint32_t options) {
+    auto w = std::make_unique<Window>();
+    w->wid = next_wid_++;
+    w->conn = conn_of(m);
+    region_bounds(shape, &w->x0, &w->y0, &w->x1, &w->y1);
+    w->backing_type = type;
+    w->info = new_shmem(kPage);
+    w->lock = new_shmem(kPage);
+    Window* p = w.get();
+    windows_[p->wid] = std::move(w);
+    fill_window_info(*p);
+    CHP_LOG(Ws, "CreateWindow {} bounds=({},{},{},{}) type={} options={:#x}", p->wid, p->x0, p->y0, p->x1, p->y1,
+            type, options);
+    Writer o;
+    o.u32(p->info->id()).u32(0).u32(p->lock->id()).u32(0).u32(p->wid);
+    return ok(m, o.buf);
+}
+
+// The read-only window info record (0xb8 bytes) with its regions after it.
+void WindowServer::fill_window_info(Window& w, bool bump) {
+    Shmem& i = *w.info;
+    i.le32(0x00, {w.wid, w.conn ? w.conn->cid : 0, 0});
+    uint8_t ord = w.ordered ? 1 : 0;
+    i.put(0x0C, &ord, 1);
+    const uint8_t ones[2] = {1, 1};
+    i.put(0x0F, ones, 2);
+    uint8_t alpha = w.has_alpha ? 1 : 0;
+    i.put(0x12, &alpha, 1);
+    i.le32(0x14, {uint32_t(w.level), (w.backing_type == 2 || w.backing_type == 3) ? 1u : 0u, kDepth, 4});
+    i.lef(0x24, {1.0f});
+    auto region = rect_region(w.x0, w.y0, w.x1, w.y1);
+    i.put(INFO_SHAPE, region.data(), 4 * region.size());
+    i.put(INFO_VIS, region.data(), 4 * region.size());
+    uint32_t rlen = uint32_t(4 * region.size());
+    i.le32(0x2C, {i.id(), uint32_t(INFO_VIS), rlen});
+    i.le32(0x3C, {i.id(), 0, 0});
+    i.le32(0x4C, {i.id(), uint32_t(INFO_SHAPE), rlen});
+    i.lef(0x58, {float(w.x0), float(w.y0), float(w.width()), float(w.height())});
+    if (bump) w.seed++;
+    for (size_t off : {0x38, 0x48, 0x68, 0x6C}) i.le32(off, {w.seed});
+}
+
+// Backing info: seed, size, pixel shmem id, rowbytes. Pixels are x,R,G,B
+// bytes (depth 4), row 0 at the top.
+void WindowServer::make_backing(Window& w) {
+    uint32_t width = uint32_t(std::max(w.width(), 1)), height = uint32_t(std::max(w.height(), 1));
+    w.rowbytes = (width * 4 + 63) & ~63u;
+    w.pixels = new_shmem(size_t(w.rowbytes) * height);
+    if (!w.backing) {
+        w.backing = new_shmem(kPage);
+        w.guard = new_shmem(kPage);
+    }
+    if (w.has_alpha) {
+        w.alpha_rowbytes = (width + 63) & ~63u;
+        w.alpha = new_shmem(size_t(w.alpha_rowbytes) * height);
+    }
+    Shmem& b = *w.backing;
+    b.le32(0x04, {b.rd32(0x04) + 1, width, height, w.pixels->id(), w.has_alpha ? w.alpha->id() : 0, w.rowbytes,
+                  w.alpha_rowbytes});
+    CHP_LOG(Ws, "backing for window {}: {}x{} rowbytes {}", w.wid, width, height, w.rowbytes);
+}
+
+void WindowServer::raise(Window& w, bool front) {
+    ztop_++;
+    w.z = front ? ztop_ : -ztop_;
+    for (Sink* s : sinks_) s->restacked(w, front);
+}
+
+void WindowServer::set_ordered(Window& w, bool on, bool front) {
+    if (on && (!w.ordered || front)) raise(w, front);
+    if (w.ordered == on) return;
+    w.ordered = on;
+    fill_window_info(w);
+    CHP_LOG(Ws, "window {} ordered {}", w.wid, on ? "in" : "out");
+    if (on && w.conn) activate(*w.conn);
+    for (Sink* s : sinks_) s->ordered(w);
+}
+
+void WindowServer::reshape(Window* w, const std::vector<int32_t>& region) {
+    if (!w) return;
+    int x0, y0, x1, y1;
+    region_bounds(region, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0) return;
+    bool resized = (x1 - x0) != w->width() || (y1 - y0) != w->height();
+    w->x0 = x0;
+    w->y0 = y0;
+    w->x1 = x1;
+    w->y1 = y1;
+    if (resized && w->backing) {
+        Shmem* old = w->pixels;
+        uint32_t old_rb = w->rowbytes;
+        size_t old_rows = old->size() / old_rb;
+        make_backing(*w);
+        size_t n = std::min(old_rb, w->rowbytes);
+        size_t rows = std::min(old_rows, w->pixels->size() / w->rowbytes);
+        for (size_t y = 0; y < rows; y++) std::memcpy(w->pixels->data() + y * w->rowbytes, old->data() + y * old_rb, n);
+    }
+    fill_window_info(*w);
+    CHP_LOG(Ws, "reshape window {} -> ({},{},{},{}){}", w->wid, x0, y0, x1, y1, resized ? " (resized)" : "");
+    for (Sink* s : sinks_) s->moved(*w);
+}
+
+void WindowServer::move_window(Window& w, int dx, int dy) {
+    if (!dx && !dy) return;
+    w.x0 += dx;
+    w.x1 += dx;
+    w.y0 += dy;
+    w.y1 += dy;
+    if (w.info) fill_window_info(w);
+    for (Sink* s : sinks_) s->moved(w);
+}
+
+void WindowServer::flush(Window* w) {
+    if (!w) return;
+    w->flushes++;
+    if (!first_document_ && w->ordered && std::min(w->width(), w->height()) > 100) {
+        first_document_ = true;
+        std::fprintf(stderr, "[champagne] first document window after %.2fs\n",
+                     double(host::monotonic_ns() - started_) / 1e9);
+    }
+    w->lock->le32(0x08, {w->lock->rd32(0x08) ? w->lock->rd32(0x08) - 1 : 0});
+    for (Sink* s : sinks_) s->flushed(*w);
+}
+
+std::optional<KMsg> WindowServer::handle(KMsg& m) {
+    CHP_LOG(WsAll, "{} {}", m.id, [&] {
+        const CgsRoutine* r = routine(m.id);
+        return r ? r->name : "?";
+    }());
+    switch (m.id) {
+    // ---- rendezvous and connections ----
+    case 29000: {                                   // GetCoreGraphicsServerVersion -> port, major, minor, allegiance, flag
+        Writer w;
+        w.u32(kCGMajor).u32(kCGMinor).u32(kAllegianceI386).u32(1);
+        return mig_reply_complex(m, {port_desc(port_, MACH_MSG_TYPE_PORT_SEND)}, w.buf);
+    }
+    case 29004:                                     // SessionDeathWatchPort -> port only (no NDR)
+        return mig_reply_complex(m, {port_desc(death_watch_, MACH_MSG_TYPE_PORT_SEND)});
+    case 29801: {                                   // NewConnectionPort(eventPort, pid, procName, ...)
+        auto c = std::make_unique<Conn>();
+        c->event_port = m.descs.empty() ? nullptr : m.descs[0].right.port;
+        c->pid = int(u32_at(m, 0));
+        uint32_t cnt = u32_at(m, 8);
+        const uint8_t* a = args(m);
+        c->name = 12 < args_size(m) ? cstring_field(a + 12, std::min<size_t>(cnt, args_size(m) - 12)) : "";
+        c->cid = next_cid_;
+        next_cid_ += 0x100;
+        c->port = extra_port(std::format("ws-conn {:#x}", c->cid));
+        c->shmem = new_shmem(kPage);
+        CHP_LOG(Ws, "new connection {:#x} for {} (pid {})", c->cid, c->name, c->pid);
+        Writer w;
+        w.u32(c->cid).u32(c->shmem->id()).u32(0);
+        PortRef p = c->port;
+        conns_[p.get()] = std::move(c);
+        return mig_reply_complex(m, {port_desc(p, MACH_MSG_TYPE_PORT_SEND)}, w.buf);
+    }
+    case 29831: {                                   // MapShmem(task, id, mode) -> u64 addr, size, flag
+        kernel::Task* t = task_of(m);
+        auto it = shmems_.find(u32_at(m, 0));
+        if (it == shmems_.end() || !t) {
+            CHP_LOG(Ws, "MapShmem of unknown id {:#x}", u32_at(m, 0));
+            return mig_reply(m, kCGErrorFailure);
+        }
+        Writer w;
+        w.u64(it->second->map_into(*t)).u32(uint32_t(it->second->size())).u32(0);
+        return ok(m, w.buf);
+    }
+    case 29835: {                                   // GetDisplayShmem -> lock, table, second table
+        // 10.6 walks both tables (the second is a double buffer): neither may be 0
+        Writer w;
+        w.u32(display_lock_->id()).u32(0).u32(display_table_->id()).u32(0).u32(display_table_->id()).u32(0);
+        return ok(m, w.buf);
+    }
+    case 29810: {                                   // MapFramebuffer(task, display) -> addr, size, offset, flag
+        kernel::Task* t = task_of(m);
+        if (!t) return mig_reply(m, kCGErrorFailure);
+        Writer w;
+        w.u64(framebuffer_->map_into(*t)).u64(framebuffer_->size()).u64(0).u32(0);
+        return ok(m, w.buf);
+    }
+    case 29807:                                     // DisplayModeDescription
+        return ok(m, mode_description());
+    case 29812: {                                   // NumberOfDisplayModes
+        Writer w;
+        w.u32(1);
+        return ok(m, w.buf);
+    }
+    case 29813: {                                   // GetSizeOfDisplayTransfer
+        Writer w;
+        w.u32(256);
+        return ok(m, w.buf);
+    }
+    case 29879: {                                   // GetDisplayIsLCD
+        Writer w;
+        w.u32(1);
+        return ok(m, w.buf);
+    }
+    case 29833: {                                   // GetEventShmem -> scoreboard ref
+        Writer w;
+        w.u32(event_shmem_->id()).u32(0);
+        return ok(m, w.buf);
+    }
+    case 29822: {                                   // GetDebugOptions: non-zero turns on CG debug painting
+        Writer w;
+        w.u32(0);
+        return ok(m, w.buf);
+    }
+    case 29472:                                     // CacheCreate: an error makes CG keep a local font cache
+        return mig_reply(m, kCGErrorFailure);
+
+    // ---- events ----
+    case 29330: {                                   // GetPortStreamInline -> n, bytes
+        Conn* c = conn_of(m);
+        Writer w;
+        if (!c) {
+            w.u32(0);
+            return ok(m, w.buf);
+        }
+        size_t n = std::min<size_t>(c->stream.size(), 16384);
+        w.u32(uint32_t(n)).bytes(c->stream.data(), n).align(4);
+        c->stream.erase(c->stream.begin(), c->stream.begin() + long(n));
+        c->shmem->le32(0, {uint32_t(c->stream.size())});
+        return ok(m, w.buf);
+    }
+    case 29342: {                                   // CPS SetFrontProcess: activate whoever asks
+        Conn* c = conn_of(m);
+        if (!c && !conns_.empty()) c = conns_.begin()->second.get();
+        if (c) activate(*c);
+        return generic(m);
+    }
+
+    // ---- windows ----
+    case 29588: {                                   // CreateWindowInline(type, nShape, shape[], nOpaque, opaque[], options, tags)
+        uint32_t type = u32_at(m, 0), n = u32_at(m, 4);
+        auto shape = ints_at(m, 8, n);
+        size_t o = 8 + 4 * size_t(n);
+        uint32_t nop = u32_at(m, o);
+        o += 4 + 4 * size_t(nop);
+        return create_window(m, type, shape, u32_at(m, o));
+    }
+    case 29587:                                     // CreateWindow(OOL shape, OOL opaque; type, nShape, nOpaque, options)
+        return create_window(m, u32_at(m, 0), ool_ints(m), u32_at(m, 12));
+    case 29282: {                                   // GetWindowInfo(wid) -> infoRef, lockRef
+        Window* w = window_arg(m);
+        if (!w) return mig_reply(m, kCGErrorFailure);
+        Writer o;
+        o.u32(w->info->id()).u32(0).u32(w->lock->id()).u32(0);
+        return ok(m, o.buf);
+    }
+    case 29283: {                                   // GetWindowBackingInfo(wid) -> backingRef, guardRef
+        Window* w = window_arg(m);
+        if (!w) return mig_reply(m, kCGErrorFailure);
+        if (!w->backing) make_backing(*w);
+        Writer o;
+        o.u32(w->backing->id()).u32(0).u32(w->guard->id()).u32(0);
+        return ok(m, o.buf);
+    }
+    case 29210: {                                   // OrderWindow(wid, place, relative)
+        if (Window* w = window_arg(m)) {
+            int32_t place = int32_t(u32_at(m, 4));
+            set_ordered(*w, place != 0, place > 0);
+        }
+        return ok(m);
+    }
+    case 29211: {                                   // OrderWindowList(n, wids[n], n, places[n], n, relative[n])
+        uint32_t n = std::min<uint32_t>(u32_at(m, 0), 0x400);
+        auto wids = ints_at(m, 4, n);
+        auto places = ints_at(m, 8 + 4 * size_t(n), n);
+        for (size_t i = 0; i < wids.size() && i < places.size(); i++) {
+            auto it = windows_.find(uint32_t(wids[i]));
+            if (it != windows_.end()) set_ordered(*it->second, places[i] != 0, places[i] > 0);
+        }
+        return ok(m);
+    }
+    case 29261:                                     // SetWindowShapeInline(wid, a2, n, ints)
+    case 29544:                                     // ShapeWindowInline(wid, a2, n, ints, ...)
+        reshape(window_arg(m), ints_at(m, 12, u32_at(m, 8)));
+        return ok(m);
+    case 29260:                                     // SetWindowShape(OOL region; wid, a2, n)
+    case 29543:                                     // ShapeWindow(4 OOL regions; ...)
+        reshape(window_arg(m), ool_ints(m));
+        return ok(m);
+    case 29394: {                                   // SetWindowRegion(OOL region; wid, name, n)
+        uint32_t wid = u32_at(m, 0);
+        auto [name, _] = mig_string(m, 4);
+        if (auto it = windows_.find(wid); it != windows_.end()) it->second->regions[name] = ool_ints(m);
+        return ok(m);
+    }
+    case 29586: {                                   // SetWindowRegionInline(wid, name, n, ints)
+        uint32_t wid = u32_at(m, 0);
+        auto [name, o] = mig_string(m, 4);
+        if (auto it = windows_.find(wid); it != windows_.end())
+            it->second->regions[name] = ints_at(m, o + 4, u32_at(m, o));
+        return ok(m);
+    }
+    case 29396: {                                   // DeleteWindowRegion(wid, name)
+        uint32_t wid = u32_at(m, 0);
+        auto [name, _] = mig_string(m, 4);
+        if (auto it = windows_.find(wid); it != windows_.end()) it->second->regions.erase(name);
+        return ok(m);
+    }
+    case 29415:                                     // OrderFrontConditionally(psn, wid, ...): the window is word 3
+        if (Window* w = window_arg(m, 8)) set_ordered(*w, true);
+        return ok(m);
+    case 29208:                                     // MoveWindow(wid, dx, dy)
+        if (Window* w = window_arg(m)) move_window(*w, int32_t(u32_at(m, 4)), int32_t(u32_at(m, 8)));
+        return ok(m);
+    case 29285:                                     // SynchronizeWindowBackingStore(wid, mode, seed)
+        if (Window* w = window_arg(m)) w->lock->le32(0x08, {0});
+        return ok(m);
+    case 29263:                                     // CreateWindowAlphaPlane(wid)
+        if (Window* w = window_arg(m); w && !w->has_alpha) {
+            w->has_alpha = true;
+            if (w->backing) make_backing(*w);
+            fill_window_info(*w);
+        }
+        return ok(m);
+    case 29212:                                     // SetWindowLevel(wid, level)
+        if (Window* w = window_arg(m)) {
+            w->level = int32_t(u32_at(m, 4));
+            fill_window_info(*w);
+            for (Sink* s : sinks_) s->moved(*w);
+        }
+        return ok(m);
+    case 29207: {                                   // TerminateWindowList(n, wids)
+        uint32_t n = std::min<uint32_t>(u32_at(m, 0), 0x400);
+        for (int32_t wid : ints_at(m, 4, n)) {
+            auto it = windows_.find(uint32_t(wid));
+            if (it == windows_.end()) continue;
+            Window* w = it->second.get();
+            w->ordered = false;
+            CHP_LOG(Ws, "window {} destroyed", wid);
+            if (grab_ == w) grab_ = nullptr;
+            if (key_window_ == w) key_window_ = nullptr;
+            if (drag_ && drag_->w == w) drag_.reset();
+            for (Sink* s : sinks_) s->closed(*w);
+            windows_.erase(it);
+        }
+        return ok(m);
+    }
+    case 29279:                                     // FlushRegionInline(wid, n, ints): simpleroutine
+    case 29280:                                     // FlushRegion(OOL region; wid, n): simpleroutine
+        flush(window_arg(m));
+        return std::nullopt;
+    default:
+        return generic(m);
+    }
+}
+
+// ---- compositing --------------------------------------------------------------------------
+
+constexpr int kBackdrop = 0xEC;
+
+std::vector<uint8_t> WindowServer::frame_xrgb(const Window& w) const {
+    size_t height = size_t(std::max(w.height(), 1)), width = size_t(std::max(w.width(), 1));
+    const uint8_t* src = w.pixels->data();
+    std::vector<uint8_t> out(src, src + size_t(w.rowbytes) * height);
+    if (!w.has_alpha) return out;
+    for (size_t y = 0; y < height; y++) {
+        uint8_t* row = out.data() + y * w.rowbytes;
+        for (size_t x = 0; x < width; x++) {
+            uint8_t a = row[4 * x];
+            if (a == 255) continue;
+            int inv = 255 - a;
+            for (int c = 1; c < 4; c++) row[4 * x + size_t(c)] = uint8_t(std::min(255, row[4 * x + size_t(c)] + kBackdrop * inv / 255));
+        }
+    }
+    return out;
+}
+
+std::vector<uint8_t> WindowServer::composite_rgb() const {
+    static const uint8_t bg[3] = {0x3A, 0x6E, 0xA5};
+    std::vector<uint8_t> screen(size_t(kDisplayWidth) * kDisplayHeight * 3);
+    for (size_t i = 0; i < screen.size(); i += 3) std::memcpy(&screen[i], bg, 3);
+    std::vector<const Window*> wins;
+    for (auto& [id, w] : windows_)
+        if (w->ordered && w->pixels) wins.push_back(w.get());
+    std::sort(wins.begin(), wins.end(), [](auto* a, auto* b) { return std::tie(a->level, a->z) < std::tie(b->level, b->z); });
+    for (const Window* w : wins) {
+        auto px = frame_xrgb(*w);
+        int width = std::max(w->width(), 1), height = std::max(w->height(), 1);
+        for (int y = 0; y < height; y++) {
+            int sy = w->y0 + y;
+            if (sy < 0 || sy >= kDisplayHeight) continue;
+            int xa = std::max(w->x0, 0), xb = std::min(w->x0 + width, kDisplayWidth);
+            for (int sx = xa; sx < xb; sx++) {
+                const uint8_t* p = &px[size_t(y) * w->rowbytes + 4 * size_t(sx - w->x0)];
+                uint8_t* d = &screen[(size_t(sy) * kDisplayWidth + size_t(sx)) * 3];
+                d[0] = p[1];
+                d[1] = p[2];
+                d[2] = p[3];
+            }
+        }
+    }
+    return screen;
+}
+
+}  // namespace champagne::services::ws

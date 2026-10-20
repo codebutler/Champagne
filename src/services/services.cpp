@@ -1,0 +1,32 @@
+#include "services/services.h"
+
+namespace champagne::services {
+
+Services::Services(kernel::Kernel& k, const Options& o) {
+    bootstrap = std::make_unique<Bootstrap>(k);
+    k.set_bootstrap_port(bootstrap->port());
+    securityd = std::make_unique<SecurityServer>(k);
+    bootstrap->register_name("com.apple.SecurityServer", securityd->port());
+    logger = std::make_unique<Logger>(k);
+    bootstrap->register_name("com.apple.system.logger", logger->port());
+    windowserver = std::make_unique<ws::WindowServer>(k);
+    for (const char* n : {"com.apple.windowserver", "com.apple.windowserver.active", "com.apple.windowserver.session"})
+        bootstrap->register_name(n, windowserver->port());
+    if (!o.screenshot.empty()) {
+        png = std::make_unique<ws::PngSink>(*windowserver, o.screenshot);
+        windowserver->add_sink(png.get());
+        ws::PngSink* p = png.get();
+        k.add_poller([p] {
+            p->write();
+            return false;
+        });
+    }
+}
+
+Services::~Services() = default;
+
+void Services::finish() {
+    if (png) png->write();
+}
+
+}  // namespace champagne::services

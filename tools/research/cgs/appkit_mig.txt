@@ -1,0 +1,148 @@
+29207 TerminateWindowList  <-  _CGSNewWindow _CGSNewWindowWithOpaqueShape _CGSReleaseWindow _CGSReleaseWindowList _CGSUpdateWindowAnimationEdges
+29208 MoveWindow  <-  _CGSMoveWindowWithGroup
+29209 MoveWindowList  <-  _CGSMoveWindowWithGroup
+29210 OrderWindow  <-  _CGSOrderPanelIfActive _CGSOrderWindow _CGSOrderWindowListWithGroups _CGSOrderWindowWithGroup _CGSSetHideOnDeact _CGSUpdateWindowAnimationEdges _CGSWi
+29211 OrderWindowList  <-  _CGSOrderPanelIfActive _CGSOrderWindow _CGSOrderWindowListWithGroups _CGSOrderWindowWithGroup _CGSSetHideOnDeact _CGSUpdateWindowAnimationEdges _CGSWi
+29212 SetWindowLevel  <-  _CGSSetWindowLevel _CGSUpdateWindowAnimationEdges _CGSWindowAnimationChangeLevel
+29213 GetWindowLevel  <-  _CGSCreateMetalSheetWindowAnimationWithParentAndShift _CGSGetWindowLevel
+29214 FindWindow  <-  _CGSFindWindow _CGSFindWindowAndOwner
+29217 SetWindowOwner  <-  _CGSSetWindowOwner
+29218 GetWindowOwner  <-  _CGSOrderPanelIfActive _CGSWindowAnimationSetParent
+29221 SetWindowAutofill  <-  _CGSSetWindowAutofill
+29222 GetWindowAutofill  <-  _CGSGetWindowAutofill
+29223 SetWindowType  <-  _CGSLockWindowBits _CGSOrderWindow _CGSOrderWindowListWithGroups _CGSOrderWindowWithGroup _CGSSetWindowType _CGSUpdateWindowAnimationEdges _CGSWindowA
+29224 GetWindowType  <-  _CGSAddActivationRegion _CGSAddDragRegion _CGSAddSurface _CGSAddTrackingAreas _CGSAddTrackingRect _CGSAddWindowToWindowMovementGroup _CGSAddWindowToWi
+29225 SetWindowDepth  <-  _CGSSetWindowDepth
+29226 GetWindowDepth  <-  _CGSGetWindowDepth
+29227 SetWindowDepthLimit  <-  _CGSSetWindowDepthLimit
+29229 InvalidateWindowShadow  <-  _CGSInvalidateWindowShadow
+29230 SetWindowShadowParameters  <-  _CGSSetWindowShadowAndRimParameters _CGSSetWindowShadowParameters
+29234 GetScreenRectForWindow  <-  _CGSGetScreenRectForWindow
+29240 SetWindowTransform  <-  _CGSSetWindowTransform
+29241 GetWindowTransform  <-  _CGSGetWindowTransform _CGSGetWindowTransformAtPlacement
+29243 DisableUpdateForConnections  <-  _CGSDisableUpdate _CGSWindowAnimationChangeLevel _CGSWindowAnimationSetParent
+29244 ReenableUpdateForConnections  <-  _CGSReenableUpdate _CGSWindowAnimationChangeLevel _CGSWindowAnimationSetParent
+29247 SetWindowListAlpha  <-  _CGSSetWindowAlpha
+29249 GetPerformanceData  <-  _CGSGetPerformanceData
+29250 SetWindowListTags  <-  _CGSAddWindowToWindowMovementGroup _CGSClearWindowTags _CGSOrderPanelIfActive _CGSRemoveWindowFromWindowMovementGroup _CGSSetAvoidsActivation _CGSSetD
+29251 SetWindowProperty  <-  _CGSAddWindowToWindowMovementGroup _CGSAddWindowToWindowOrderingGroup _CGSClearWindowMovementGroup _CGSRemoveFromOrderingGroup _CGSRemoveWindowFromWin
+29252 DeleteWindowProperty  <-  _CGSAddWindowToWindowMovementGroup _CGSAddWindowToWindowOrderingGroup _CGSClearWindowMovementGroup _CGSRemoveFromOrderingGroup _CGSRemoveWindowFromWin
+29253 GetWindowProperty  <-  _CGSAddWindowToWindowMovementGroup _CGSAddWindowToWindowOrderingGroup _CGSClearWindowMovementGroup _CGSMoveWindowWithGroup _CGSOrderWindowListWithGrou
+29254 SetWindowEventMask  <-  _CGSSetEventMask
+29255 GetWindowEventMask  <-  _CGSGetWindowEventMask
+29257 GetBackgroundEventMask  <-  _CGSGetBackgroundEventMask
+29258 SetEventCapture  <-  _CGSSetEventCaptureWindowAndMask
+29259 SetWindowToReleaseBackingOnOrderOut  <-  _CGSSetWindowToReleaseBackingOnOrderOut
+29260 SetWindowShape  <-  _CGSSetWindowShape _CGSSetWindowShapeWithWeighting _CGSShapeWindow _CGSUpdateWindowAnimationEdges
+29261 SetWindowShapeInline  <-  _CGSSetWindowShape _CGSSetWindowShapeWithWeighting _CGSShapeWindow _CGSUpdateWindowAnimationEdges
+29262 GetWindowShape  <-  _CGSCreateMetalSheetWindowAnimationWithParentAndShift _CGSGetWindowBounds _CGSGetWindowMouseLocation _CGSUpdateWindowAnimationEdges
+29263 CreateWindowAlphaPlane  <-  _CGSSetWindowOpacity
+29264 TerminateWindowAlphaPlane  <-  _CGSSetWindowOpacity
+29267 GetWindowListWithTags  <-  _CGSGetOnScreenWindowList
+29269 GetOnScreenWindowCount  <-  _CGSGetOnScreenWindowCount
+29270 SetSharedWindowState  <-  _CGSSetWindowSharingState
+29271 GetSharedWindowState  <-  _CGSGetWindowSharingState
+29272 GetSharedWindow  <-  _CGSAddActivationRegion _CGSAddDragRegion _CGSAddSurface _CGSAddTrackingAreas _CGSAddTrackingRect _CGSAddWindowToWindowMovementGroup _CGSAddWindowToWi
+29274 RegisterWindowWithSystemStatusBar  <-  _CGSRegisterWindowWithSystemStatusBar
+29275 UnregisterWindowWithSystemStatusBar  <-  _CGSUnregisterWindowWithSystemStatusBar
+29276 AdjustSystemStatusBarWindows  <-  _CGSAdjustSystemStatusBarWindows
+29279 FlushRegionInline  <-  _CGSUnlockWindowBits
+29280 FlushRegion  <-  _CGSUnlockWindowBits
+29282 GetWindowInfo  <-  _CGSAddSurface _CGSAddTrackingAreas _CGSAddWindowToWindowMovementGroup _CGSAddWindowToWindowOrderingGroup _CGSBindSurface _CGSClearWindowMovementGroup
+29283 GetWindowBackingInfo  <-  _CGSLockWindowBits
+29284 SetWindowAutofillColor  <-  _CGSSetWindowAutofillColor
+29285 SynchronizeWindowBackingStore  <-  _CGSLockWindowBits
+29287 SetSecureEventInput  <-  _CGSSetSecureEventInput
+29288 SetMouseFocusWindow  <-  _CGSSetMouseFocusWindow
+29289 SetMouseEventEnableFlags  <-  _CGSSetMouseEventEnableFlags
+29292 AddSurface  <-  _CGSAddSurface
+29293 RemoveSurface  <-  _CGSRemoveSurface
+29295 BindSurface  <-  _CGSBindSurface
+29296 MoveSurface  <-  _CGSMoveSurface
+29297 OrderSurface  <-  _CGSOrderSurface
+29298 FlushSurfaceInline  <-  _CGSFlushSurface
+29299 FlushSurface  <-  _CGSFlushSurface
+29301 ShapeSurfaceInline  <-  _CGSSetSurfaceBounds
+29303 GetSurfaceBounds  <-  _CGSGetSurfaceBounds
+29311 GetSurfaceBinding  <-  _CGSFlushSurface
+29316 GetWorkspace  <-  _CGSGetWorkspace
+29327 GetDisplayPalette  <-  _CGSCopyDisplayColorSpace
+29343 SetNotifications  <-  _CPSClearNotifications _CPSSetNotifications
+29357 SetRegisteredCursor  <-  _CGSSetSystemDefinedCursor _CGSSetSystemDefinedCursorWithSeed
+29359 RegisterCursorWithData  <-  _CGSSetCursorFromPremultipliedDataWithSeed
+29360 GetRegisteredCursorDataSize  <-  _CGSGetGlobalCursorDataSize
+29361 GetRegisteredCursorData  <-  _CGSGetGlobalCursorData
+29365 ModifyKeyFocus  <-  _CPSReleaseKeyFocus _CPSStealKeyFocus
+29382 BringNextToFront  <-  _CPSBringNextToFront
+29394 SetWindowRegion  <-  _CGSAddActivationRegion _CGSAddButtonRegionInWindow _CGSAddDragRegion _CGSAddDragRegionInWindow _CGSClearActivationRegion _CGSClearButtonRegionInWindo
+29396 DeleteWindowRegion  <-  _CGSAddActivationRegion _CGSAddButtonRegionInWindow _CGSAddDragRegion _CGSAddDragRegionInWindow _CGSClearActivationRegion _CGSClearButtonRegionInWindo
+29397 AddTrackingArea  <-  _CGSAddTrackingRect
+29398 AddTrackingAreas  <-  _CGSAddTrackingAreas
+29399 SetTrackingAreaShape  <-  _CGSSetTrackingAreaRect
+29401 RemoveTrackingArea  <-  _CGSRemoveTrackingArea
+29402 RemoveTrackingAreas  <-  _CGSRemoveTrackingAreas
+29404 SetTrackingAreaEnabled  <-  _CGSSetTrackingAreaEnabled
+29405 SetTrackingAreasEnabled  <-  _CGSSetTrackingAreasEnabled
+29408 ShowResizeEdgeForWindow  <-  _CGSShowResizeEdgeForWindow
+29409 ShapeResizeEdge  <-  _CGSShapeResizeEdge
+29410 HideResizeEdge  <-  _CGSHideResizeEdge
+29413 BlockWindowOrdering  <-  _CGSBlockWindowOrdering
+29414 DoDeferredOrdering  <-  _CGSDoDeferredOrdering
+29415 OrderFrontConditionally  <-  _CGSOrderFrontConditionally
+29422 GetActiveMenuBarDrawingStyle  <-  _CGSGetActiveMenuBarDrawingStyle
+29427 ReorderWindows  <-  _CGSReorderWindows
+29430 GetConnectionProperty  <-  _CGSGetConnectionProperty
+29433 DragWindowRelativeToMouse  <-  _CGSDragWindowRelativeToMouse
+29434 SetWindowOriginRelativeToWindow  <-  _CGSSetWindowOriginRelativeToWindow
+29435 ClearWindowMovementGroup  <-  _CGSClearWindowMovementGroup _CGSSetWindowMovementGroup
+29436 AddWindowToWindowMovementGroup  <-  _CGSAddWindowToWindowMovementGroup _CGSSetWindowMovementGroup _CGSUpdateWindowAnimationEdges _CGSWindowAnimationSetParent
+29437 RemoveWindowFromWindowMovementGroup  <-  _CGSRemoveWindowFromWindowMovementGroup _CGSUpdateWindowAnimationEdges _CGSWindowAnimationSetParent
+29439 AddWindowToWindowOrderingGroup  <-  _CGSAddWindowToWindowOrderingGroup _CGSUpdateWindowAnimationEdges _CGSWindowAnimationHideSlot _CGSWindowAnimationSetParent
+29440 RemoveWindowFromWindowOrderingGroup  <-  _CGSRemoveFromOrderingGroup _CGSUpdateWindowAnimationEdges _CGSWindowAnimationHideSlot _CGSWindowAnimationSetParent
+29441 SetLastDeactivated  <-  _CGSDeactivateCurrContext
+29442 CycleWindows  <-  _CGSCycleWindows
+29447 SetHotKey  <-  _CGSSetHotKey
+29467 SetGlobalHotKeyOperatingMode  <-  _CGSSetGlobalHotKeyOperatingMode
+29468 GetGlobalHotKeyOperatingMode  <-  _CGSGetGlobalHotKeyOperatingMode
+29472 CacheCreate  <-  _CGSSharedFontCache
+29473 CacheMergeData  <-  _CGSCacheCommit
+29474 CacheMergeShmem  <-  _CGSCacheCommit
+29483 SetPrimaryConnection  <-  __CGSDefaultConnection
+29513 SetWindowAlphaShape  <-  _CGSSetWindowAlphaShape
+29521 SetTrackingAreaOption  <-  _CGSSetTrackingAreaOption
+29537 SetWindowAlphaShapeInline  <-  _CGSSetWindowAlphaShape
+29540 GetWorkspaceWindowCountWithOptionsAndTags  <-  _CGSGetWorkspaceWindowCountWithOptionsAndTags
+29541 GetWorkspaceWindowListWithOptionsAndTags  <-  _CGSGetWorkspaceWindowListWithOptionsAndTags
+29543 ShapeWindow  <-  _CGSSetWindowShape _CGSSetWindowShapeWithWeighting _CGSShapeWindow _CGSUpdateWindowAnimationEdges
+29544 ShapeWindowInline  <-  _CGSSetWindowShape _CGSSetWindowShapeWithWeighting _CGSShapeWindow _CGSUpdateWindowAnimationEdges
+29562 SetWindowShadowParametersWithStretch  <-  _CGSSetWindowShadowAndRimParametersWithStretch
+29565 SetWindowColorProfile  <-  _CGSSetWindowColorSpace
+29567 SetSurfaceColorProfile  <-  _CGSSetSurfaceColorSpace
+29576 AddTrackingAreaInline  <-  _CGSAddTrackingRect
+29577 SetTrackingAreaShapeInline  <-  _CGSSetTrackingAreaRect
+29580 SetWindowBackgroundBlurRadius  <-  _CGSCreateMetalSheetWindowAnimationWithParentAndShift
+29584 GetWindowWorkspaceIgnoringVisibility  <-  _CGSGetWindowWorkspaceIgnoringVisibility
+29586 SetWindowRegionInline  <-  _CGSAddActivationRegion _CGSAddButtonRegionInWindow _CGSAddDragRegion _CGSAddDragRegionInWindow _CGSClearActivationRegion _CGSClearButtonRegionInWindo
+29587 CreateWindow  <-  _CGSNewWindow _CGSNewWindowWithOpaqueShape _CGSUpdateWindowAnimationEdges
+29588 CreateWindowInline  <-  _CGSNewWindow _CGSNewWindowWithOpaqueShape _CGSUpdateWindowAnimationEdges
+29807 DisplayModeDescription  <-  _CGSGetDisplayModeDescriptionOfLength
+29810 MapFramebuffer  <-  _CGSCopyDisplayColorSpace _CGSGetActiveDisplayList _CGSGetCurrentDisplayMode _CGSGetDisplayBounds _CGSGetDisplayDepth _CGSGetDisplayModeDescriptionOfL
+29811 UnmapFramebuffer  <-  _CGSCopyDisplayColorSpace _CGSGetActiveDisplayList _CGSGetCurrentDisplayMode _CGSGetDisplayBounds _CGSGetDisplayDepth _CGSGetDisplayModeDescriptionOfL
+29819 GetShadowShmemForDisplay  <-  _CGSCopyDisplayColorSpace _CGSGetActiveDisplayList _CGSGetCurrentDisplayMode _CGSGetDisplayBounds _CGSGetDisplayDepth _CGSGetDisplayModeDescriptionOfL
+29822 GetDebugOptions  <-  _CGSNewWindow _CGSNewWindowWithOpaqueShape _CGSUpdateWindowAnimationEdges
+29828 CreateShmem  <-  _CGSSharedFontCache
+29829 ReleaseShmem  <-  _CGSCacheCommit _CGSSharedFontCache
+29832 UnmapShmemList  <-  _CGSOrderWindow _CGSOrderWindowListWithGroups _CGSReleaseWindow _CGSReleaseWindowList _CGSSetWindowType _CGSUpdateWindowAnimationEdges
+29833 GetEventShmem  <-  _CGSCreateMetalSheetWindowAnimationWithParentAndShift _CGSCurrentCursorSeed _CGSCurrentEventFlags _CGSCurrentInputPointerPosition _CGSFindWindowAndOwn
+29835 GetDisplayShmem  <-  _CGSCopyDisplayColorSpace _CGSFindWindow _CGSFindWindowAndOwner _CGSGetCurrentDisplayMode _CGSGetDisplayBounds _CGSGetDisplayDepth _CGSGetDisplayModeD
+29836 GetServerThread  <-  _CGSCopyDisplayColorSpace _CGSGetActiveDisplayList _CGSGetCurrentDisplayMode _CGSGetDisplayBounds _CGSGetDisplayDepth _CGSGetDisplayModeDescriptionOfL
+29846 HideCursor  <-  _CGSHideCursor
+29847 ShowCursor  <-  _CGSShowCursor
+29848 ObscureCursor  <-  _CGSObscureCursor
+29849 RevealCursor  <-  _CGSRevealCursor
+29858 CopyCurrentSessionDictionary  <-  _CGSCopyCurrentSessionDictionary
+29908 ColorProfileClient  <-  _CGSCopyDisplayColorSpace _CGSCopyWindowColorSpace _CGSGetActiveDisplayList _CGSGetCurrentDisplayMode _CGSGetDisplayBounds _CGSGetDisplayDepth _CGSGet
+29909 AcquireColorProfile  <-  _CGSSetSurfaceColorSpace _CGSSetWindowColorSpace
+29910 RegisterColorProfile  <-  _CGSSetSurfaceColorSpace _CGSSetWindowColorSpace
+29911 ResolveColorProfile  <-  _CGSCopyDisplayColorSpace _CGSCopyWindowColorSpace _CGSGetActiveDisplayList _CGSGetCurrentDisplayMode _CGSGetDisplayBounds _CGSGetDisplayDepth _CGSGet
+29912 ReleaseColorProfile  <-  _CGSCopyDisplayColorSpace _CGSCopyWindowColorSpace _CGSGetActiveDisplayList _CGSGetCurrentDisplayMode _CGSGetDisplayBounds _CGSGetDisplayDepth _CGSGet

@@ -141,7 +141,8 @@ static std::vector<uint8_t> copyout_message(Task& t, KMsg& m, const Port* dest) 
             switch (d.kind) {
             case Descriptor::Kind::Port: {
                 uint32_t name = d.right ? ipc.insert(d.right.port, d.right.type) : 0;
-                body.u32(name).u32(0).u16(0).u8(uint8_t(d.right ? d.right.type : 0)).u8(MACH_MSG_PORT_DESCRIPTOR);
+                // a null port keeps its declared disposition: MIG reply checks test it
+                body.u32(name).u32(0).u16(0).u8(uint8_t(d.right.type)).u8(MACH_MSG_PORT_DESCRIPTOR);
                 break;
             }
             case Descriptor::Kind::Ool: {

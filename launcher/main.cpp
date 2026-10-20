@@ -10,6 +10,7 @@
 
 #include "host/host.h"
 #include "kernel/kernel.h"
+#include "services/services.h"
 
 using namespace champagne;
 
@@ -126,16 +127,19 @@ int main(int argc, char** argv) {
     };
     prepare_overlay(cfg.root, cfg.overlay, cfg.uid, cfg.user, cfg.home);
     (void)window;
-    (void)screenshot;
 
     uint64_t t0 = host::monotonic_ns();
     int code;
     try {
         kernel::Kernel k(cfg, cpu::create_backend());
+        services::Options so;
+        so.screenshot = screenshot;
+        services::Services svc(k, so);
         kernel::SpawnOptions o;
         o.uid = cfg.uid;
         k.spawn(program, args, env, o);
         code = k.run();
+        svc.finish();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "champagne: %s\n", e.what());
         return 1;

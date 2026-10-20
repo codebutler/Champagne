@@ -4,4 +4,5 @@ champagne_layer(core SOURCES
     macho/macho.cpp
     macho/blowfish.cpp
     macho/protect.cpp
+    util/plist.cpp
 )

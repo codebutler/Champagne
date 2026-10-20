@@ -135,6 +135,11 @@ struct PollFd {
 // Returns the number of ready entries, or -errno.
 int poll(std::span<PollFd> fds, int64_t timeout_ns);
 
+// ---- images ---------------------------------------------------------------
+
+// Writes 8-bit RGB pixels (rows top to bottom) as a PNG. Returns -errno.
+int write_png(const std::string& path, int width, int height, std::span<const uint8_t> rgb);
+
 // ---- process --------------------------------------------------------------
 
 std::string getenv(const char* name);

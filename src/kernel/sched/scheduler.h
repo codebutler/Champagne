@@ -16,6 +16,7 @@ class Scheduler {
 public:
     void add(Thread* t);
     void remove(Thread* t);             // the thread is dying: unlink from everything
+    void detach(Thread& t);             // the thread object is being destroyed
 
     // Parks `t` (not necessarily the running thread).
     void block(Thread& t, Wait w);

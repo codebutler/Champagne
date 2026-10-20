@@ -1,0 +1,33 @@
+// The built-in host services, started together.
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "services/asl/asl.h"
+#include "services/launchd/bootstrap.h"
+#include "services/securityd/securityd.h"
+#include "services/windowserver/compositor/png_sink.h"
+#include "services/windowserver/windowserver.h"
+
+namespace champagne::services {
+
+struct Options {
+    std::string screenshot;         // PNG path, or empty
+};
+
+class Services {
+public:
+    Services(kernel::Kernel& k, const Options& o);
+    ~Services();
+    // Final output (the screenshot) before exit.
+    void finish();
+
+    std::unique_ptr<Bootstrap> bootstrap;
+    std::unique_ptr<SecurityServer> securityd;
+    std::unique_ptr<Logger> logger;
+    std::unique_ptr<ws::WindowServer> windowserver;
+    std::unique_ptr<ws::PngSink> png;
+};
+
+}  // namespace champagne::services
