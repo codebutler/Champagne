@@ -21,13 +21,16 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
 | Calculator, Font Book, Dictionary | crash in CoreImage's software renderer (the prototype too, see below) |
 
 **CoreImage crash.** `QuartzCore\`_fe_fragment_render_quad+0xb3` reads
-`[[state+0x20]]` with a null pointer; `state` is built by `_fe_sw_quad`.
-CoreUI hits it in `ApplyEffectsToImage` (button images with effects). The
-fragment JIT itself works: `_fe_jit_compile_fragment_program` maps RWX
-memory, copies code and `mprotect`s it R-X, and the first programs render.
-Next step: break on `_fe_sw_quad` (`CHAMPAGNE_BREAK=_fe_sw_quad`) and find
-which input of the second filter is null (a sampler image that failed to
-load?). Dictionary first needed securityd's notification segment
+through a null destination bitmap: `_fe_sw_quad` builds a render state
+whose field +0x20 (an `fe_bitmap`, later passed to
+`_fe_bitmap_ensure_data`) comes from the software context (`[ctx+0x228]`,
+or a path through `[ctx+0x200]`), and it is null for the second filter
+program CoreUI renders in `ApplyEffectsToImage`; the first programs render.
+The fragment JIT works (RWX buffer, then R-X), no IOSurface is involved,
+and the prototype crashes identically. Next step: break on
+`_fe_context_load_kernel` / `_fe_tree_render_apply_1` and find where the
+intermediate destination for a multi-pass filter should be created.
+Dictionary first needed securityd's notification segment
 (`/var/db/mds/messages/se_SecurityMessages`), which the securityd service
 now creates.
 
