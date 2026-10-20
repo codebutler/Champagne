@@ -30,12 +30,15 @@ void check(uc_err e, const char* what) {
     if (e != UC_ERR_OK) throw std::runtime_error(std::format("unicorn: {}: {}", what, uc_strerror(e)));
 }
 
-uint32_t uc_prot(int prot) { return prot ? UC_PROT_ALL : UC_PROT_NONE; }
+// Darwin's PROT_* bits are Unicorn's. Real protections matter for speed:
+// Unicorn sends every write to an executable page through its
+// self-modifying-code check.
+uint32_t uc_prot(int prot) { return uint32_t(prot) & UC_PROT_ALL; }
 
 void hook_syscall(uc_engine*, void* user) { static_cast<UnicornCpu*>(user)->on_syscall(); }
 
-bool hook_bad_memory(uc_engine*, uc_mem_type type, uint64_t addr, int, int64_t, void* user) {
-    return static_cast<UnicornCpu*>(user)->on_bad_memory(int(type), addr);
+bool hook_bad_memory(uc_engine*, uc_mem_type type, uint64_t addr, int size, int64_t, void* user) {
+    return static_cast<UnicornCpu*>(user)->on_bad_memory(int(type), addr, size);
 }
 
 void hook_interrupt(uc_engine*, uint32_t intno, void* user) {
@@ -149,6 +152,10 @@ void UnicornCpu::forget(ThreadState& ts) {
     if (float_owner_ == &ts) float_owner_ = nullptr;
 }
 
+void UnicornCpu::code_written(uint64_t guest, uint64_t size) {
+    uc_ctl_remove_cache(uc_, guest, guest + size);
+}
+
 void UnicornCpu::interrupt() {
     interrupted_.store(true, std::memory_order_relaxed);
     uc_emu_stop(uc_);
@@ -224,7 +231,7 @@ void UnicornCpu::on_syscall() {
     }
 }
 
-bool UnicornCpu::on_bad_memory(int type, uint64_t addr) {
+bool UnicornCpu::on_bad_memory(int type, uint64_t addr, int size) {
     have_fault_ = true;
     fault_ = RunResult{Stop::Fault};
     fault_.fault_addr = addr;
@@ -238,7 +245,9 @@ bool UnicornCpu::on_bad_memory(int type, uint64_t addr) {
     case UC_MEM_WRITE_PROT: kind = "write to protected memory"; break;
     case UC_MEM_FETCH_PROT: kind = "fetch from protected memory"; break;
     }
-    fault_.detail = kind;
+    uint64_t pc = 0;
+    uc_reg_read(uc_, UC_X86_REG_RIP, &pc);
+    fault_.detail = std::format("{} ({} bytes, pc {:#x})", kind, size, pc);
     return false;
 }
 

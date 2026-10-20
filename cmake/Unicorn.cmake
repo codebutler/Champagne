@@ -8,6 +8,22 @@ else()
     if(NOT EXISTS ${PROJECT_SOURCE_DIR}/third_party/unicorn/CMakeLists.txt)
         message(FATAL_ERROR "third_party/unicorn is missing: git submodule update --init")
     endif()
+    # Champagne's patches (third_party/patches/unicorn), applied once.
+    file(GLOB _patches ${PROJECT_SOURCE_DIR}/third_party/patches/unicorn/*.patch)
+    foreach(_p ${_patches})
+        execute_process(COMMAND git apply --reverse --check ${_p}
+                        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/third_party/unicorn
+                        RESULT_VARIABLE _applied OUTPUT_QUIET ERROR_QUIET)
+        if(NOT _applied EQUAL 0)
+            execute_process(COMMAND git apply ${_p}
+                            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/third_party/unicorn
+                            RESULT_VARIABLE _r)
+            if(NOT _r EQUAL 0)
+                message(FATAL_ERROR "cannot apply ${_p} to third_party/unicorn")
+            endif()
+            message(STATUS "applied ${_p}")
+        endif()
+    endforeach()
     set(UNICORN_ARCH "x86" CACHE STRING "" FORCE)
     set(UNICORN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(UNICORN_INSTALL OFF CACHE BOOL "" FORCE)

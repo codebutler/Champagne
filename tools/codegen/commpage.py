@@ -29,7 +29,10 @@ def text_section(obj):
                 s = off + 72 + 80 * i
                 name = obj[s:s + 16].split(b'\0')[0]
                 if name == b'__text':
-                    _, sz, fo = struct.unpack_from('<QQI', obj, s + 32)
+                    _, sz, fo, _, reloff, nreloc = struct.unpack_from('<QQIIII', obj, s + 32)
+                    # The image is used as it is, unlinked: every branch must be resolved
+                    # by the assembler (use L-prefixed local labels).
+                    assert nreloc == 0, f'{nreloc} unresolved relocation(s) in the commpage'
                     return obj[fo:fo + sz]
         off += size
     raise SystemExit('no __text section')

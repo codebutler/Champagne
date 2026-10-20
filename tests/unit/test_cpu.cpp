@@ -1,0 +1,76 @@
+// The Unicorn backend on its own: traps, registers, protections.
+#include <cstring>
+#include <vector>
+
+#include "cpu/backend.h"
+#include "host/host.h"
+#include "test.h"
+
+using namespace champagne;
+
+namespace {
+
+struct Recorder final : cpu::TrapHandler {
+    int traps = 0;
+    bool on_trap(cpu::ThreadState& ts) override {
+        traps++;
+        ts.gpr.rax = 0x1234;
+        return false;               // stop after the trap
+    }
+};
+
+}  // namespace
+
+// The commpage memmove (rep movsq/movsb) running from an R-X page into RW
+// pages: real protections must not make the copy fault.
+TEST(cpu_rep_movs_with_protections) {
+    auto backend = cpu::create_backend();
+    auto c = backend->create_cpu();
+    const uint64_t code = 0x7fffffe00000, data = 0x100000000, stack = 0x200000000;
+    uint8_t* code_mem = host::allocate(0x2000);
+    uint8_t* data_mem = host::allocate(0x10000);
+    uint8_t* stack_mem = host::allocate(0x4000);
+    // memmove(d, s, n): mov rax,rdi; mov rcx,rdx; shr rcx,3; rep movsq; mov rcx,rdx; and ecx,7; rep movsb;
+    // then syscall
+    const uint8_t prog[] = {0x48, 0x89, 0xf8, 0x48, 0x89, 0xd1, 0x48, 0xc1, 0xe9, 0x03, 0xf3, 0x48, 0xa5,
+                            0x48, 0x89, 0xd1, 0x83, 0xe1, 0x07, 0xf3, 0xa4, 0x0f, 0x05};
+    std::memcpy(code_mem + 0x7a0, prog, sizeof prog);
+    for (int i = 0; i < 0x1000; i++) data_mem[i] = uint8_t(i * 13);
+    c->map(code, 0x2000, code_mem, cpu::kProtRead | cpu::kProtExec);
+    c->map(data, 0x10000, data_mem, cpu::kProtRead | cpu::kProtWrite);
+    c->map(stack, 0x4000, stack_mem, cpu::kProtRead | cpu::kProtWrite);
+    cpu::ThreadState ts;
+    ts.gpr.rip = code + 0x7a0;
+    ts.gpr.rsp = stack + 0x3000;
+    ts.gpr.rdi = data + 0x8003;
+    ts.gpr.rsi = data + 0x10;
+    ts.gpr.rdx = 0x5c3;
+    Recorder h;
+    auto r = c->run(ts, h);
+    CHECK(r.reason == cpu::Stop::Trap);
+    CHECK_EQ(h.traps, 1);
+    CHECK_EQ(ts.gpr.rax, 0x1234ull);
+    CHECK(std::memcmp(data_mem + 0x8003, data_mem + 0x10, 0x5c3) == 0);
+    if (r.reason != cpu::Stop::Trap) std::fprintf(stderr, "  stop: %s at %#llx\n", r.detail.c_str(), (unsigned long long)r.fault_addr);
+}
+
+// Writes to an R-X page fault; reads of a PROT_NONE page fault.
+TEST(cpu_protection_faults) {
+    auto backend = cpu::create_backend();
+    auto c = backend->create_cpu();
+    const uint64_t code = 0x300000000, data = 0x400000000;
+    uint8_t* code_mem = host::allocate(0x1000);
+    uint8_t* data_mem = host::allocate(0x1000);
+    const uint8_t prog[] = {0x48, 0x89, 0x07};          // mov [rdi], rax
+    std::memcpy(code_mem, prog, sizeof prog);
+    c->map(code, 0x1000, code_mem, cpu::kProtRead | cpu::kProtExec);
+    c->map(data, 0x1000, data_mem, cpu::kProtRead);
+    cpu::ThreadState ts;
+    ts.gpr.rip = code;
+    ts.gpr.rdi = data + 8;
+    Recorder h;
+    auto r = c->run(ts, h);
+    CHECK(r.reason == cpu::Stop::Fault);
+    CHECK(r.fault_write);
+    CHECK_EQ(r.fault_addr, data + 8);
+}

@@ -90,6 +90,9 @@ public:
     // copied, shared memory is shared (fork).
     void copy_from(const AddressSpace& parent);
     uint64_t resident_bytes() const;
+    // The kernel wrote guest memory behind the CPU's back (bulk copies):
+    // translated code in executable regions there must go.
+    void wrote(uint64_t addr, uint64_t size);
 
     uint8_t* translate(gaddr addr, size_t* avail, bool write) override;
 

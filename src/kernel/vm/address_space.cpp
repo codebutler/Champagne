@@ -98,10 +98,9 @@ void AddressSpace::protect(uint64_t addr, uint64_t size, int prot) {
     for (auto& r : pieces) {
         uint64_t lo = std::max(r.start, addr), hi = std::min(r.end, end);
         if (r.prot == prot) continue;
-        bool backend_same = (r.prot != 0) == (prot != 0);
         if (lo == r.start && hi == r.end) {
             regions_[r.start].prot = prot;
-            if (!backend_same) cpu_.protect(lo, hi - lo, prot);
+            cpu_.protect(lo, hi - lo, prot);
             continue;
         }
         // split without remapping: Unicorn splits its own regions on protect
@@ -118,7 +117,7 @@ void AddressSpace::protect(uint64_t addr, uint64_t size, int prot) {
         if (r.start < lo) add(r.start, lo, r.prot);
         add(lo, hi, prot);
         if (hi < r.end) add(hi, r.end, r.prot);
-        if (!backend_same) cpu_.protect(lo, hi - lo, prot);
+        cpu_.protect(lo, hi - lo, prot);
     }
     last_ = nullptr;
 }
@@ -176,6 +175,17 @@ void AddressSpace::copy_from(const AddressSpace& parent) {
         auto obj = MemObject::anonymous(r.size());
         std::memcpy(obj->data(), r.host(), r.size());
         map_object(r.start, r.size(), r.prot, std::move(obj), 0, false);
+    }
+}
+
+void AddressSpace::wrote(uint64_t addr, uint64_t size) {
+    for (const Region* r = region_at_or_above(addr); r && r->start < addr + size;) {
+        if (r->prot & 4) {
+            uint64_t lo = std::max(r->start, addr), hi = std::min(r->end, addr + size);
+            cpu_.code_written(lo, hi - lo);
+        }
+        auto it = regions_.upper_bound(r->start);
+        r = it == regions_.end() ? nullptr : &it->second;
     }
 }
 

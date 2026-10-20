@@ -60,12 +60,16 @@ bool slow_path(Thread& t, uint32_t n) {
         return wait_for_memory(t, [&m, p, mask] { return (m.r32(p) & mask) == 0; }, "mutex");
     }
     case kBzero:
-        if (g.rsi) m.fill(g.rdi, 0, g.rsi);
+        if (g.rsi) {
+            m.fill(g.rdi, 0, g.rsi);
+            m.wrote(g.rdi, g.rsi);
+        }
         return true;
     case kMemmove: {
         if (g.rdx) {
             std::vector<uint8_t> tmp = m.read_bytes(g.rsi, g.rdx);
             m.write(g.rdi, tmp.data(), tmp.size());
+            m.wrote(g.rdi, tmp.size());
         }
         g.rax = g.rdi;
         return true;

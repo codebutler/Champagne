@@ -24,11 +24,12 @@ public:
     void float_changed(ThreadState& ts) override;
     void forget(ThreadState& ts) override;
     void interrupt() override;
+    void code_written(uint64_t guest, uint64_t size) override;
     void add_breakpoint(uint64_t addr, std::function<void(const ThreadState&)> fn) override;
 
     // Hook entry points (called from Unicorn).
     void on_syscall();
-    bool on_bad_memory(int type, uint64_t addr);
+    bool on_bad_memory(int type, uint64_t addr, int size);
     void on_interrupt(uint32_t intno);
     void on_breakpoint(uint64_t addr);
 

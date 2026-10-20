@@ -34,6 +34,7 @@ public:
     void float_changed(cpu::ThreadState&) override {}
     void forget(cpu::ThreadState&) override {}
     void interrupt() override {}
+    void code_written(uint64_t, uint64_t) override {}
     void add_breakpoint(uint64_t, std::function<void(const cpu::ThreadState&)>) override {}
 };
 

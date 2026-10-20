@@ -130,10 +130,10 @@
 
     .org 0x780          # bcopy(s, d, n)
     xchg rdi, rsi
-    jmp memmove
+    jmp Lmemmove        # L: assembler-local, so no relocation is left for a linker
 
     .org 0x7a0          # memmove(d, s, n) -> d: over 8 KB, or a backward overlap, in the kernel
-memmove:
+Lmemmove:
     mov rax, rdi
     cmp rdx, 0x2000
     ja 5f
@@ -156,7 +156,7 @@ memmove:
     ret
 
     .org 0x1200         # longcopy
-    jmp memmove
+    jmp Lmemmove
 
     .org 0x1600         # backoff (PFZ)
     ret

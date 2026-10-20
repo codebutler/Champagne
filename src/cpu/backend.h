@@ -76,6 +76,10 @@ public:
     // Thread-safe: makes the running thread stop soon (Stop::Interrupted).
     virtual void interrupt() = 0;
 
+    // The kernel wrote to executable guest memory directly: drop any code
+    // translated from it.
+    virtual void code_written(uint64_t guest, uint64_t size) = 0;
+
     // Debugging: calls `fn` (with the registers current) whenever guest code
     // reaches `addr`. Slows execution; for diagnostics only.
     virtual void add_breakpoint(uint64_t addr, std::function<void(const ThreadState&)> fn) = 0;
