@@ -373,6 +373,8 @@ std::optional<KMsg> vm_allocate_impl(Ctx& c, uint64_t addr, uint64_t size, int f
         return mig_reply(c.req, KERN_NO_SPACE);
     }
     vm.map_anonymous(addr, size, 3);
+    if (flags & 0x2)                                            // VM_FLAGS_PURGABLE
+        vm.region_containing(addr)->obj->purgeable_state = 0;  // VM_PURGABLE_NONVOLATILE
     *out = addr;
     return std::nullopt;
 }
@@ -380,6 +382,11 @@ std::optional<KMsg> vm_allocate_impl(Ctx& c, uint64_t addr, uint64_t size, int f
 std::optional<KMsg> vm_allocate(Ctx& c) {
     uint64_t a = c.args.u64(), s = c.args.u64();
     int flags = c.args.i32();
+    CHP_LOG(Vm, "{}: vm_allocate {:#x}+{:#x} flags {:#x}", c.task.name(), a, s, flags);
+    // xnu's mach_vm_allocate ignores the address for VM_FLAGS_ANYWHERE and
+    // searches from the bottom of the map; callers pass uninitialised values
+    // (CoreImage does), which as a hint ran past the top: KERN_NO_SPACE.
+    if (flags & 1) a = 0;
     uint64_t out;
     if (auto err = vm_allocate_impl(c, a, s, flags, vm::kPageSize, &out)) return err;
     Writer w;
@@ -457,7 +464,28 @@ std::optional<KMsg> vm_copy(Ctx& c) {
     return ok(c.req);
 }
 
-std::optional<KMsg> vm_purgable_control(Ctx& c) { return ok(c.req, words({0})); }
+// vm_purgable_control(address, control, inout state). The state belongs to
+// the VM object; SET_STATE returns the previous state, GET_STATE the current
+// one. Only objects allocated with VM_FLAGS_PURGABLE qualify.
+std::optional<KMsg> vm_purgable_control(Ctx& c) {
+    enum { SET_STATE = 0, GET_STATE = 1, PURGE_ALL = 3, STATE_MASK = 3 };
+    uint64_t addr = c.args.u64();
+    int control = c.args.i32(), state = c.args.i32();
+    if (control == PURGE_ALL) return ok(c.req, words({0}));
+    const vm::Region* r = c.task.vm().region_containing(addr);
+    if (!r || r->obj->purgeable_state < 0) return mig_reply(c.req, KERN_INVALID_ARGUMENT);
+    int old = r->obj->purgeable_state;
+    if (control == SET_STATE) {
+        int want = state & STATE_MASK;
+        // EMPTY can't be set; asking for it is asking for VOLATILE
+        r->obj->purgeable_state = want == 2 ? 1 : want;
+    } else if (control != GET_STATE) {
+        return mig_reply(c.req, KERN_INVALID_ARGUMENT);
+    }
+    CHP_LOG(Mig, "{}: purgable_control {:#x} control {} state {:#x} (was {})", c.task.name(), addr, control,
+            state, old);
+    return ok(c.req, words({uint32_t(old)}));
+}
 
 std::optional<KMsg> vm_region(Ctx& c) {
     uint64_t a = c.args.u64();

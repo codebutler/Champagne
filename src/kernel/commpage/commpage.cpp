@@ -16,8 +16,11 @@ namespace {
 
 #include "gen/commpage_image.inc"
 
-// _cpu_capabilities: MMX, SSE, SSE2, SSE3, cache64, fast thread-local, SupplementalSSE3, 64-bit, 1 CPU
-constexpr uint32_t kCapabilities = 0x01 | 0x02 | 0x04 | 0x08 | 0x20 | 0x80 | 0x100 | 0x40000000 | (1 << 16);
+// _cpu_capabilities (osfmk/i386/cpu_capabilities.h), matching what the
+// emulated CPU (a Penryn) reports through cpuid: MMX, SSE, SSE2, SSE3,
+// 64-byte cache lines, fast thread-local storage, SSSE3, 64-bit, SSE4.1,
+// uniprocessor, one CPU. No SSE4.2.
+constexpr uint32_t kCapabilities = 0x01 | 0x02 | 0x04 | 0x08 | 0x20 | 0x80 | 0x100 | 0x200 | 0x400 | 0x8000 | (1 << 16);
 
 // Parks `t` until `ready()` holds; the native code then retries. Memory
 // conditions are re-checked whenever another thread has run (the kernel

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <format>
 #include <stdexcept>
 
@@ -47,26 +49,41 @@ void Task::add_image(LoadedImage img) {
     auto it = std::lower_bound(images_.begin(), images_.end(), img.lo,
                                [](const LoadedImage& a, uint64_t lo) { return a.lo < lo; });
     it = images_.insert(it, std::move(img));
-    // CHAMPAGNE_BREAK=sym,sym...: a backtrace whenever a guest function is entered
+    // CHAMPAGNE_BREAK=sym,sym+0x1c,...: registers and a backtrace whenever
+    // guest code reaches a symbol (or an offset into it)
     static const std::string breaks = host::getenv("CHAMPAGNE_BREAK");
     if (breaks.empty()) return;
     const LoadedImage& li = *it;
+    std::map<std::string, std::vector<uint64_t>> wanted;   // symbol -> offsets
+    size_t pos = 0;
+    while (pos <= breaks.size()) {
+        size_t e = breaks.find(',', pos);
+        if (e == std::string::npos) e = breaks.size();
+        std::string item = breaks.substr(pos, e - pos);
+        size_t plus = item.find('+');
+        uint64_t off = plus == std::string::npos ? 0 : std::strtoull(item.c_str() + plus + 1, nullptr, 0);
+        if (!item.empty()) wanted[item.substr(0, plus)].push_back(off);
+        pos = e + 1;
+    }
     for (auto& sym : image_symbols(li)) {
-        std::string name = sym.name;
-        if (("," + breaks + ",").find("," + name + ",") == std::string::npos) continue;
-        uint64_t addr = sym.value + li.slide;
-        cpu_->add_breakpoint(addr, [this, name](const cpu::ThreadState& ts) {
-            static int hits = 0;
-            if (++hits > 200) return;
-            std::string bt = "  -> " + symbolicate(vm_->r64(ts.gpr.rsp));
-            cpu::ThreadState frame = ts;
-            std::string rest = backtrace(frame, 25);
-            std::fprintf(stderr, "[break] %s: %s(%#llx, %#llx, %#llx, %#llx)\n%s\n%s\n", name_.c_str(), name.c_str(),
-                         (unsigned long long)ts.gpr.rdi, (unsigned long long)ts.gpr.rsi,
-                         (unsigned long long)ts.gpr.rdx, (unsigned long long)ts.gpr.rcx, bt.c_str(),
-                         rest.substr(rest.find('\n') == std::string::npos ? rest.size() : rest.find('\n') + 1).c_str());
-        });
-        CHP_WARN("[break] {}: breakpoint on {} at {:#x}", name_, name, addr);
+        auto w = wanted.find(sym.name);
+        if (w == wanted.end()) continue;
+        for (uint64_t off : w->second) {
+            std::string name = off ? std::format("{}+{:#x}", sym.name, off) : sym.name;
+            uint64_t addr = sym.value + li.slide + off;
+            cpu_->add_breakpoint(addr, [this, name, off](const cpu::ThreadState& ts) {
+                static int hits = 0;
+                if (++hits > 400) return;
+                std::string head = off ? "" : "  -> " + symbolicate(vm_->r64(ts.gpr.rsp)) + "\n";
+                std::string rest = backtrace(ts, 25);
+                rest = rest.substr(rest.find('\n') == std::string::npos ? rest.size() : rest.find('\n') + 1);
+                std::fprintf(stderr, "[break] %s: %s rax %#llx rdi %#llx rsi %#llx rdx %#llx rcx %#llx\n%s%s\n",
+                             name_.c_str(), name.c_str(), (unsigned long long)ts.gpr.rax,
+                             (unsigned long long)ts.gpr.rdi, (unsigned long long)ts.gpr.rsi,
+                             (unsigned long long)ts.gpr.rdx, (unsigned long long)ts.gpr.rcx, head.c_str(), rest.c_str());
+            });
+            CHP_WARN("[break] {}: breakpoint on {} at {:#x}", name_, name, addr);
+        }
     }
 }
 

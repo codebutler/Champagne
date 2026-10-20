@@ -79,10 +79,11 @@ build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEd
 CHAMPAGNE_ROOT=~/snowleopard-root ctest --test-dir build --output-on-failure
 ```
 
-`unit` (Mach-O, Blowfish, plists, VM), `layers` (the include rules),
-`guest` (golden command-line runs) and `gui_textedit` (TextEdit typing,
-compared with the reference screenshot). The last two are skipped without
-`CHAMPAGNE_ROOT`.
+`unit` (Mach-O, Blowfish, plists, VM, metadata store, CPU backend),
+`layers` (the include rules), `guest` (golden command-line runs),
+`gui_textedit` (TextEdit typing, compared with the reference screenshot) and
+`gui_apps` (Stickies, Font Book and Dictionary reach their windows). The
+last three are skipped without `CHAMPAGNE_ROOT`.
 
 ## Documentation
 

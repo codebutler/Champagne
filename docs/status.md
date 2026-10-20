@@ -15,29 +15,28 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
 
 | App | State |
 |---|---|
-| TextEdit | works (reference test) |
-| Stickies | works: its window draws |
+| TextEdit | works (reference screenshot test) |
+| Stickies, Font Book, Dictionary | their windows draw (smoke test `gui_apps`) |
+| Calculator | its window frame draws; the content is grey: it asks for a window surface (`CGSAddSurface`, then `CGSSetSurfaceBounds` fails with 1001), which the WindowServer doesn't implement |
 | Preview | starts, shows no window (normal without a document) |
-| Calculator, Font Book, Dictionary | crash in CoreImage's software renderer (the prototype too, see below) |
 
-**CoreImage crash.** `QuartzCore\`_fe_fragment_render_quad+0xb3` reads
-through a null destination bitmap: `_fe_sw_quad` builds a render state
-whose field +0x20 (an `fe_bitmap`, later passed to
-`_fe_bitmap_ensure_data`) comes from the software context (`[ctx+0x228]`,
-or a path through `[ctx+0x200]`), and it is null for the second filter
-program CoreUI renders in `ApplyEffectsToImage`; the first programs render.
-The fragment JIT works (RWX buffer, then R-X), no IOSurface is involved,
-and the prototype crashes identically. Next step: break on
-`_fe_context_load_kernel` / `_fe_tree_render_apply_1` and find where the
-intermediate destination for a multi-pass filter should be created.
-Dictionary first needed securityd's notification segment
-(`/var/db/mds/messages/se_SecurityMessages`), which the securityd service
-now creates.
+**The CoreImage crash (fixed).** Calculator, Font Book and Dictionary used to
+crash in `QuartzCore\`_fe_fragment_render_quad` (the prototype too). CoreImage
+allocates intermediate bitmaps with `mach_vm_allocate(VM_FLAGS_ANYWHERE |
+VM_FLAGS_PURGABLE)` and passes an uninitialised address. xnu ignores the
+address for `VM_FLAGS_ANYWHERE`; Champagne used it as a search hint, ran past
+the top of the address space and answered `KERN_NO_SPACE`, so CoreImage had
+no destination and drew through a null pointer. Found on the way and fixed
+too: purgeable memory now has xnu's semantics (state per VM object, old
+state returned), and the commpage capability bits and `hw.optional.sse4_1`
+match what the emulated CPU reports through `cpuid`.
 
 ## Debugging aids
 
-* `CHAMPAGNE_BREAK=_symbol,...` prints the arguments and a backtrace each
-  time a guest function is entered (`___cxa_throw` finds C++ exceptions).
+* `CHAMPAGNE_BREAK=_symbol,_symbol+0x2a7,...` prints registers and a
+  backtrace whenever guest code reaches a symbol or an offset into it
+  (`___cxa_throw` finds C++ exceptions; an offset just after a call shows its
+  return value in rax).
 * `CHAMPAGNE_LOG=sys CHAMPAGNE_TRACE=1` traces every BSD call with paths.
 * `--watchdog S` / `--idle-exit S` dump every thread's backtrace.
 

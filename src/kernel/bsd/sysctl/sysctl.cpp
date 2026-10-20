@@ -96,7 +96,7 @@ const std::vector<Entry>& table() {
         {"hw.optional.sse2", {100, 13}, int32_t(1)},
         {"hw.optional.sse3", {100, 14}, int32_t(1)},
         {"hw.optional.supplementalsse3", {100, 15}, int32_t(1)},
-        {"hw.optional.sse4_1", {100, 16}, int32_t(0)},
+        {"hw.optional.sse4_1", {100, 16}, int32_t(1)},      // as the emulated Penryn's cpuid says
         {"hw.optional.sse4_2", {100, 17}, int32_t(0)},
         {"hw.optional.floatingpoint", {100, 18}, int32_t(1)},
         {"hw.cpufrequency_max", {100, 19}, Quad{2000000000}},

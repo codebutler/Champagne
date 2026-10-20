@@ -45,6 +45,11 @@ public:
     uint64_t size() const { return size_; }
     bool is_shared() const { return static_cast<bool>(shm_); }
 
+    // Purgeable memory (VM_FLAGS_PURGABLE): -1 if not purgeable, else
+    // VM_PURGABLE_NONVOLATILE (0), VOLATILE (1) or EMPTY (2). Champagne
+    // never purges, so volatile memory keeps its contents.
+    int purgeable_state = -1;
+
 private:
     MemObject() = default;
     uint8_t* data_ = nullptr;

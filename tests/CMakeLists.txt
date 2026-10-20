@@ -15,4 +15,5 @@ add_test(NAME layers COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/ch
 # These need CHAMPAGNE_ROOT in the environment and are skipped without it.
 add_test(NAME guest COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/guest/run_guest_tests.py $<TARGET_FILE:champagne>)
 add_test(NAME gui_textedit COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_textedit_test.py $<TARGET_FILE:champagne>)
-set_tests_properties(guest gui_textedit PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME gui_apps COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_app_smoke.py $<TARGET_FILE:champagne>)
+set_tests_properties(guest gui_textedit gui_apps PROPERTIES SKIP_RETURN_CODE 77)
