@@ -17,7 +17,7 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
 |---|---|
 | TextEdit | works (reference screenshot test) |
 | Stickies, Font Book, Dictionary | their windows draw (smoke test `gui_apps`) |
-| Calculator | its window frame draws; the content is grey: it asks for a window surface (`CGSAddSurface`, then `CGSSetSurfaceBounds` fails with 1001), which the WindowServer doesn't implement |
+| Calculator | its window frame draws; the content is grey: it is a layer-backed view, which 10.6 renders with Core Animation through OpenGL into a WindowServer surface. Needs surfaces, a minimal IOKit display service and the guest's software OpenGL renderer; see [layer-backed-views.md](layer-backed-views.md) |
 | Preview | starts, shows no window (normal without a document) |
 
 **The CoreImage crash (fixed).** Calculator, Font Book and Dictionary used to

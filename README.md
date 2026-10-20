@@ -90,6 +90,7 @@ last three are skipped without `CHAMPAGNE_ROOT`.
 * [docs/architecture.md](docs/architecture.md): layers, dependency rules, threading, how a trap is handled
 * [docs/address-space.md](docs/address-space.md): the guest's fixed address ranges
 * [docs/decisions/](docs/decisions/): one short record per decision
+* [docs/layer-backed-views.md](docs/layer-backed-views.md): why Calculator's content is grey, and what fixing it needs
 * [docs/protocols/cgs-protocol-10.6.md](docs/protocols/cgs-protocol-10.6.md): the 10.6 WindowServer protocol
 * [docs/handoff-2026-10-20.md](docs/handoff-2026-10-20.md): the hand-off this project started from, with everything the Python prototype established
 
