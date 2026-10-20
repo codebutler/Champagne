@@ -1,0 +1,99 @@
+# Champagne
+
+Champagne runs Mac OS X 10.6 (Snow Leopard) x86-64 applications without a
+virtual machine, the way Wine runs Windows programs. Only the kernel is
+reimplemented: Mach IPC, BSD system calls, virtual memory, the commpage and
+exec. Everything above it runs unmodified from a real 10.6.7 system: dyld,
+libSystem, Foundation, AppKit, CoreGraphics. Daemons that need privileges or
+hardware are replaced by host-side services; the main one is the
+WindowServer, which shows guest windows on the host.
+
+TextEdit 10.6.7, typing, under Champagne on an Apple Silicon Mac:
+
+![TextEdit 10.6.7 under Champagne](tests/gui/reference/textedit-10.6-typed.png)
+
+## Status
+
+| Milestone | Scope | State |
+|---|---|---|
+| M0 | CMake skeleton, host interfaces, Mach-O, guest ABI, unit tests | done |
+| M1 | VM, exec, trap gateway, Unicorn backend, commpage, BSD file calls, sysctl | done: `echo`, `ls /` |
+| M2 | Mach IPC, kernel MIG, wait queues, bsdthread, workqueues, psynch, kqueue | done: `sw_vers`, `defaults`, `plutil` |
+| M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | services done; the portable metadata store is not written (macOS host volfs is used) |
+| M4 | WindowServer, PNG output | done: the TextEdit screenshot matches the reference pixel for pixel |
+| M5 | Live windows and input on macOS; performance | live windows work; document window in about 5 s (target ≤ 6 s) |
+| later | Native backend (Linux first), Windows host, HLE overrides | not started |
+
+See [docs/status.md](docs/status.md) for what is missing.
+
+## Building
+
+Needs CMake ≥ 3.24, Ninja and a C++20 compiler (Apple clang on macOS).
+Unicorn is a pinned submodule and is built with the project.
+
+```bash
+git submodule update --init
+cmake -S . -B build -G Ninja
+ninja -C build
+```
+
+## A 10.6.7 system root
+
+Apple's software can't be redistributed: build your own root from your own
+install media (about 4.7 GB):
+
+```bash
+tools/make_root.sh ~/Downloads/10.6.7-10J4139-ACDT-OSX.dmg ~/snowleopard-root
+```
+
+## Running
+
+```bash
+build/launcher/champagne --root ~/snowleopard-root /usr/bin/sw_vers
+```
+
+```bash
+build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEdit.app/Contents/MacOS/TextEdit
+```
+
+| Option | Meaning |
+|---|---|
+| `--root DIR` | the 10.6 system (never written to) |
+| `--overlay DIR` | the writable layer above it (default `~/.champagne/overlay`) |
+| `--uid N` | user to run as (501, the default, is `cyan`; 0 is root) |
+| `--screenshot PNG` | write the composited screen (and each window) as PNGs |
+| `--window` | show guest windows as host windows (macOS) |
+| `--idle-exit S` | exit (with a thread dump) after S seconds under 5 % CPU |
+| `--watchdog S` | dump every thread and exit after S seconds |
+
+| Environment | Meaning |
+|---|---|
+| `CHAMPAGNE_LOG` | comma-separated categories: `sys` (with `CHAMPAGNE_TRACE=1`: every syscall), `msg`, `mig`, `asl`, `boot`, `task`, `thread`, `ws`, `wsall`, `file`, `vm`, `attr`, `sock`, `sysctl`, `securityd`, `sched`, `all` |
+| `CHAMPAGNE_DAEMONS` | launchd jobs allowed to start (default: coreservicesd, fontd, FontWorker) |
+| `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2`; starts 2 s after a document-sized window draws |
+| `CHAMPAGNE_SLICE`, `CHAMPAGNE_STALL` | time slice (20 ms) and stall-breaker threshold (200 ms) |
+
+## Tests
+
+```bash
+CHAMPAGNE_ROOT=~/snowleopard-root ctest --test-dir build --output-on-failure
+```
+
+`unit` (Mach-O, Blowfish, plists, VM), `layers` (the include rules),
+`guest` (golden command-line runs) and `gui_textedit` (TextEdit typing,
+compared with the reference screenshot). The last two are skipped without
+`CHAMPAGNE_ROOT`.
+
+## Documentation
+
+* [docs/architecture.md](docs/architecture.md): layers, dependency rules, threading, how a trap is handled
+* [docs/address-space.md](docs/address-space.md): the guest's fixed address ranges
+* [docs/decisions/](docs/decisions/): one short record per decision
+* [docs/protocols/cgs-protocol-10.6.md](docs/protocols/cgs-protocol-10.6.md): the 10.6 WindowServer protocol
+* [docs/handoff-2026-10-20.md](docs/handoff-2026-10-20.md): the hand-off this project started from, with everything the Python prototype established
+
+## Licence
+
+Not decided yet. Champagne links Unicorn (GPLv2), so distributed builds that
+include the emulation backend are GPL; see
+[docs/decisions/0002-unicorn.md](docs/decisions/0002-unicorn.md).
