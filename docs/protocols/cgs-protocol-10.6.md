@@ -760,3 +760,13 @@ confirmed by the traffic lights' rollover. [V]
 **Scroll wheel events (22)** carry 11/12 (line deltas, vertical/horizontal,
 16-bit), 93/94 (16.16 fixed-point deltas), 96/97 (pixel deltas) and 88
 (continuous: a trackpad). (`tools/research/cgs/ev/t_wheel.py`) [V]
+
+**Resizing.** AppKit brackets a live resize with `DisableUpdateForConnections`
+29243 and `ReenableUpdateForConnections` 29244 (`n, cids[n]`). The server
+must show nothing in between and then present the new geometry and pixels
+together; otherwise the screen shows the new size with old pixels, then the
+new pixels (flicker). The real server re-enables by itself after a timeout;
+Champagne uses one second. During the first resize AppKit also sends
+`CreateWindowAlphaPlane` 29263, which gives the window a new backing: that
+backing must keep the old pixels, because AppKit redraws only what it
+believes changed. [V, TextEdit]

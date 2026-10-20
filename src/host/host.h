@@ -153,6 +153,7 @@ struct WindowUpdate {
     bool has_frame = false;                     // a new frame: xRGB bytes, `rowbytes` per row
     std::vector<uint8_t> frame;
     uint32_t rowbytes = 0;
+    int frame_width = 0, frame_height = 0;      // the frame's own size (the window may differ)
     int restack = 0;                            // 1: to the front, -1: to the back
 };
 

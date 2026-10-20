@@ -30,17 +30,19 @@ public:
     void update(uint32_t id, WindowUpdate u) override {
         std::lock_guard g(mutex_);
         auto& p = pending_[id];
-        bool had_frame = p.has_frame;
-        std::vector<uint8_t> old_frame;
-        uint32_t old_rowbytes = p.rowbytes;
-        if (had_frame && !u.has_frame) old_frame = std::move(p.frame);
-        int restack = u.restack ? u.restack : p.restack;
+        // a geometry-only update keeps a frame that is still pending, with its own size
+        bool keep_frame = p.has_frame && !u.has_frame;
+        WindowUpdate pending_frame;
+        if (keep_frame) pending_frame = std::move(p);
+        int restack = u.restack ? u.restack : (keep_frame ? pending_frame.restack : p.restack);
         p = std::move(u);
         p.restack = restack;
-        if (had_frame && !p.has_frame) {
+        if (keep_frame) {
             p.has_frame = true;
-            p.frame = std::move(old_frame);
-            p.rowbytes = old_rowbytes;
+            p.frame = std::move(pending_frame.frame);
+            p.rowbytes = pending_frame.rowbytes;
+            p.frame_width = pending_frame.frame_width;
+            p.frame_height = pending_frame.frame_height;
         }
         closed_.erase(id);
     }
@@ -179,23 +181,41 @@ void MacDisplay::tick() {
                                                        backing:NSBackingStoreBuffered
                                                          defer:NO];
             ChampagneView* view = [[ChampagneView alloc] initWithFrame:NSMakeRect(0, 0, p.width, p.height)];
+            // A layer-hosting view: the layer is ours, and AppKit never redraws
+            // it (a layer-backed view is redisplayed on every resize step, which
+            // blanked the content: the flashing). The last frame stays at its
+            // own size in the top-left corner; area the guest hasn't drawn yet
+            // stays empty instead of showing stretched pixels.
+            CALayer* layer = [CALayer layer];
+            // AppKit gives a flipped view's hosted layer flipped geometry, so
+            // the visual top-left is "bottom left" in gravity terms.
+            layer.contentsGravity = kCAGravityBottomLeft;
+            layer.contentsScale = 1;                     // one guest pixel per point
+            layer.actions = @{@"contents" : [NSNull null], @"bounds" : [NSNull null],
+                              @"position" : [NSNull null], @"frame" : [NSNull null]};
+            view.layer = layer;
             view.wantsLayer = YES;
             win.contentView = view;
             win.acceptsMouseMovedEvents = YES;
             win.hasShadow = YES;
             win.opaque = NO;
+            win.backgroundColor = NSColor.clearColor;     // undrawn area is empty, not white
             win.releasedWhenClosed = NO;
             windows_[wid] = win;
         }
+        // geometry and pixels change together, without implicit animations
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         [win setFrame:host_rect(p.x, p.y, p.width, p.height) display:NO];
         // menus and floating panels float; the guest menu bar hides with the app
         win.level = (p.level < 24 || p.level >= 100) ? p.level : 3;
         win.hidesOnDeactivate = p.level >= 3;
-        if (p.has_frame && !p.frame.empty()) {
+        if (p.has_frame && !p.frame.empty() && p.frame_width > 0 && p.frame_height > 0 &&
+            p.frame.size() >= size_t(p.rowbytes) * size_t(p.frame_height)) {
             CFDataRef data = CFDataCreate(nullptr, p.frame.data(), CFIndex(p.frame.size()));
             CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
             CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-            CGImageRef img = CGImageCreate(size_t(p.width), size_t(p.height), 8, 32, p.rowbytes, cs,
+            CGImageRef img = CGImageCreate(size_t(p.frame_width), size_t(p.frame_height), 8, 32, p.rowbytes, cs,
                                            CGBitmapInfo(kCGImageAlphaNoneSkipFirst) | CGBitmapInfo(kCGBitmapByteOrder32Big), provider, nullptr,
                                            false, kCGRenderingIntentDefault);
             win.contentView.layer.contents = (__bridge id)img;
@@ -204,6 +224,7 @@ void MacDisplay::tick() {
             CGDataProviderRelease(provider);
             CFRelease(data);
         }
+        [CATransaction commit];
         if (p.visible && !win.visible) {
             if (!activated_) {
                 // like any launched app, come to the front with the first window

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compares two RGB PNGs pixel by pixel.
 
-    compare_png.py ACTUAL REFERENCE [--max-diff N] [--ignore X0,Y0,X1,Y1 ...]
+    compare_png.py ACTUAL REFERENCE [--max-diff N] [--ignore X0,Y0,X1,Y1 ...] [--only X0,Y0,X1,Y1]
 
 Exits 0 when at most N pixels differ outside the ignored rectangles (the
 blinking caret, for instance), and prints the bounding box of differences.
@@ -60,6 +60,7 @@ def main():
     ap.add_argument('reference')
     ap.add_argument('--max-diff', type=int, default=0)
     ap.add_argument('--ignore', action='append', default=[])
+    ap.add_argument('--only', help='compare just this rectangle')
     a = ap.parse_args()
     w1, h1, r1 = read_png(a.actual)
     w2, h2, r2 = read_png(a.reference)
@@ -67,6 +68,7 @@ def main():
         print(f'size differs: {w1}x{h1} vs {w2}x{h2}')
         return 1
     ignore = [tuple(int(v) for v in s.split(',')) for s in a.ignore]
+    only = tuple(int(v) for v in a.only.split(',')) if a.only else (0, 0, w1, h1)
     n, box = 0, None
     for y in range(h1):
         if r1[y] == r2[y]:
@@ -75,6 +77,8 @@ def main():
             if r1[y][3 * x:3 * x + 3] == r2[y][3 * x:3 * x + 3]:
                 continue
             if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in ignore):
+                continue
+            if not (only[0] <= x < only[2] and only[1] <= y < only[3]):
                 continue
             n += 1
             box = (x, y, x, y) if box is None else (min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y))

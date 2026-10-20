@@ -158,6 +158,13 @@ private:
     Window* key_window_now();
     void start_input_script(const std::string& script);
     void scroll_region(Window& w, const std::vector<int32_t>& region, int dx, int dy);
+
+    // Telling sinks about changes. Between DisableUpdateForConnections and
+    // ReenableUpdateForConnections (AppKit brackets resizes with them) changes
+    // are held and then shown at once: geometry and pixels together.
+    enum Change : unsigned { kMoved = 1, kFlushed = 2, kOrdered = 4, kRaised = 8, kLowered = 16 };
+    void notify(Window& w, Change c);
+    void release_updates();
     void update_tracking(double gx, double gy);
 
     std::map<uint32_t, std::unique_ptr<Shmem>> shmems_;
@@ -181,6 +188,9 @@ private:
     std::map<std::pair<int32_t, std::string>, int> seen_;
     uint64_t started_;
     bool first_document_ = false;
+    int updates_disabled_ = 0;
+    uint64_t disabled_since_ = 0;
+    std::map<uint32_t, unsigned> deferred_;     // wid -> Change bits held while disabled
 };
 
 }  // namespace champagne::services::ws

@@ -196,6 +196,12 @@ void Shmem::put(size_t off, const void* d, size_t n) { std::memcpy(data() + off,
 WindowServer::WindowServer(kernel::Kernel& k) : Service(k, "windowserver"), started_(host::monotonic_ns()) {
     death_watch_ = std::make_shared<kernel::mach::Port>("ws-session");
     setup_displays();
+    // Like the real server, updates disabled for over a second come back on
+    // their own (a client that dies mid-resize mustn't freeze the screen).
+    k.add_poller([this] {
+        if (updates_disabled_ > 0 && host::monotonic_ns() - disabled_since_ > 1'000'000'000) release_updates();
+        return false;
+    });
     std::string script = host::getenv("CHAMPAGNE_INPUT");
     if (!script.empty()) start_input_script(script);
 }
@@ -344,8 +350,19 @@ void WindowServer::fill_window_info(Window& w, bool bump) {
 // bytes (depth 4), row 0 at the top.
 void WindowServer::make_backing(Window& w) {
     uint32_t width = uint32_t(std::max(w.width(), 1)), height = uint32_t(std::max(w.height(), 1));
+    // A new backing (resize, or an alpha plane added) keeps what was drawn:
+    // AppKit redraws only what it believes changed.
+    Shmem* old_px = w.pixels;
+    uint32_t old_rb = w.rowbytes;
+    Shmem* old_alpha = w.alpha;
+    uint32_t old_arb = w.alpha_rowbytes;
     w.rowbytes = (width * 4 + 63) & ~63u;
     w.pixels = new_shmem(size_t(w.rowbytes) * height);
+    if (old_px && old_rb) {
+        size_t n = std::min(old_rb, w.rowbytes);
+        size_t rows = std::min<size_t>(old_px->size() / old_rb, height);
+        for (size_t y = 0; y < rows; y++) std::memcpy(w.pixels->data() + y * w.rowbytes, old_px->data() + y * old_rb, n);
+    }
     if (!w.backing) {
         w.backing = new_shmem(kPage);
         w.guard = new_shmem(kPage);
@@ -353,6 +370,12 @@ void WindowServer::make_backing(Window& w) {
     if (w.has_alpha) {
         w.alpha_rowbytes = (width + 63) & ~63u;
         w.alpha = new_shmem(size_t(w.alpha_rowbytes) * height);
+        if (old_alpha && old_arb) {
+            size_t n = std::min(old_arb, w.alpha_rowbytes);
+            size_t rows = std::min<size_t>(old_alpha->size() / old_arb, height);
+            for (size_t y = 0; y < rows; y++)
+                std::memcpy(w.alpha->data() + y * w.alpha_rowbytes, old_alpha->data() + y * old_arb, n);
+        }
     }
     Shmem& b = *w.backing;
     b.le32(0x04, {b.rd32(0x04) + 1, width, height, w.pixels->id(), w.has_alpha ? w.alpha->id() : 0, w.rowbytes,
@@ -360,10 +383,38 @@ void WindowServer::make_backing(Window& w) {
     CHP_LOG(Ws, "backing for window {}: {}x{} rowbytes {}", w.wid, width, height, w.rowbytes);
 }
 
+void WindowServer::notify(Window& w, Change c) {
+    if (updates_disabled_ > 0) {
+        deferred_[w.wid] |= c;
+        return;
+    }
+    for (Sink* s : sinks_) {
+        if (c & kOrdered) s->ordered(w);
+        if (c & (kRaised | kLowered)) s->restacked(w, c & kRaised);
+        if (c & kFlushed) s->flushed(w);
+        else if (c & kMoved) s->moved(w);
+    }
+}
+
+void WindowServer::release_updates() {
+    updates_disabled_ = 0;
+    auto held = std::move(deferred_);
+    deferred_.clear();
+    for (auto& [wid, bits] : held) {
+        auto it = windows_.find(wid);
+        if (it == windows_.end()) continue;
+        Window& w = *it->second;
+        // a window that has drawn shows its new geometry and pixels in one update
+        unsigned c = bits;
+        if ((c & kMoved) && w.flushes) c = (c & ~kMoved) | kFlushed;
+        notify(w, Change(c));
+    }
+}
+
 void WindowServer::raise(Window& w, bool front) {
     ztop_++;
     w.z = front ? ztop_ : -ztop_;
-    for (Sink* s : sinks_) s->restacked(w, front);
+    notify(w, front ? kRaised : kLowered);
 }
 
 void WindowServer::set_ordered(Window& w, bool on, bool front) {
@@ -373,7 +424,7 @@ void WindowServer::set_ordered(Window& w, bool on, bool front) {
     fill_window_info(w);
     CHP_LOG(Ws, "window {} ordered {}", w.wid, on ? "in" : "out");
     if (on && w.conn) activate(*w.conn);
-    for (Sink* s : sinks_) s->ordered(w);
+    notify(w, kOrdered);
 }
 
 void WindowServer::reshape(Window* w, const std::vector<int32_t>& region) {
@@ -386,18 +437,10 @@ void WindowServer::reshape(Window* w, const std::vector<int32_t>& region) {
     w->y0 = y0;
     w->x1 = x1;
     w->y1 = y1;
-    if (resized && w->backing) {
-        Shmem* old = w->pixels;
-        uint32_t old_rb = w->rowbytes;
-        size_t old_rows = old->size() / old_rb;
-        make_backing(*w);
-        size_t n = std::min(old_rb, w->rowbytes);
-        size_t rows = std::min(old_rows, w->pixels->size() / w->rowbytes);
-        for (size_t y = 0; y < rows; y++) std::memcpy(w->pixels->data() + y * w->rowbytes, old->data() + y * old_rb, n);
-    }
+    if (resized && w->backing) make_backing(*w);   // keeps the pixels
     fill_window_info(*w);
     CHP_LOG(Ws, "reshape window {} -> ({},{},{},{}){}", w->wid, x0, y0, x1, y1, resized ? " (resized)" : "");
-    for (Sink* s : sinks_) s->moved(*w);
+    notify(*w, kMoved);
 }
 
 void WindowServer::move_window(Window& w, int dx, int dy) {
@@ -407,7 +450,7 @@ void WindowServer::move_window(Window& w, int dx, int dy) {
     w.y0 += dy;
     w.y1 += dy;
     if (w.info) fill_window_info(w);
-    for (Sink* s : sinks_) s->moved(w);
+    notify(w, kMoved);
 }
 
 // Moves the pixels of `region` (window-local) by (dx, dy) inside the
@@ -441,7 +484,7 @@ void WindowServer::flush(Window* w) {
                      double(host::monotonic_ns() - started_) / 1e9);
     }
     w->lock->le32(0x08, {w->lock->rd32(0x08) ? w->lock->rd32(0x08) - 1 : 0});
-    for (Sink* s : sinks_) s->flushed(*w);
+    notify(*w, kFlushed);
 }
 
 std::optional<KMsg> WindowServer::handle(KMsg& m) {
@@ -644,7 +687,7 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
         if (Window* w = window_arg(m)) {
             w->level = int32_t(u32_at(m, 4));
             fill_window_info(*w);
-            for (Sink* s : sinks_) s->moved(*w);
+            notify(*w, kMoved);
         }
         return ok(m);
     case 29207: {                                   // TerminateWindowList(n, wids)
@@ -658,6 +701,7 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
             if (grab_ == w) grab_ = nullptr;
             if (key_window_ == w) key_window_ = nullptr;
             if (drag_ && drag_->w == w) drag_.reset();
+            deferred_.erase(w->wid);
             for (Sink* s : sinks_) s->closed(*w);
             windows_.erase(it);
         }
@@ -706,6 +750,12 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
         if (w) scroll_region(*w, ints_at(m, 8, n), dx, dy);
         return std::nullopt;                        // simpleroutine
     }
+    case 29243:                                     // DisableUpdateForConnections(n, cids[n])
+        if (updates_disabled_++ == 0) disabled_since_ = host::monotonic_ns();
+        return ok(m);
+    case 29244:                                     // ReenableUpdateForConnections(n, cids[n])
+        if (updates_disabled_ > 0 && --updates_disabled_ == 0) release_updates();
+        return ok(m);
     case 29279:                                     // FlushRegionInline(wid, n, ints): simpleroutine
     case 29280:                                     // FlushRegion(OOL region; wid, n): simpleroutine
         flush(window_arg(m));

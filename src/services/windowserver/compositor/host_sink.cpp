@@ -44,6 +44,8 @@ void HostSink::send(const Window& w, bool with_frame, int restack) {
         u.has_frame = true;
         u.frame = ws_.frame_xrgb(w);
         u.rowbytes = w.rowbytes;
+        u.frame_width = w.width();
+        u.frame_height = w.height();
     }
     display_.update(w.wid, std::move(u));
 }
