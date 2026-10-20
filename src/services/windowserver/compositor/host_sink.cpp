@@ -3,18 +3,20 @@
 namespace champagne::services::ws {
 
 HostSink::HostSink(kernel::Kernel& k, WindowServer& ws, host::Display& display) : ws_(ws), display_(display) {
-    display_.on_mouse = [this](int etype, double gx, double gy, int clicks, uint32_t flags) {
+    host::Display::Input in;
+    in.mouse = [this](int etype, double gx, double gy, int clicks, uint32_t flags) {
         std::lock_guard g(mutex_);
         inbox_.push_back([this, etype, gx, gy, clicks, flags] { ws_.mouse_input(etype, gx, gy, clicks, flags); });
     };
-    display_.on_key = [this](int keycode, uint32_t ch, bool down, uint32_t flags) {
+    in.key = [this](int keycode, uint32_t ch, bool down, uint32_t flags) {
         std::lock_guard g(mutex_);
         inbox_.push_back([this, keycode, ch, down, flags] { ws_.key_input(keycode, ch, down, flags); });
     };
-    display_.on_scroll = [this](double gx, double gy, double dy, double dx, double py, double px, bool cont) {
+    in.scroll = [this](double gx, double gy, double dy, double dx, double py, double px, bool cont) {
         std::lock_guard g(mutex_);
         inbox_.push_back([this, gx, gy, dy, dx, py, px, cont] { ws_.scroll_wheel(gx, gy, dy, dx, py, px, cont); });
     };
+    display_.set_input(std::move(in));
     k.add_poller([this] {
         std::vector<std::function<void()>> todo;
         {
@@ -25,6 +27,10 @@ HostSink::HostSink(kernel::Kernel& k, WindowServer& ws, host::Display& display) 
         return true;                    // a live session never exits for being idle
     });
 }
+
+// The host UI keeps running after the session ends (the kernel is torn
+// down first): input from then on must not reach this sink.
+HostSink::~HostSink() { display_.set_input({}); }
 
 host::WindowUpdate HostSink::geometry(const Window& w) const {
     host::WindowUpdate u;

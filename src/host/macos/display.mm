@@ -58,6 +58,16 @@ public:
 
     int run(std::function<int()> work) override;
 
+    void mouse(int etype, double gx, double gy, int clicks, uint32_t flags) {
+        with_input([&](Input& in) { if (in.mouse) in.mouse(etype, gx, gy, clicks, flags); });
+    }
+    void key(int keycode, uint32_t ch, bool down, uint32_t flags) {
+        with_input([&](Input& in) { if (in.key) in.key(keycode, ch, down, flags); });
+    }
+    void scroll(double gx, double gy, double dy, double dx, double py, double px, bool continuous) {
+        with_input([&](Input& in) { if (in.scroll) in.scroll(gx, gy, dy, dx, py, px, continuous); });
+    }
+
     void tick();
     std::pair<double, double> global_point();
 
@@ -88,11 +98,11 @@ using champagne::host::MacDisplay;
 - (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (void)mouse:(int)etype event:(NSEvent*)e {
-    if (!g_display || !g_display->on_mouse) return;
+    if (!g_display) return;
     auto [gx, gy] = g_display->global_point();
     int clicks = (int)MAX(1, e.clickCount);
     uint32_t flags = 0x100 | ((uint32_t)e.modifierFlags & 0xFF0000);
-    g_display->on_mouse(etype, gx, gy, clicks, flags);
+    g_display->mouse(etype, gx, gy, clicks, flags);
 }
 - (void)mouseDown:(NSEvent*)e { [self mouse:1 event:e]; }
 - (void)mouseUp:(NSEvent*)e { [self mouse:2 event:e]; }
@@ -100,11 +110,11 @@ using champagne::host::MacDisplay;
 - (void)mouseMoved:(NSEvent*)e { [self mouse:5 event:e]; }
 - (void)mouseExited:(NSEvent*)e { [self mouse:5 event:e]; }   // the guest sees the pointer leave too
 - (void)scrollWheel:(NSEvent*)e {
-    if (!g_display || !g_display->on_scroll) return;
+    if (!g_display) return;
     auto [gx, gy] = g_display->global_point();
     double py = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.deltaY * 10;
     double px = e.hasPreciseScrollingDeltas ? e.scrollingDeltaX : e.deltaX * 10;
-    g_display->on_scroll(gx, gy, e.deltaY, e.deltaX, py, px, e.hasPreciseScrollingDeltas);
+    g_display->scroll(gx, gy, e.deltaY, e.deltaX, py, px, e.hasPreciseScrollingDeltas);
 }
 // Mouse movement arrives whether or not the window is key, so the guest's
 // tracking areas (button rollovers, cursor rects) see it.
@@ -119,11 +129,11 @@ using champagne::host::MacDisplay;
     [super updateTrackingAreas];
 }
 - (void)key:(BOOL)down event:(NSEvent*)e {
-    if (!g_display || !g_display->on_key) return;
+    if (!g_display) return;
     NSString* chars = e.charactersIgnoringModifiers;
     uint32_t c = chars.length ? [chars characterAtIndex:0] : 0;
     uint32_t flags = 0x100 | ((uint32_t)e.modifierFlags & 0xFF0000);
-    g_display->on_key(e.keyCode, c, down, flags);
+    g_display->key(e.keyCode, c, down, flags);
 }
 - (void)keyDown:(NSEvent*)e { [self key:YES event:e]; }
 - (void)keyUp:(NSEvent*)e { [self key:NO event:e]; }

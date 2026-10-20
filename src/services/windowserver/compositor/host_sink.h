@@ -14,6 +14,7 @@ namespace champagne::services::ws {
 class HostSink final : public Sink {
 public:
     HostSink(kernel::Kernel& k, WindowServer& ws, host::Display& display);
+    ~HostSink() override;
 
     void flushed(const Window& w) override;
     void ordered(const Window& w) override;

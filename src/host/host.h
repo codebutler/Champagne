@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <span>
@@ -170,16 +171,36 @@ public:
     virtual void update(uint32_t id, WindowUpdate u) = 0;
     virtual void close(uint32_t id) = 0;
 
-    // Input in guest display coordinates. etype is a CGEventType (1 down,
-    // 2 up, 5 moved, 6 dragged); flags are CGEventFlags.
-    std::function<void(int etype, double gx, double gy, int clicks, uint32_t flags)> on_mouse;
-    std::function<void(int keycode, uint32_t ch, bool down, uint32_t flags)> on_key;
-    // Scrolling: deltas in lines (positive: up / left) and in pixels.
-    std::function<void(double gx, double gy, double dy, double dx, double py, double px, bool continuous)> on_scroll;
+    // Where host input goes, in guest display coordinates. etype is a
+    // CGEventType (1 down, 2 up, 5 moved, 6 dragged); flags are CGEventFlags.
+    struct Input {
+        std::function<void(int etype, double gx, double gy, int clicks, uint32_t flags)> mouse;
+        std::function<void(int keycode, uint32_t ch, bool down, uint32_t flags)> key;
+        // Scrolling: deltas in lines (positive: up / left) and in pixels.
+        std::function<void(double gx, double gy, double dy, double dx, double py, double px, bool continuous)> scroll;
+    };
+    // Thread-safe. Once it returns, the previous handlers are never called
+    // again (set_input({}) before destroying what they point to).
+    void set_input(Input in) {
+        std::lock_guard g(input_mutex_);
+        input_ = std::move(in);
+    }
 
     // Runs the host UI on this thread (the main thread) while `work` runs on
     // another; returns work's result once it finishes.
     virtual int run(std::function<int()> work) = 0;
+
+protected:
+    // Calls f(input) under the input lock (from the UI thread).
+    template <class F>
+    void with_input(F&& f) {
+        std::lock_guard g(input_mutex_);
+        f(input_);
+    }
+
+private:
+    std::mutex input_mutex_;
+    Input input_;
 };
 
 // The host's display, or nullptr when this host has none.
