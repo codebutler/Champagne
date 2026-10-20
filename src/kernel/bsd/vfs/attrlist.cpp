@@ -78,33 +78,31 @@ struct Packer {
     }
 };
 
-std::vector<uint8_t> finder_info(const std::string& h) {
-    std::vector<uint8_t> fi;
-    if (host::fs::getxattr(h, "com.apple.FinderInfo", &fi) < 0) fi.clear();
+// An attribute from the metadata store, else from the host file (attributes
+// the 10.6 files came with).
+std::vector<uint8_t> xattr(Sys& s, const std::string& g, const std::string& h, const char* name) {
+    if (auto v = s.k.vfs().meta().xattr(g, name)) return *v;
+    std::vector<uint8_t> v;
+    if (host::fs::getxattr(h, name, &v) < 0) v.clear();
+    return v;
+}
+
+std::vector<uint8_t> finder_info(Sys& s, const std::string& g, const std::string& h) {
+    std::vector<uint8_t> fi = xattr(s, g, h, "com.apple.FinderInfo");
     fi.resize(32);
     return fi;
 }
 
-uint64_t file_id(Sys& s, const std::string& g, const host::FileStat& st) {
-    if (g == "/") return 2;
-    return st.ino & 0xFFFFFFFF;
-}
-
 uint64_t parent_id(Sys& s, const std::string& g) {
     if (g == "/") return 1;
-    std::string parent = dirname(g);
-    if (parent == "/") return 2;
-    auto ph = s.k.vfs().existing(parent);
-    host::FileStat pst;
-    if (!ph || host::fs::lstat(*ph, &pst) < 0) return 2;
-    return pst.ino & 0xFFFFFFFF;
+    return s.k.vfs().file_id(dirname(g));
 }
 
 // The attribute data for guest path g (host path h), without the length word.
 std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const std::string& h, const attrlist& al,
                                 const std::string* name_override = nullptr) {
     host::FileStat st;
-    if (int r = host::fs::lstat(h, &st); r < 0) throw Errno{-r};
+    if (int r = s.k.vfs().stat(g, &st); r < 0) throw Errno{-r};
     const uint32_t fmt = st.mode & kS_IFMT;
     const bool is_dir = fmt == kS_IFDIR;
     const bool is_root = g == "/";
@@ -121,7 +119,7 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const std::string&
         P.add(w.buf);
     }
     std::string name = name_override ? *name_override : is_root ? kVolumeName : basename(g);
-    uint64_t ino = file_id(s, g, st);
+    uint64_t ino = st.ino;
     uint64_t pino = (common & (0x80 | 0x4000000)) ? parent_id(s, g) : 0;
     uint32_t objtype = is_dir ? 2 : fmt == kS_IFLNK ? 5 : 1;    // VDIR, VLNK, VREG
 
@@ -140,7 +138,7 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const std::string&
         {0x800, [&] { P.ts(st.ctime_ns); }},                    // CHGTIME
         {0x1000, [&] { P.ts(st.atime_ns); }},                   // ACCTIME
         {0x2000, [&] { P.ts(0); }},                             // BKUPTIME
-        {0x4000, [&] { P.add(finder_info(h)); }},               // FNDRINFO
+        {0x4000, [&] { P.add(finder_info(s, g, h)); }},         // FNDRINFO
         {0x8000, [&] { P.u32(st.uid); }},                       // OWNERID
         {0x10000, [&] { P.u32(st.gid); }},                      // GRPID
         {0x20000, [&] { P.u32(st.mode); }},                     // ACCESSMASK
@@ -189,8 +187,7 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const std::string&
         if (dirm & 0x4) P.u32(0);                               // MOUNTSTATUS
     }
     if (!is_dir && filem) {
-        std::vector<uint8_t> rf;
-        uint64_t rsrc = host::fs::getxattr(h, "com.apple.ResourceFork", &rf) > 0 ? rf.size() : 0;
+        uint64_t rsrc = xattr(s, g, h, "com.apple.ResourceFork").size();
         uint64_t alloc = (uint64_t(st.size) + 4095) & ~4095ull;
         uint64_t ralloc = (rsrc + 4095) & ~4095ull;
         const std::pair<uint32_t, std::function<void()>> f[] = {

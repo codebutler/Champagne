@@ -19,7 +19,7 @@ TextEdit 10.6.7, typing, under Champagne on an Apple Silicon Mac:
 | M0 | CMake skeleton, host interfaces, Mach-O, guest ABI, unit tests | done |
 | M1 | VM, exec, trap gateway, Unicorn backend, commpage, BSD file calls, sysctl | done: `echo`, `ls /` |
 | M2 | Mach IPC, kernel MIG, wait queues, bsdthread, workqueues, psynch, kqueue | done: `sw_vers`, `defaults`, `plutil` |
-| M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | services done; the portable metadata store is not written (macOS host volfs is used) |
+| M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | done: daemons start on demand; file ids, volfs, ownership and xattrs come from Champagne's own store |
 | M4 | WindowServer, PNG output | done: the TextEdit screenshot matches the reference pixel for pixel |
 | M5 | Live windows and input on macOS; performance | live windows work; document window in about 5 s (target ≤ 6 s) |
 | later | Native backend (Linux first), Windows host, HLE overrides | not started |

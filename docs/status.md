@@ -39,11 +39,12 @@ now creates.
 
 ## Missing or approximate
 
-* **VFS metadata store.** File ids, volfs (`/.vol/<fsid>/<id>`), extended
-  attributes, resource forks, FinderInfo and modes come from the host file
-  system; volfs uses the macOS host's own volfs. Linux and Windows hosts need
-  the planned metadata store in the overlay (handoff §4.4). Whiteouts
-  (deleted files from the read-only root) last only for one run.
+* **VFS metadata.** File ids, volfs, ownership, mode changes and extended
+  attributes live in Champagne's store (`<overlay>/.champagne-meta`); system
+  files read as root-owned. Still missing: case-insensitive name lookup (the
+  host's file system decides today), whiteouts that persist across runs
+  (deleting a file from the read-only root lasts one run), and renaming
+  directory trees deeper than one level that exist only in the root.
 * **Signals are never delivered.** A fatal signal to self ends the task.
   `fork`/`execve` are unsupported; `posix_spawn` works (file actions are
   ignored).
@@ -56,7 +57,6 @@ now creates.
   service and `dirhelper`).
 * **psynch condition variables** use pending-wakeup counts (rare spurious
   wakeups are possible).
-* **Timezone**: the guest has no local time zone configured.
 * **WindowServer**: about 40 routines are implemented, the rest get generic
   replies from the generated table; no cursor; menus, sheets and server-side
   window dragging are untested on 10.6.

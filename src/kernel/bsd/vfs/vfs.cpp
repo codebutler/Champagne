@@ -50,11 +50,21 @@ std::string join(const std::string& dir, const std::string& name) {
     return dir == "/" ? "/" + name : dir + "/" + name;
 }
 
-Vfs::Vfs(std::string root, std::string overlay) : root_(std::move(root)), overlay_(std::move(overlay)) {
-    while (root_.size() > 1 && root_.back() == '/') root_.pop_back();
-    while (overlay_.size() > 1 && overlay_.back() == '/') overlay_.pop_back();
-    host::fs::mkdirs(overlay_);
+namespace {
+std::string trimmed(std::string p) {
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    return p;
 }
+bool at_or_under(const std::string& p, const std::string& dir) {
+    return p == dir || (p.size() > dir.size() && p.compare(0, dir.size(), dir) == 0 && p[dir.size()] == '/');
+}
+}  // namespace
+
+Vfs::Vfs(std::string root, std::string overlay, User user)
+    : root_(trimmed(std::move(root))),
+      overlay_(trimmed(std::move(overlay))),
+      user_(std::move(user)),
+      meta_((host::fs::mkdirs(overlay_), overlay_ + "/" + kMetaFile)) {}
 
 bool Vfs::is_host_device(const std::string& g) {
     for (const char* d : kHostDevices)
@@ -157,7 +167,67 @@ int Vfs::remove(const std::string& g, bool dir) {
         deleted_.insert(g);
         had = true;
     }
+    if (had) meta_.removed(g);
     return had ? 0 : -kENOENT;
+}
+
+int Vfs::rename(const std::string& from, const std::string& to) {
+    auto fh = existing(from);
+    if (!fh) return -kENOENT;
+    bool dir = host::fs::is_dir(*fh);
+    std::string src;
+    if (dir) {
+        // a directory that exists only below must move as a whole: copy it up first
+        src = overlay_ + from;
+        if (!host::fs::exists(src)) {
+            host::fs::mkdirs(src);
+            std::vector<std::string> names;
+            list(from, &names);
+            for (auto& n : names) {
+                std::string child = join(from, n);
+                if (auto ch = existing(child); ch && !host::fs::is_dir(*ch)) for_write(child);
+                else if (ch) host::fs::mkdirs(overlay_ + child);   // TODO: deeper trees
+            }
+        }
+    } else {
+        src = for_write(from);
+    }
+    std::string dst = for_create(to);
+    if (dir && host::fs::is_dir(dst)) host::fs::rmdir(dst);
+    if (int r = host::fs::rename(src, dst); r < 0) return r;
+    if (host::fs::exists(root_ + from)) deleted_.insert(from);
+    meta_.renamed(from, to);
+    return 0;
+}
+
+void Vfs::created(const std::string& g, uint32_t uid, uint32_t gid) { meta_.set_owner(g, uid, gid); }
+
+void Vfs::adjust(const std::string& g, host::FileStat* st) {
+    st->ino = meta_.id_for(g);
+    MetaStore::Owner o = meta_.owner(g);
+    // Without a record: the user's home and files only in the overlay belong
+    // to the user; the 10.6 system is root's (admin's under /Applications
+    // and /Library), as on a real installation.
+    uint32_t uid, gid;
+    bool overlay_only = !host::fs::exists(root_ + g);
+    if (at_or_under(g, user_.home) || (overlay_only && !at_or_under(g, "/private"))) {
+        uid = user_.uid;
+        gid = user_.gid;
+    } else {
+        uid = 0;
+        gid = at_or_under(g, "/Applications") || at_or_under(g, "/Library") ? 80 : 0;
+    }
+    st->uid = o.uid.value_or(uid);
+    st->gid = o.gid.value_or(gid);
+    if (o.mode) st->mode = (st->mode & kS_IFMT) | *o.mode;
+}
+
+int Vfs::stat(const std::string& g, host::FileStat* st) {
+    auto h = existing(g);
+    if (!h) return -kENOENT;
+    if (int r = is_host_device(g) ? host::fs::stat(*h, st) : host::fs::lstat(*h, st); r < 0) return r;
+    adjust(g, st);
+    return 0;
 }
 
 int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
@@ -171,6 +241,7 @@ int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
         std::vector<std::string> v;
         host::fs::list_dir(h, &v);
         for (auto& n : v) {
+            if (g == "/" && base == overlay_ && n.rfind(kMetaFile, 0) == 0) continue;
             if (seen.count(n) || deleted_.count(join(g, n))) continue;
             seen.insert(n);
             names->push_back(n);
@@ -180,36 +251,10 @@ int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
 }
 
 int Vfs::vol_path(uint64_t id, std::string* out) {
-    if (id == 2) {
-        *out = "/";
-        return 0;
-    }
-    auto it = vol_cache_.find(id);
-    if (it != vol_cache_.end()) {
-        *out = it->second;
-        return 0;
-    }
-#if defined(CHAMPAGNE_HOST_MACOS)
-    // The host's own volfs resolves ids on the volumes holding the root and
-    // the overlay. (A portable metadata store replaces this.)
-    for (const std::string& top : {root_, overlay_}) {
-        host::FileStat st;
-        if (host::fs::stat(top, &st) < 0) continue;
-        int fd = host::fs::open("/.vol/" + std::to_string(st.dev) + "/" + std::to_string(id), kO_RDONLY, 0);
-        if (fd < 0) continue;
-        std::string path = host::fs::fd_path(fd);
-        host::fs::close(fd);
-        for (const std::string& t2 : {root_, overlay_}) {
-            if (path == t2 || path.rfind(t2 + "/", 0) == 0) {
-                std::string g = path.size() == t2.size() ? "/" : path.substr(t2.size());
-                vol_cache_[id] = g;
-                *out = g;
-                return 0;
-            }
-        }
-    }
-#endif
-    return -kENOENT;
+    auto p = meta_.path_for(id);
+    if (!p || !existing(*p)) return -kENOENT;
+    *out = *p;
+    return 0;
 }
 
 }  // namespace champagne::kernel::bsd

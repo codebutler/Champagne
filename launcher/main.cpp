@@ -32,9 +32,16 @@ void usage() {
                  "             CHAMPAGNE_SLICE=ms, CHAMPAGNE_STALL=ms\n");
 }
 
-// Gives the guest a login user: passwd/group entries and a home folder.
+// Gives the guest the host's time zone, and a login user: passwd/group
+// entries and a home folder.
 void prepare_overlay(const std::string& root, const std::string& overlay, uint32_t uid, const std::string& user,
                      const std::string& home) {
+    std::string tz = host::timezone_name();
+    std::string localtime = overlay + "/private/etc/localtime";
+    if (!tz.empty() && !host::fs::exists(localtime) && host::fs::exists(root + "/usr/share/zoneinfo/" + tz)) {
+        host::fs::mkdirs(overlay + "/private/etc");
+        host::fs::symlink("/usr/share/zoneinfo/" + tz, localtime);
+    }
     if (!uid) return;
     struct File {
         const char* name;

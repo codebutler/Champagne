@@ -74,12 +74,14 @@ int64_t sys_open(Sys& s) {
     bool follow = !(flags & kO_NOFOLLOW);
     std::string g = s.resolve(p, follow);
     std::string h;
+    bool created = false;
     if ((flags & kO_ACCMODE) != kO_RDONLY || (flags & (kO_CREAT | kO_TRUNC))) {
         auto e = s.k.vfs().existing(g);
         if (e && (flags & kO_CREAT) && (flags & kO_EXCL)) throw Errno{kEEXIST};
         if (!e && !(flags & kO_CREAT)) throw Errno{kENOENT};
         if (e && host::fs::is_dir(*e)) throw Errno{kEISDIR};
         h = e ? s.k.vfs().for_write(g) : s.k.vfs().for_create(g);
+        created = !e;
     } else {
         h = s.existing(g);
     }
@@ -93,6 +95,10 @@ int64_t sys_open(Sys& s) {
         fd = host::fs::open(h, hf, mode & ~s.p.umask & 07777);
     }
     check(fd);
+    if (created) {
+        s.k.vfs().created(g, s.task.uid, s.task.gid);
+        if (mode & ~s.p.umask & 07777) s.k.vfs().meta().set_mode(g, mode & ~s.p.umask & 07777);
+    }
     auto f = std::make_shared<FileDescription>(is_dir ? FileDescription::Kind::Dir : FileDescription::Kind::File);
     f->host_fd = fd;
     f->path = g;
@@ -363,9 +369,8 @@ int64_t sys_ioctl(Sys& s) {
 
 host::FileStat stat_path(Sys& s, uint64_t path, bool follow) {
     std::string g = s.resolve(s.path(path), follow);
-    std::string h = s.existing(g);
     host::FileStat st;
-    check(follow ? host::fs::stat(h, &st) : host::fs::lstat(h, &st));
+    check(s.k.vfs().stat(g, &st));
     return st;
 }
 
@@ -376,22 +381,24 @@ host::FileStat fstat_fd(Sys& s, int n) {
     case FileDescription::Kind::Shm:
         st.mode = kS_IFREG | 0644;
         st.size = int64_t(f->shm->length);
-        st.uid = kUid;
-        st.gid = kGid;
+        st.uid = s.task.uid;
+        st.gid = s.task.gid;
         st.nlink = 1;
         return st;
     case FileDescription::Kind::Kqueue:
     case FileDescription::Kind::Socket:
         if (f->host_fd < 0) {
             st.mode = (f->kind == FileDescription::Kind::Socket ? kS_IFSOCK : kS_IFIFO) | 0666;
-            st.uid = kUid;
-            st.gid = kGid;
+            st.uid = s.task.uid;
+            st.gid = s.task.gid;
             st.nlink = 1;
             return st;
         }
         [[fallthrough]];
     default:
         check(host::fs::fstat(f->host_fd, &st));
+        // files opened by path get their guest identity (pipes and stdio keep the host's)
+        if (!f->path.empty() && f->path[0] == '/' && f->path.rfind("/dev/", 0) != 0) s.k.vfs().adjust(f->path, &st);
         return st;
     }
 }
@@ -458,6 +465,8 @@ int64_t sys_mkdir(Sys& s) {
     if (s.k.vfs().existing(g)) throw Errno{kEEXIST};
     if (!s.k.vfs().existing(dirname(g))) throw Errno{kENOENT};
     check(host::fs::mkdir(s.k.vfs().for_create(g), 0755));
+    s.k.vfs().created(g, s.task.uid, s.task.gid);
+    s.k.vfs().meta().set_mode(g, s.uarg(1) & ~s.p.umask & 07777);
     return 0;
 }
 
@@ -481,17 +490,9 @@ int64_t sys_unlink(Sys& s) {
 }
 
 int64_t sys_rename(Sys& s) {
-    Vfs& v = s.k.vfs();
     std::string from = s.resolve(s.path(s.a[0]), false);
     std::string to = s.resolve(s.path(s.a[1]), false);
-    std::string fh = s.existing(from);
-    bool dir = host::fs::is_dir(fh);
-    std::string src = dir ? v.for_create(from) : v.for_write(from);
-    if (dir && !host::fs::exists(src)) host::fs::mkdirs(src);     // TODO: copy up directory trees
-    std::string dst = v.for_create(to);
-    if (dir && host::fs::is_dir(dst)) host::fs::rmdir(dst);
-    check(host::fs::rename(src, dst));
-    if (host::fs::exists(v.root() + from)) v.remove(from, dir);
+    check(s.k.vfs().rename(from, to));
     return 0;
 }
 
@@ -500,6 +501,7 @@ int64_t sys_symlink(Sys& s) {
     std::string g = s.resolve(s.path(s.a[1]), false);
     if (s.k.vfs().existing(g)) throw Errno{kEEXIST};
     check(host::fs::symlink(target, s.k.vfs().for_create(g)));
+    s.k.vfs().created(g, s.task.uid, s.task.gid);
     return 0;
 }
 
@@ -514,15 +516,38 @@ int64_t sys_link(Sys& s) {
 int64_t sys_chmod(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
-    host::fs::chmod(s.k.vfs().for_write(g), s.uarg(1) & 07777);
+    s.k.vfs().meta().set_mode(g, s.uarg(1) & 07777);
     return 0;
 }
 
 int64_t sys_fchmod(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
-    if (!f->path.empty() && f->kind == FileDescription::Kind::File) {
-        if (auto h = s.k.vfs().existing(f->path)) host::fs::chmod(*h, s.uarg(1) & 07777);
-    }
+    if (!f->path.empty() && f->path[0] == '/') s.k.vfs().meta().set_mode(f->path, s.uarg(1) & 07777);
+    return 0;
+}
+
+std::optional<uint32_t> id_arg(uint64_t v) {
+    int32_t i = int32_t(v);
+    return i < 0 ? std::nullopt : std::optional<uint32_t>(uint32_t(i));
+}
+
+int64_t sys_chown(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]));
+    s.existing(g);
+    s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
+    return 0;
+}
+
+int64_t sys_lchown(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]), false);
+    s.existing(g);
+    s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
+    return 0;
+}
+
+int64_t sys_fchown(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    if (!f->path.empty() && f->path[0] == '/') s.k.vfs().meta().set_owner(f->path, id_arg(s.a[1]), id_arg(s.a[2]));
     return 0;
 }
 
@@ -572,7 +597,7 @@ const std::vector<DirEntry>& dir_entries(Sys& s, FileDescription& f) {
             bool ok = h && host::fs::lstat(*h, &st) == 0;
             uint32_t fmt = ok ? (st.mode & kS_IFMT) : kS_IFREG;
             uint8_t dt = fmt == kS_IFDIR ? 4 : fmt == kS_IFLNK ? 10 : 8;
-            out.push_back({ok ? st.ino : 1, dt, n});
+            out.push_back({ok ? (n == ".." && f.path == "/" ? 2 : s.k.vfs().file_id(g)) : 1, dt, n});
         }
         f.entries = std::move(out);
     }
@@ -762,6 +787,9 @@ void add_file_calls(Registry& r) {
     r["link"] = sys_link;
     r["chmod"] = sys_chmod;
     r["fchmod"] = sys_fchmod;
+    r["chown"] = sys_chown;
+    r["lchown"] = sys_lchown;
+    r["fchown"] = sys_fchown;
     r["utimes"] = sys_utimes;
     r["pathconf"] = r["fpathconf"] = sys_pathconf;
     r["getdirentries64"] = sys_getdirentries64;

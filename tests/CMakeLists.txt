@@ -5,6 +5,7 @@ add_executable(champagne_unit_tests
     unit/test_macho.cpp
     unit/test_plist.cpp
     unit/test_vm.cpp
+    unit/test_meta.cpp
 )
 target_link_libraries(champagne_unit_tests PRIVATE champagne_kernel champagne_cpu champagne_host champagne_core)
 add_test(NAME unit COMMAND champagne_unit_tests)

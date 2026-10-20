@@ -25,4 +25,6 @@ champagne_layer(kernel SOURCES
     bsd/sysctl/sysctl.cpp
     bsd/vfs/vfs.cpp
     bsd/vfs/attrlist.cpp
+    bsd/vfs/xattr.cpp
+    bsd/vfs/meta/meta_store.cpp
     DEPS champagne_cpu champagne_host champagne_core)

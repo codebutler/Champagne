@@ -484,6 +484,15 @@ std::string getenv(const char* name) {
 
 std::string home_dir() { return getenv("HOME"); }
 
+std::string timezone_name() {
+    std::string tz = getenv("TZ");
+    if (!tz.empty() && tz[0] != ':' && tz.find('/') != std::string::npos) return tz;
+    std::string target;
+    if (fs::readlink("/etc/localtime", &target) < 0) return "";
+    size_t p = target.find("zoneinfo/");
+    return p == std::string::npos ? "" : target.substr(p + 9);
+}
+
 std::string executable_path() {
 #if defined(__APPLE__)
     char buf[4096];

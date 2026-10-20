@@ -10,6 +10,7 @@ using namespace champagne::abi;
 
 void add_sysctl_calls(Registry& r);
 void add_attr_calls(Registry& r);
+void add_xattr_calls(Registry& r);
 
 namespace {
 
@@ -20,7 +21,6 @@ int64_t sys_gettimeofday(Sys& s) {
     return now.sec;
 }
 
-int64_t sys_getxattr(Sys&) { throw Errno{kENOATTR}; }
 int64_t zero(Sys&) { return 0; }
 int64_t nosys(Sys&) { throw Errno{kENOSYS}; }
 
@@ -30,10 +30,8 @@ void add_misc_calls(Registry& r) {
     add_sysctl_calls(r);
     add_attr_calls(r);
     r["gettimeofday"] = sys_gettimeofday;
-    r["getxattr"] = r["fgetxattr"] = sys_getxattr;
-    r["listxattr"] = r["flistxattr"] = zero;
-    for (const char* n : {"sync", "chown", "fchown", "lchown", "chflags", "fchflags", "adjtime", "revoke",
-                          "setxattr", "fsetxattr", "removexattr", "fremovexattr", "setattrlist", "futimes",
+    add_xattr_calls(r);
+    for (const char* n : {"sync", "chflags", "fchflags", "adjtime", "revoke", "setattrlist", "futimes",
                           "umount", "chmod_extended", "fchmod_extended", "flock", "fsctl"})
         r[n] = zero;
     for (const char* n : {"proc_info", "__mac_syscall", "__mac_get_proc", "identitysvc", "sem_open", "aio_read",
