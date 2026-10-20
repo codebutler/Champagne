@@ -38,7 +38,14 @@ std::vector<uint8_t> cg_event(uint32_t type, uint32_t wid, float gx, float gy, f
     w.be32(F_TIME | (1u << 16)).be32(uint32_t(ns)).be32(uint32_t(ns >> 32));
     field(w, F_FLAGS, {flags});
     field(w, F_WINDOW, {wid});
-    for (auto& f : fields) field(w, f.id, f.vals);
+    for (auto& f : fields) {
+        if (f.wide && f.vals.size() == 2) {
+            // 8-byte values: code 0, the low word then the high word, each big-endian
+            w.be32(f.id | (1u << 16)).be32(f.vals[0]).be32(f.vals[1]);
+        } else {
+            field(w, f.id, f.vals);
+        }
+    }
     return w.buf;
 }
 

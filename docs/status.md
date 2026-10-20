@@ -61,8 +61,10 @@ match what the emulated CPU reports through `cpuid`.
   service and `dirhelper`).
 * **psynch condition variables** use pending-wakeup counts (rare spurious
   wakeups are possible).
-* **WindowServer**: about 40 routines are implemented, the rest get generic
-  replies from the generated table; no cursor; menus, sheets and server-side
+* **WindowServer**: about 50 routines are implemented (including server-side
+  scrolling, tracking areas for hover, and scroll-wheel input); the rest get
+  generic replies from the generated table. No cursor; surfaces (OpenGL,
+  layer-backed views) are not implemented; menus, sheets and server-side
   window dragging are untested on 10.6.
 * **Native backend, Windows and Linux hosts**: not started (see
   [address-space.md](address-space.md)).

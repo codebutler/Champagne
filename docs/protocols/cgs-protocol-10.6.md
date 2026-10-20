@@ -725,3 +725,38 @@ Ports: **B** = bootstrap service port, **C** = connection port, **E** = client e
 | `ev/t_ev.py` | real `CGEventCreateFromDataAndSource` / `CGEventCreateData` on the worked datagrams |
 | `appkit_imports.txt`, `hitoolbox_imports.txt`, `appkit_mig.txt` | CGS imports, and the MIG ids reachable from each AppKit import |
 | `cg_x64.s`, `cg_x64.nm`, `rip_x64.s`, `fn.py`, `cg_calls.py`, `infowr.py`, `sbuse.py` | disassembly and helper scripts. `fn.py NAME` prints a function; `cg_calls.py ROOT DEPTH` lists the reachable `__CGS*` stubs; `infowr.py 0xe0` lists the store offsets through a struct field. |
+
+## 11. Learned while running Champagne (2026-10-20)
+
+**Scrolling moves pixels on the server.** NSClipView scrolls with
+`ScrollWindowRegionInline` 29499, a simpleroutine:
+`wid @0, n @4, region[n] @8, m, region2[m], dx, dy, flags` (argument offsets
+after NDR). Every pixel of `region` (window-local, top-left origin) moves by
+(dx, dy) inside the backing store; AppKit then redraws only what was exposed.
+`region2` was empty in every capture. Ignoring the routine leaves stale
+pixels behind (a garbled scroll view). [V, Font Book]
+
+**Tracking areas are server-side.** The server sends mouse-entered (8) and
+-exited (9) events when the pointer crosses them; button rollovers (the
+traffic lights) and NSTrackingArea depend on it. MIG packs the 64-bit
+values on 4-byte boundaries:
+
+| routine | arguments after NDR |
+|---|---|
+| AddTrackingAreaInline 29576 | `wid, n, region[n], u64 id, u32 options, u64 userData` |
+| RemoveTrackingArea 29401 | `wid, u64 id` |
+| RemoveAllTrackingAreas 29403 | `wid` |
+| SetTrackingAreaEnabled 29404 | `wid, u64 id, u32 enabled` |
+| SetTrackingAreaOption 29521 | `wid, u64 id, u32 option, u32 value` |
+
+Entered/exited events carry field 60 (event number, 16-bit), 63 (tracking
+number: the id's low 32 bits), 61 (the 64-bit id) and 62 (the 64-bit
+userData). 64-bit fields use code 0: a low word, then a high word, each
+big-endian. Found by encoding records with marker words through the real
+`CGEventCreateWithEventRecord` + `CGEventCreateData`
+(`tools/research/cgs/ev/t_track.py`); the id/userData assignment was
+confirmed by the traffic lights' rollover. [V]
+
+**Scroll wheel events (22)** carry 11/12 (line deltas, vertical/horizontal,
+16-bit), 93/94 (16.16 fixed-point deltas), 96/97 (pixel deltas) and 88
+(continuous: a trackpad). (`tools/research/cgs/ev/t_wheel.py`) [V]

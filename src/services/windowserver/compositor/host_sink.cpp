@@ -11,6 +11,10 @@ HostSink::HostSink(kernel::Kernel& k, WindowServer& ws, host::Display& display) 
         std::lock_guard g(mutex_);
         inbox_.push_back([this, keycode, ch, down, flags] { ws_.key_input(keycode, ch, down, flags); });
     };
+    display_.on_scroll = [this](double gx, double gy, double dy, double dx, double py, double px, bool cont) {
+        std::lock_guard g(mutex_);
+        inbox_.push_back([this, gx, gy, dy, dx, py, px, cont] { ws_.scroll_wheel(gx, gy, dy, dx, py, px, cont); });
+    };
     k.add_poller([this] {
         std::vector<std::function<void()>> todo;
         {

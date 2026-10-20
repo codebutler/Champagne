@@ -138,6 +138,22 @@ std::string caller(kernel::Kernel& k) {
 
 }  // namespace
 
+std::vector<Rect> region_rects(const std::vector<int32_t>& r) {
+    std::vector<Rect> out;
+    size_t i = 0;
+    while (i + 1 < r.size()) {
+        int32_t y = r[i], n = r[i + 1];
+        if (y == 0x7FFFFFFF || n < 2 || i + size_t(n) > r.size()) break;
+        size_t next = i + size_t(n);
+        int32_t y_end = next < r.size() ? r[next] : y;
+        if (y != INT32_MIN && y_end > y)
+            for (size_t j = i + 2; j + 1 < next; j += 2)
+                if (r[j + 1] > r[j]) out.push_back({r[j], y, r[j + 1], y_end});
+        i = next;
+    }
+    return out;
+}
+
 // ---- Shmem ------------------------------------------------------------------------------
 
 Shmem::Shmem(uint32_t id, size_t size) : id_(id), size_(kernel::vm::round_page(size)) {
@@ -394,6 +410,28 @@ void WindowServer::move_window(Window& w, int dx, int dy) {
     for (Sink* s : sinks_) s->moved(w);
 }
 
+// Moves the pixels of `region` (window-local) by (dx, dy) inside the
+// backing store, clipped to it, as the real server does for scrolling.
+void WindowServer::scroll_region(Window& w, const std::vector<int32_t>& region, int dx, int dy) {
+    if (!w.pixels || (!dx && !dy)) return;
+    const int width = std::max(w.width(), 1), height = std::max(w.height(), 1);
+    uint8_t* px = w.pixels->data();
+    for (const Rect& r : region_rects(region)) {
+        // clip the source so both it and its destination lie in the backing
+        int x0 = std::max({r.x0, 0, -dx}), x1 = std::min({r.x1, width, width - dx});
+        int y0 = std::max({r.y0, 0, -dy}), y1 = std::min({r.y1, height, height - dy});
+        if (x1 <= x0 || y1 <= y0) continue;
+        size_t bytes = size_t(x1 - x0) * 4;
+        // moving down copies bottom rows first, so overlapping rows survive
+        for (int k = 0; k < y1 - y0; k++) {
+            int y = dy > 0 ? y1 - 1 - k : y0 + k;
+            std::memmove(px + size_t(y + dy) * w.rowbytes + size_t(x0 + dx) * 4,
+                         px + size_t(y) * w.rowbytes + size_t(x0) * 4, bytes);
+        }
+    }
+    CHP_LOG(Ws, "window {}: scroll region by ({}, {})", w.wid, dx, dy);
+}
+
 void WindowServer::flush(Window* w) {
     if (!w) return;
     w->flushes++;
@@ -407,10 +445,13 @@ void WindowServer::flush(Window* w) {
 }
 
 std::optional<KMsg> WindowServer::handle(KMsg& m) {
-    CHP_LOG(WsAll, "{} {}", m.id, [&] {
+    if (log::enabled(log::WsAll)) {
         const CgsRoutine* r = routine(m.id);
-        return r ? r->name : "?";
-    }());
+        std::string words;
+        for (size_t o = 0; o + 4 <= std::min<size_t>(args_size(m), 160); o += 4)
+            words += std::format(" {:x}", load_le32(args(m) + o));
+        CHP_LOG(WsAll, "{} {}{}", m.id, r ? r->name : "?", words);
+    }
     switch (m.id) {
     // ---- rendezvous and connections ----
     case 29000: {                                   // GetCoreGraphicsServerVersion -> port, major, minor, allegiance, flag
@@ -621,6 +662,49 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
             windows_.erase(it);
         }
         return ok(m);
+    }
+    // ---- tracking areas: (wid, u64 id, ...); MIG packs the u64s 4-byte aligned ----
+    case 29576: {                                   // AddTrackingAreaInline(wid, n, region[n], u64 id, u32 options, u64 data)
+        Window* w = window_arg(m);
+        uint32_t n = std::min<uint32_t>(u32_at(m, 4), 0x1000);
+        size_t o = 8 + 4 * size_t(n);
+        if (w) {
+            TrackingArea a;
+            a.id = uint64_t(u32_at(m, o)) | uint64_t(u32_at(m, o + 4)) << 32;
+            a.options = u32_at(m, o + 8);
+            a.user_data = uint64_t(u32_at(m, o + 12)) | uint64_t(u32_at(m, o + 16)) << 32;
+            a.rects = region_rects(ints_at(m, 8, n));
+            w->tracking[a.id] = std::move(a);
+        }
+        return ok(m);
+    }
+    case 29401: {                                   // RemoveTrackingArea(wid, u64 id)
+        if (Window* w = window_arg(m)) w->tracking.erase(uint64_t(u32_at(m, 4)) | uint64_t(u32_at(m, 8)) << 32);
+        return ok(m);
+    }
+    case 29403:                                     // RemoveAllTrackingAreas(wid)
+        if (Window* w = window_arg(m)) w->tracking.clear();
+        return ok(m);
+    case 29404: {                                   // SetTrackingAreaEnabled(wid, u64 id, enabled)
+        if (Window* w = window_arg(m)) {
+            auto it = w->tracking.find(uint64_t(u32_at(m, 4)) | uint64_t(u32_at(m, 8)) << 32);
+            if (it != w->tracking.end()) it->second.enabled = u32_at(m, 12) != 0;
+        }
+        return ok(m);
+    }
+    case 29521:                                     // SetTrackingAreaOption(wid, u64 id, option, value)
+        return ok(m);
+
+    // ---- AppKit scrolls by asking the server to move pixels ----
+    case 29499: {                                   // ScrollWindowRegionInline(wid, n, region[n], m, region2[m], dx, dy, flags)
+        Window* w = window_arg(m);
+        uint32_t n = std::min<uint32_t>(u32_at(m, 4), 0x1000);
+        size_t o = 8 + 4 * size_t(n);
+        uint32_t n2 = std::min<uint32_t>(u32_at(m, o), 0x1000);
+        size_t o2 = o + 4 + 4 * size_t(n2);
+        int dx = int32_t(u32_at(m, o2)), dy = int32_t(u32_at(m, o2 + 4));
+        if (w) scroll_region(*w, ints_at(m, 8, n), dx, dy);
+        return std::nullopt;                        // simpleroutine
     }
     case 29279:                                     // FlushRegionInline(wid, n, ints): simpleroutine
     case 29280:                                     // FlushRegion(OOL region; wid, n): simpleroutine

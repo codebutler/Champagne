@@ -58,6 +58,22 @@ struct Conn {
     bool activated = false;
 };
 
+// A rectangle of a CGS region (window-local, top-left origin).
+struct Rect {
+    int x0, y0, x1, y1;
+};
+
+// Server-side tracking areas: the server tells the client when the pointer
+// enters or leaves them (NSTrackingArea, cursor rects, button rollovers).
+struct TrackingArea {
+    uint64_t id = 0;
+    uint64_t user_data = 0;
+    uint32_t options = 0;
+    std::vector<Rect> rects;
+    bool enabled = true;
+    bool inside = false;
+};
+
 struct Window {
     uint32_t wid = 0;
     Conn* conn = nullptr;
@@ -72,6 +88,7 @@ struct Window {
     uint32_t seed = 0;
     int64_t z = 0;
     std::map<std::string, std::vector<int32_t>> regions;
+    std::map<uint64_t, TrackingArea> tracking;
     int width() const { return x1 - x0; }
     int height() const { return y1 - y0; }
 };
@@ -86,6 +103,10 @@ public:
     virtual void restacked(const Window&, bool front) {}
     virtual void closed(const Window&) {}
 };
+
+// The rectangles of a CGS region: bands {y, nWords, x0, x1, ...}, each
+// reaching to the next band's y, ending with 0x7fffffff.
+std::vector<Rect> region_rects(const std::vector<int32_t>& region);
 
 class WindowServer final : public Service {
 public:
@@ -105,6 +126,11 @@ public:
     void key_input(int keycode, uint32_t ch, bool down, uint32_t flags = 0x100);
     void key(int keycode, uint32_t ch, bool shift);
     void click(double gx, double gy);
+    // The pointer moved to (gx, gy) with no button down.
+    void move(double gx, double gy);
+    // Scrolling at (gx, gy): deltas in lines (positive: up / left) and in
+    // pixels; continuous for trackpads.
+    void scroll_wheel(double gx, double gy, double dy, double dx, double py, double px, bool continuous);
 
 protected:
     std::optional<KMsg> handle(KMsg& m) override;
@@ -131,6 +157,8 @@ private:
     Window* window_at(double gx, double gy);
     Window* key_window_now();
     void start_input_script(const std::string& script);
+    void scroll_region(Window& w, const std::vector<int32_t>& region, int dx, int dy);
+    void update_tracking(double gx, double gy);
 
     std::map<uint32_t, std::unique_ptr<Shmem>> shmems_;
     uint32_t next_shmem_ = 0x100;

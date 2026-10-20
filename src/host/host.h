@@ -167,6 +167,8 @@ public:
     // 2 up, 5 moved, 6 dragged); flags are CGEventFlags.
     std::function<void(int etype, double gx, double gy, int clicks, uint32_t flags)> on_mouse;
     std::function<void(int keycode, uint32_t ch, bool down, uint32_t flags)> on_key;
+    // Scrolling: deltas in lines (positive: up / left) and in pixels.
+    std::function<void(double gx, double gy, double dy, double dx, double py, double px, bool continuous)> on_scroll;
 
     // Runs the host UI on this thread (the main thread) while `work` runs on
     // another; returns work's result once it finishes.

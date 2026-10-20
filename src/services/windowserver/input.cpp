@@ -1,6 +1,7 @@
 // Host input into the WindowServer, routed the way the real server does it,
 // and the scripted input used by tests (CHAMPAGNE_INPUT).
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 
@@ -51,6 +52,7 @@ Window* WindowServer::key_window_now() {
 // a press in a window's drag region makes the server move the window itself.
 void WindowServer::mouse_input(int etype, double gx, double gy, int clicks, uint32_t flags) {
     event_shmem_->lef(SB_CURSOR, {float(gx), float(gy)});
+    update_tracking(gx, gy);
     Window* w = nullptr;
     Window* moved = nullptr;
     const uint8_t down_byte = 1, up_byte = 0;
@@ -100,6 +102,59 @@ void WindowServer::mouse_input(int etype, double gx, double gy, int clicks, uint
     if (moved && moved->conn)
         post_event(*moved->conn, cg_event(13, moved->wid, float(moved->x0), float(moved->y0), 0, 0, 0x100,
                                           {{F_SUBTYPE, {4}}}));
+}
+
+// Sends mouse-entered / -exited for every tracking area the pointer crossed.
+// An area counts only in the topmost window at the pointer.
+void WindowServer::update_tracking(double gx, double gy) {
+    Window* top = window_at(gx, gy);
+    for (auto& [wid, w] : windows_) {
+        if (!w->conn) continue;
+        double lx = gx - w->x0, ly = gy - w->y0;
+        for (auto& [id, a] : w->tracking) {
+            bool in = false;
+            if (a.enabled && w.get() == top)
+                for (const Rect& r : a.rects)
+                    if (lx >= r.x0 && lx < r.x1 && ly >= r.y0 && ly < r.y1) in = true;
+            if (in == a.inside) continue;
+            a.inside = in;
+            evnum_++;
+            std::vector<Field> fields = {
+                {F_TRACK_EVNUM, {evnum_ & 0xFFFF}},
+                {F_TRACK_NUM, {uint32_t(a.id)}},
+                {F_TRACK_ID64, {uint32_t(a.id), uint32_t(a.id >> 32)}, true},
+                {F_TRACK_DATA64, {uint32_t(a.user_data), uint32_t(a.user_data >> 32)}, true},
+                {F_WIN_H, {uint32_t(w->height())}},
+                {F_DISP_H, {uint32_t(kDisplayHeight)}},
+            };
+            CHP_LOG(Ws, "window {}: tracking area {:#x} {}", w->wid, a.id, in ? "entered" : "exited");
+            post_event(*w->conn, cg_event(in ? 8 : 9, w->wid, float(gx), float(gy), float(lx), float(ly), 0x100, fields));
+        }
+    }
+}
+
+void WindowServer::move(double gx, double gy) { mouse_input(5, gx, gy); }
+
+void WindowServer::scroll_wheel(double gx, double gy, double dy, double dx, double py, double px, bool continuous) {
+    event_shmem_->lef(SB_CURSOR, {float(gx), float(gy)});
+    Window* w = grab_ ? grab_ : window_at(gx, gy);
+    if (!w || !w->conn) return;
+    auto lines = [](double d) {             // a fraction of a line still scrolls a line
+        long v = std::lround(d);
+        if (!v && d) v = d > 0 ? 1 : -1;
+        return uint32_t(int32_t(v));
+    };
+    auto fixed = [](double d) { return uint32_t(int32_t(std::lround(d * 65536))); };
+    auto pixels = [](double d) { return uint32_t(int32_t(std::lround(d))); };
+    std::vector<Field> fields = {
+        {F_WHEEL_DELTA1, {lines(dy)}},      {F_WHEEL_DELTA2, {lines(dx)}},
+        {F_WHEEL_FIXED1, {fixed(dy)}},      {F_WHEEL_FIXED2, {fixed(dx)}},
+        {F_WHEEL_POINT1, {pixels(py)}},     {F_WHEEL_POINT2, {pixels(px)}},
+        {F_WHEEL_CONTINUOUS, {continuous ? 1u : 0u}},
+        {F_UNDER, {w->wid}},                {F_UNDER2, {w->wid}},
+        {F_WIN_H, {uint32_t(w->height())}}, {F_DISP_H, {uint32_t(kDisplayHeight)}},
+    };
+    post_event(*w->conn, cg_event(22, w->wid, float(gx), float(gy), float(gx - w->x0), float(gy - w->y0), 0x100, fields));
 }
 
 void WindowServer::key_input(int keycode, uint32_t ch, bool down, uint32_t flags) {
@@ -186,6 +241,13 @@ void WindowServer::start_input_script(const std::string& script) {
                 mouse_input(6, ox + nums[0] + (nums[2] - nums[0]) * i / 8, oy + nums[1] + (nums[3] - nums[1]) * i / 8);
             mouse_input(2, ox + nums[2], oy + nums[3]);
             st->next = now + 600'000'000;
+        } else if ((cmd == "wheel" || cmd == "gwheel") && nums.size() >= 3) {
+            // wheel X,Y,LINES: positive scrolls up
+            scroll_wheel(ox + nums[0], oy + nums[1], nums[2], 0, nums[2] * 10, 0, false);
+            st->next = now + 300'000'000;
+        } else if ((cmd == "move" || cmd == "gmove") && nums.size() >= 2) {
+            move(ox + nums[0], oy + nums[1]);
+            st->next = now + 300'000'000;
         } else if (cmd == "key") {
             key(std::atoi(arg.c_str()), 0, false);
             st->next = now + 300'000'000;

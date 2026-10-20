@@ -87,6 +87,26 @@ using champagne::host::MacDisplay;
 - (void)mouseUp:(NSEvent*)e { [self mouse:2 event:e]; }
 - (void)mouseDragged:(NSEvent*)e { [self mouse:6 event:e]; }
 - (void)mouseMoved:(NSEvent*)e { [self mouse:5 event:e]; }
+- (void)mouseExited:(NSEvent*)e { [self mouse:5 event:e]; }   // the guest sees the pointer leave too
+- (void)scrollWheel:(NSEvent*)e {
+    if (!g_display || !g_display->on_scroll) return;
+    auto [gx, gy] = g_display->global_point();
+    double py = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.deltaY * 10;
+    double px = e.hasPreciseScrollingDeltas ? e.scrollingDeltaX : e.deltaX * 10;
+    g_display->on_scroll(gx, gy, e.deltaY, e.deltaX, py, px, e.hasPreciseScrollingDeltas);
+}
+// Mouse movement arrives whether or not the window is key, so the guest's
+// tracking areas (button rollovers, cursor rects) see it.
+- (void)updateTrackingAreas {
+    for (NSTrackingArea* a in self.trackingAreas) [self removeTrackingArea:a];
+    [self addTrackingArea:[[NSTrackingArea alloc]
+                              initWithRect:NSZeroRect
+                                   options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                                           NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                     owner:self
+                                  userInfo:nil]];
+    [super updateTrackingAreas];
+}
 - (void)key:(BOOL)down event:(NSEvent*)e {
     if (!g_display || !g_display->on_key) return;
     NSString* chars = e.charactersIgnoringModifiers;
