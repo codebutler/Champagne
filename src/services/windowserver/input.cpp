@@ -64,7 +64,10 @@ void WindowServer::mouse_input(int etype, double gx, double gy, int clicks, uint
             double lx = gx - w->x0, ly = gy - w->y0;
             auto drag = w->regions.find("kPkgDragRegion");
             auto btn = w->regions.find("kPkgButtonRegion");
-            if (drag != w->regions.end() && region_contains(drag->second, lx, ly) &&
+            // HIToolbox gives the menu bar and menus drag regions too (the
+            // Help menu's search header), but the server never moves those:
+            // only windows below the main menu level (24) are dragged.
+            if (w->level < 24 && drag != w->regions.end() && region_contains(drag->second, lx, ly) &&
                 !(btn != w->regions.end() && region_contains(btn->second, lx, ly)))
                 drag_ = Drag{w, gx, gy, w->x0, w->y0};
             if (w->level < 20) key_window_ = w;

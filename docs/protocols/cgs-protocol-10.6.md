@@ -799,3 +799,10 @@ Seen with Font Book: the key document window 20 / 0.49 / (0, 15), menus
 10 / 0.44 / (0, 10), and 0 for the menu bar and the guide arrow (no
 shadow). `dy` is downward (top-left origin). [V]
 
+
+**Server-side dragging.** A press in a window's `kPkgDragRegion` (and not
+in its `kPkgButtonRegion`) makes the server move the window. HIToolbox sets
+drag regions on the menu bar (all of it) and on menus (the Help menu's
+search header) too, which the real server never moves. Champagne drags only
+windows below the main menu level (24); the tag bits that may mark windows
+as immovable are not decoded yet. [V, Font Book]
