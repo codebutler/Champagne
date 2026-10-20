@@ -10,6 +10,9 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
   document window is on screen after about 5 s; scripted typing produces a
   screenshot identical to the reference (the prototype's, with window alpha
   composited since: translucent menu bar, rounded corners).
+* Several applications at once, launched the way 10.6 does it: from the
+  Finder, with `open`, or from a shell (test `gui_multitask`). Clicking a
+  window switches applications; quitting one brings the next forward.
 * Live host windows (`--window`) with mouse and keyboard input. Windows keep
   their alpha (rounded corners, translucent menus, shaped windows) and the
   shadow the guest asks for; only the guest moves them.
@@ -21,6 +24,7 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
 | TextEdit | works (reference screenshot test) |
 | Stickies, Font Book, Dictionary, Calculator | their windows draw (smoke test `gui_apps`) |
 | Calculator | works: draws and calculates (`12+30=` gives 42), through the `appkit-no-layer-backing` override; its layer-backed view would need Core Animation over OpenGL ([layer-backed-views.md](layer-backed-views.md)) |
+| Finder | starts (`open /System/Library/CoreServices/Finder.app`); browses folders and launches applications by double click. No desktop picture (the Dock draws it) and no desktop icons yet |
 | Preview | starts with only its menu bar (normal without a document); File > Open... shows the open panel (test `gui_open_panel`) |
 
 **The CoreImage crash (fixed).** Calculator, Font Book and Dictionary used to
@@ -76,6 +80,10 @@ match what the emulated CPU reports through `cpuid`.
   emulated, that is about 20% of a core while one is on screen, and the
   session never goes idle. Opening a panel also does about 15 s of one-time
   work (sidebar icons, LaunchServices registration, font scans).
+* **Launching by name** (`open -a Calculator`) fails until LaunchServices'
+  database is built (lsregister runs in the background on first use); paths
+  and the Finder work. launchd ignores most job keys (KeepAlive, throttling,
+  standard file paths), and nothing relaunches a job that exits.
 * **Services nobody answers** (clients tolerate it): DirectoryService,
   notifyd, configd, distnoted, DiskArbitration, FSEvents, the pasteboard,
   mds, the Dock, `tsm.uiserver`.

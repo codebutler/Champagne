@@ -150,6 +150,15 @@ void Kernel::task_exit(Task& task, int status) {
         std::fprintf(stderr, "[kernel] %s (pid %d) exited with %d\n", task.name().c_str(), task.pid(), status);
     }
     CHP_LOG(Task, "{} pid {} exits with {}", task.name(), task.pid(), status);
+    for (auto& f : exit_observers_) f(task, status);
+}
+
+// Over once the first program has exited and no launched application runs.
+bool Kernel::session_over() const {
+    if (!main_exited_) return false;
+    for (auto& t : tasks_)
+        if (t->keeps_session && !t->exiting) return false;
+    return true;
 }
 
 void Kernel::reap() {
@@ -286,7 +295,7 @@ int Kernel::run() {
     const uint64_t idle_window = uint64_t(cfg_.idle_exit_s * 1e9);
     const uint64_t watchdog = uint64_t(cfg_.watchdog_s * 1e9);
 
-    while (!main_exited_) {
+    while (!session_over()) {
         reap();
         if (tasks_.empty() || sched_.threads().empty()) break;
         fire_callouts();

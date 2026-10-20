@@ -121,6 +121,9 @@ public:
     void image_loaded(Task& t, const LoadedImage& img) {
         for (auto& f : image_observers_) f(t, img);
     }
+    // Observers called when a task exits, with its status.
+    using ExitObserver = std::function<void(Task&, int status)>;
+    void add_exit_observer(ExitObserver fn) { exit_observers_.push_back(std::move(fn)); }
 
     // ---- POSIX shared memory ------------------------------------------------------
     struct Shm {
@@ -181,6 +184,8 @@ private:
     std::vector<Watch> watches_;
     std::vector<std::function<bool()>> pollers_;
     std::vector<ImageObserver> image_observers_;
+    std::vector<ExitObserver> exit_observers_;
+    bool session_over() const;
 
     uint64_t boot_sec_ = 0;
     uint64_t start_ns_ = 0;

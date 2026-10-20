@@ -57,6 +57,11 @@ public:
     std::vector<std::unique_ptr<Thread>> threads;
     bool exiting = false;
     int exit_status = 0;
+    // An application launched for the user (launchd's spawn): the session
+    // lasts while one runs, even after the first program exits.
+    bool keeps_session = false;
+    // task_suspend / task_resume: while positive, none of its threads run.
+    int suspend_count = 0;
 
     // ---- loading ------------------------------------------------------------
     // Maps the executable, dyld and the commpage, builds the initial stack,

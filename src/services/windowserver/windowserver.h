@@ -56,6 +56,9 @@ struct Conn {
     std::string name;
     std::vector<uint8_t> stream;
     bool activated = false;
+    // The process serial number LaunchServices gave the app (CPS calls name
+    // processes by it); 0 until the app tells us.
+    uint64_t psn = 0;
 };
 
 // A rectangle of a CGS region (window-local, top-left origin).
@@ -121,6 +124,11 @@ public:
     ~WindowServer() override;
 
     const std::map<uint32_t, std::unique_ptr<Window>>& windows() const { return windows_; }
+    // On screen: ordered in, and for a menu bar, owned by the active application.
+    bool shown(const Window& w) const {
+        return w.ordered && !(w.level == kMainMenuLevel && w.conn && front_ && w.conn != front_);
+    }
+    static constexpr int kMainMenuLevel = 24;
     void add_sink(Sink* s) { sinks_.push_back(s); }
 
     // The window as premultiplied ARGB rows: the backing, opaque inside the
@@ -135,7 +143,7 @@ public:
     void mouse_input(int etype, double gx, double gy, int clicks = 1, uint32_t flags = 0x100);
     void key_input(int keycode, uint32_t ch, bool down, uint32_t flags = 0x100);
     void key(int keycode, uint32_t ch, bool shift);
-    void click(double gx, double gy);
+    void click(double gx, double gy, int clicks = 1);
     // The pointer moved to (gx, gy) with no button down.
     void move(double gx, double gy);
     // Scrolling at (gx, gy): deltas in lines (positive: up / left) and in
@@ -163,7 +171,12 @@ private:
     void reshape(Window* w, const std::vector<int32_t>& region);
     void move_window(Window& w, int dx, int dy);
     void flush(Window* w);
-    void activate(Conn& c);
+    // Makes c's application the front one: the previous one is told it was
+    // deactivated, c that it was activated.
+    void activate(Conn& c, bool all_windows = false);
+    Conn* conn_for_psn(uint64_t psn);
+    void destroy_window(uint32_t wid);
+    void client_died(int pid);
     void post_event(Conn& c, const std::vector<uint8_t>& payload);
     Window* window_at(double gx, double gy);
     Window* key_window_now();
@@ -186,6 +199,7 @@ private:
     uint32_t next_wid_ = 0x10;
     std::vector<Sink*> sinks_;
     Window *grab_ = nullptr, *key_window_ = nullptr;
+    Conn* front_ = nullptr;                 // the active application
     struct Drag {
         Window* w;
         double sx, sy;

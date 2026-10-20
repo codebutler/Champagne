@@ -21,6 +21,7 @@ inline uint64_t load_le64(const uint8_t* p) { return load_le32(p) | uint64_t(loa
 inline uint32_t load_be32(const uint8_t* p) {
     return uint32_t(p[3]) | uint32_t(p[2]) << 8 | uint32_t(p[1]) << 16 | uint32_t(p[0]) << 24;
 }
+inline uint64_t load_be64(const uint8_t* p) { return uint64_t(load_be32(p)) << 32 | load_be32(p + 4); }
 
 inline void store_le16(uint8_t* p, uint16_t v) { p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); }
 inline void store_le32(uint8_t* p, uint32_t v) {

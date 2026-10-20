@@ -39,7 +39,7 @@ host::WindowUpdate HostSink::geometry(const Window& w) const {
     u.width = w.width();
     u.height = w.height();
     u.level = w.level;
-    u.visible = w.ordered;
+    u.visible = ws_.shown(w);
     u.alpha = w.opacity;
     u.shadow_std = w.shadow_std;
     u.shadow_density = w.shadow_density;

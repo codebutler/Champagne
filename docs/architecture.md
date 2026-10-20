@@ -51,6 +51,28 @@ guest process is a `Task` (Mach task and BSD proc in one object) with its own
 `Cpu` and `AddressSpace`. `Kernel::run` schedules every guest thread on one
 host thread, round-robin.
 
+### Processes and sessions
+
+One launcher process holds the whole guest system: every application,
+daemon and helper is a `Task` in it, sharing one kernel, one Mach port
+namespace and the in-process services. Applications start the way 10.6
+starts them: LaunchServices asks launchd to `spawn` a job (corked; it runs
+once LaunchServices sends `uncork_fork`), or to `kickstart` a job by label
+(the Finder's LaunchAgent). Tasks started so keep the session alive: it ends
+when the first program has exited and none of them runs.
+
+Several applications share the WindowServer. It keeps the front process
+(the CPS routines, by process serial number), tells applications when they
+are activated or deactivated, brings a process's windows forward like the
+Process Manager, shows only the active application's menu bar, and cleans up
+the windows of a client that exits.
+
+Under a native backend this model needs care: every 10.6 program expects
+the same fixed addresses (the executable at 0x100000000, dyld, the shared
+region), so tasks in one host process can't all be mapped natively at once.
+Either each task runs in a host child process with the kernel in the
+launcher, or guest images are relocated ([address-space.md](address-space.md)).
+
 A thread runs until it traps. The backend calls the trap gateway
 (`Task::on_trap`) with the thread's registers in Darwin format; the gateway
 takes the kernel lock, decodes the class (`rax >> 24`: 1 Mach, 2 BSD, 3

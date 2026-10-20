@@ -205,6 +205,49 @@ WindowServer::WindowServer(kernel::Kernel& k) : Service(k, "windowserver"), star
     });
     std::string script = host::getenv("CHAMPAGNE_INPUT");
     if (!script.empty()) start_input_script(script);
+    k.add_exit_observer([this](kernel::Task& t, int) { client_died(t.pid()); });
+}
+
+void WindowServer::destroy_window(uint32_t wid) {
+    auto it = windows_.find(wid);
+    if (it == windows_.end()) return;
+    Window* w = it->second.get();
+    w->ordered = false;
+    CHP_LOG(Ws, "window {} destroyed", wid);
+    if (grab_ == w) grab_ = nullptr;
+    if (key_window_ == w) key_window_ = nullptr;
+    if (drag_ && drag_->w == w) drag_.reset();
+    deferred_.erase(w->wid);
+    for (Sink* s : sinks_) s->closed(*w);
+    windows_.erase(it);
+}
+
+// A client process exited: its windows and connections go, and if it was the
+// active application, the one owning the frontmost remaining window comes forward.
+void WindowServer::client_died(int pid) {
+    bool was_front = false;
+    for (auto it = conns_.begin(); it != conns_.end();) {
+        Conn* c = it->second.get();
+        if (c->pid != pid) {
+            ++it;
+            continue;
+        }
+        std::vector<uint32_t> wids;
+        for (auto& [wid, w] : windows_)
+            if (w->conn == c) wids.push_back(wid);
+        for (uint32_t wid : wids) destroy_window(wid);
+        CHP_LOG(Ws, "connection {:#x} ({}) closed", c->cid, c->name);
+        if (front_ == c) {
+            front_ = nullptr;
+            was_front = true;
+        }
+        it = conns_.erase(it);
+    }
+    if (!was_front) return;
+    Window* next = nullptr;
+    for (auto& [wid, w] : windows_)
+        if (w->ordered && w->conn && w->level < 24 && w->width() > 1 && (!next || w->z > next->z)) next = w.get();
+    if (next) activate(*next->conn, true);
 }
 
 WindowServer::~WindowServer() {
@@ -283,11 +326,37 @@ std::optional<KMsg> WindowServer::generic(KMsg& m) {
     return out;
 }
 
-void WindowServer::activate(Conn& c) {
-    if (c.activated) return;
+// AppKit-defined events (13): subtype 1 activated, 2 deactivated. Like the
+// Process Manager, bringing a process forward raises its menu bar, and with
+// `all_windows` every window it has on screen (keeping their order).
+void WindowServer::activate(Conn& c, bool all_windows) {
+    if (front_ == &c && c.activated) return;
+    Conn* old = front_;
+    front_ = &c;
+    std::vector<Window*> raise_these;
+    for (auto& [wid, w] : windows_)
+        if (w->conn == &c && w->ordered && (all_windows || (w->level >= 24 && w->level < 100)))
+            raise_these.push_back(w.get());
+    std::sort(raise_these.begin(), raise_these.end(), [](auto* a, auto* b) { return a->z < b->z; });
+    for (Window* w : raise_these) raise(*w, true);
+    // only the active application's menu bar is on screen
+    for (auto& [wid, w] : windows_)
+        if (w->level == kMainMenuLevel && w->ordered && (w->conn == old || w->conn == &c)) notify(*w, kOrdered);
+    if (old && old != &c && old->activated) {
+        old->activated = false;
+        CHP_LOG(Ws, "deactivating {}", old->name);
+        post_event(*old, cg_event(13, 0, 0, 0, 0, 0, 0x100, {{F_SUBTYPE, {2}}}));
+    }
     c.activated = true;
     CHP_LOG(Ws, "activating {}", c.name);
     post_event(c, cg_event(13, 0, 0, 0, 0, 0, 0x100, {{F_SUBTYPE, {1}}}));
+}
+
+Conn* WindowServer::conn_for_psn(uint64_t psn) {
+    if (!psn) return nullptr;
+    for (auto& [p, c] : conns_)
+        if (c->psn == psn) return c.get();
+    return nullptr;
 }
 
 void WindowServer::post_event(Conn& c, const std::vector<uint8_t>& payload) {
@@ -425,7 +494,7 @@ void WindowServer::set_ordered(Window& w, bool on, bool front) {
     w.ordered = on;
     fill_window_info(w);
     CHP_LOG(Ws, "window {} ordered {}", w.wid, on ? "in" : "out");
-    if (on && w.conn) activate(*w.conn);
+    if (on && w.conn && !front_) activate(*w.conn);  // the first application to show a window
     notify(w, kOrdered);
 }
 
@@ -592,11 +661,47 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
         c->shmem->le32(0, {uint32_t(c->stream.size())});
         return ok(m, w.buf);
     }
-    case 29342: {                                   // CPS SetFrontProcess: activate whoever asks
+    // ---- processes (the CPS routines; PSNs are {hi, lo} word pairs) ----
+    case 29343: {                                   // SetNotifications(psn, mask, ...): learn the caller's PSN
         Conn* c = conn_of(m);
-        if (!c && !conns_.empty()) c = conns_.begin()->second.get();
-        if (c) activate(*c);
+        uint64_t psn = uint64_t(u32_at(m, 0)) << 32 | u32_at(m, 4);
+        if (c && psn && !c->psn) c->psn = psn;
         return generic(m);
+    }
+    case 29342: {                                   // SetFrontProcess(psn, options)
+        uint64_t psn = uint64_t(u32_at(m, 0)) << 32 | u32_at(m, 4);
+        bool front_window_only = u32_at(m, 8) & 1;  // kSetFrontProcessFrontWindowOnly
+        Conn* c = conn_for_psn(psn);
+        if (!c) {
+            // an application bringing itself forward before we know its PSN
+            c = conn_of(m);
+            if (!c && !conns_.empty()) c = conns_.begin()->second.get();
+            if (c && psn && !c->psn) c->psn = psn;
+        }
+        if (c) activate(*c, !front_window_only);
+        return generic(m);
+    }
+    case 29341: {                                   // GetFrontProcess -> psn
+        uint64_t psn = front_ ? front_->psn : 0;
+        Writer w;
+        w.u32(uint32_t(psn >> 32)).u32(uint32_t(psn)).zeros(8);
+        return ok(m, w.buf);
+    }
+    case 29523: {                                   // GetConnectionPSN(cid) -> psn
+        uint32_t cid = u32_at(m, 0);
+        uint64_t psn = 0;
+        for (auto& [p, c] : conns_)
+            if (c->cid == cid) psn = c->psn;
+        Writer w;
+        w.u32(uint32_t(psn >> 32)).u32(uint32_t(psn)).zeros(8);
+        return ok(m, w.buf);
+    }
+    case 29371: {                                   // GetWindowOwnerPSN(wid) -> psn
+        auto it = windows_.find(u32_at(m, 0));
+        uint64_t psn = it != windows_.end() && it->second->conn ? it->second->conn->psn : 0;
+        Writer w;
+        w.u32(uint32_t(psn >> 32)).u32(uint32_t(psn)).zeros(8);
+        return ok(m, w.buf);
     }
 
     // ---- windows ----
@@ -713,17 +818,7 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
     case 29207: {                                   // TerminateWindowList(n, wids)
         uint32_t n = std::min<uint32_t>(u32_at(m, 0), 0x400);
         for (int32_t wid : ints_at(m, 4, n)) {
-            auto it = windows_.find(uint32_t(wid));
-            if (it == windows_.end()) continue;
-            Window* w = it->second.get();
-            w->ordered = false;
-            CHP_LOG(Ws, "window {} destroyed", wid);
-            if (grab_ == w) grab_ = nullptr;
-            if (key_window_ == w) key_window_ = nullptr;
-            if (drag_ && drag_->w == w) drag_.reset();
-            deferred_.erase(w->wid);
-            for (Sink* s : sinks_) s->closed(*w);
-            windows_.erase(it);
+            destroy_window(uint32_t(wid));
         }
         return ok(m);
     }
@@ -853,7 +948,7 @@ std::vector<uint8_t> WindowServer::composite_rgb() const {
     for (size_t i = 0; i < screen.size(); i += 3) std::memcpy(&screen[i], bg, 3);
     std::vector<const Window*> wins;
     for (auto& [id, w] : windows_)
-        if (w->ordered && w->pixels) wins.push_back(w.get());
+        if (shown(*w) && w->pixels) wins.push_back(w.get());
     std::sort(wins.begin(), wins.end(), [](auto* a, auto* b) { return std::tie(a->level, a->z) < std::tie(b->level, b->z); });
     for (const Window* w : wins) {
         auto px = frame_argb(*w);

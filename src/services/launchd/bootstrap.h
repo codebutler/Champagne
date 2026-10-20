@@ -5,7 +5,8 @@
 // on demand for a job in the 10.6 LaunchDaemons/LaunchAgents plists, whose
 // program then starts as a new task and checks the port in. Only allowed
 // jobs start (CHAMPAGNE_DAEMONS overrides the list); other names fail with
-// BOOTSTRAP_UNKNOWN_SERVICE, which most clients tolerate.
+// BOOTSTRAP_UNKNOWN_SERVICE, which most clients tolerate. spawn starts
+// applications for LaunchServices.
 #pragma once
 
 #include <map>
@@ -35,9 +36,23 @@ private:
     };
     void scan_jobs();
     PortRef launch(const std::string& name);
+    std::optional<KMsg> spawn(KMsg& m);
+    std::optional<KMsg> wait(KMsg& m);
+    std::optional<KMsg> kickstart(KMsg& m);
+    void job_exited(int pid, int status);
+
+    struct Spawned {
+        int pid;
+        bool exited;
+        int status;
+        std::vector<KMsg> waiters;
+        std::string label;
+    };
+    std::map<const kernel::mach::Port*, Spawned> jobs_by_observer_;
 
     std::map<std::string, PortRef> registry_;
     std::map<std::string, Job> jobs_;           // by service name
+    std::map<std::string, Job> labels_;         // by label
     std::set<std::string> running_, misses_, allowed_;
 };
 

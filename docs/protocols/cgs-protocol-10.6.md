@@ -800,6 +800,28 @@ Seen with Font Book: the key document window 20 / 0.49 / (0, 15), menus
 shadow). `dy` is downward (top-left origin). [V]
 
 
+**Processes (CPS).** The 10.6 server keeps the process table, by process
+serial number (LaunchServices assigns them; job labels carry them, e.g.
+`[0x0-0x1001].com.apple.TextEdit`). PSNs travel as `{hi, lo}` word pairs:
+
+| routine | arguments after NDR | reply |
+|---|---|---|
+| SetNotifications 29343 | `psn, mask, ...`: the caller's own PSN | |
+| SetFrontProcess 29342 | `psn, options` (1: front window only) | |
+| GetFrontProcess 29341 | | `psn, 0, 0` |
+| GetConnectionPSN 29523 | `cid` | `psn, 0, 0` |
+| GetWindowOwnerPSN 29371 | `wid` | `psn, 0, 0` |
+
+Activation is an AppKit-defined event (type 13): subtype 1 activated, 2
+deactivated; the previous front application must get the second, or it keeps
+drawing itself active. Applications don't reorder their windows when
+activated: the server brings the process's menu bar forward (and, unless
+"front window only", all its windows), and shows only the front
+application's menu bar (level 24); the others stay ordered in but hidden. A
+click in a background application's window activates it. When a client
+exits, the server removes its windows and activates the owner of the
+frontmost remaining one. [V, TextEdit + Calculator, Finder]
+
 **Server-side dragging.** A press in a window's `kPkgDragRegion` (and not
 in its `kPkgButtonRegion`) makes the server move the window. HIToolbox sets
 drag regions on the menu bar (all of it) and on menus (the Help menu's

@@ -596,6 +596,18 @@ std::optional<KMsg> host_statistics(Ctx& c) {
 
 std::optional<KMsg> null_port(Ctx& c) { return mig_reply_complex(c.req, {port_desc(nullptr, MACH_MSG_TYPE_PORT_SEND)}); }
 
+// The scheduler runs no thread of a task whose suspend count is positive.
+std::optional<KMsg> task_suspend(Ctx& c) {
+    c.task.suspend_count++;
+    return ok(c.req);
+}
+
+std::optional<KMsg> task_resume(Ctx& c) {
+    if (c.task.suspend_count <= 0) return mig_reply(c.req, KERN_FAILURE);
+    c.task.suspend_count--;
+    return ok(c.req);
+}
+
 std::optional<KMsg> host_get_io_master(Ctx& c) {
     return mig_reply_complex(c.req, {port_desc(c.task.kernel().io_master_port(), MACH_MSG_TYPE_PORT_SEND)});
 }
@@ -635,8 +647,8 @@ const std::unordered_map<int32_t, std::pair<const char*, Handler>>& handlers() {
         {3403, {"mach_ports_register", just_ok}},
         {3404, {"mach_ports_lookup", ports_lookup}},
         {3405, {"task_info", task_info}},
-        {3407, {"task_suspend", just_ok}},
-        {3408, {"task_resume", just_ok}},
+        {3407, {"task_suspend", task_suspend}},
+        {3408, {"task_resume", task_resume}},
         {3409, {"task_get_special_port", task_get_special_port}},
         {3410, {"task_set_special_port", task_set_special_port}},
         {3413, {"task_set_exception_ports", just_ok}},

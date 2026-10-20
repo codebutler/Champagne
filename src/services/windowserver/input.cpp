@@ -71,6 +71,8 @@ void WindowServer::mouse_input(int etype, double gx, double gy, int clicks, uint
                 !(btn != w->regions.end() && region_contains(btn->second, lx, ly)))
                 drag_ = Drag{w, gx, gy, w->x0, w->y0};
             if (w->level < 20) key_window_ = w;
+            // a click in another application's window brings it forward
+            if (w->conn && w->conn != front_ && w->level < 24) activate(*w->conn);
         }
     } else if (etype == 2 || etype == 4 || etype == 26 || etype == 6 || etype == 7 || etype == 27) {
         w = grab_;
@@ -174,12 +176,12 @@ void WindowServer::key(int keycode, uint32_t ch, bool shift) {
     key_input(keycode, ch, false, flags);
 }
 
-void WindowServer::click(double gx, double gy) {
-    mouse_input(1, gx, gy);
-    mouse_input(2, gx, gy);
+void WindowServer::click(double gx, double gy, int clicks) {
+    mouse_input(1, gx, gy, clicks);
+    mouse_input(2, gx, gy, clicks);
 }
 
-// CHAMPAGNE_INPUT: "click X,Y; drag X,Y,X2,Y2; type text; key N; wait S".
+// CHAMPAGNE_INPUT: "click X,Y; dclick X,Y; drag X,Y,X2,Y2; type text; key N; wait S".
 // Coordinates are local to the largest window (global with gclick/gdrag).
 // Starts 2 s after a document-sized window has drawn, or 6 s after any
 // window has (apps such as Preview open with only the menu bar).
@@ -231,6 +233,10 @@ void WindowServer::start_input_script(const std::string& script) {
         CHP_LOG(Ws, "input: {}", step);
         if ((cmd == "click" || cmd == "gclick") && nums.size() >= 2) {
             click(ox + nums[0], oy + nums[1]);
+            st->next = now + 400'000'000;
+        } else if ((cmd == "dclick" || cmd == "gdclick") && nums.size() >= 2) {
+            click(ox + nums[0], oy + nums[1], 1);       // a double click: the second has clickCount 2
+            click(ox + nums[0], oy + nums[1], 2);
             st->next = now + 400'000'000;
         } else if (cmd == "type") {
             std::string text;

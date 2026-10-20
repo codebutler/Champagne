@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "core/log.h"
+#include "kernel/task.h"
 #include "kernel/thread.h"
 
 namespace champagne::kernel {
@@ -80,6 +81,7 @@ Thread* Scheduler::pick(Thread* current) {
     }
     for (size_t k = 0; k < n; k++) {
         Thread* t = threads_[(start + k) % n];
+        if (t->task().suspend_count > 0) continue;
         if (t->run == Thread::State::Runnable) return t;
         if (t->run == Thread::State::Blocked && t->woken) {
             t->woken = false;
@@ -114,7 +116,8 @@ uint64_t Scheduler::expire(uint64_t now) {
 
 bool Scheduler::other_runnable(const Thread* t) const {
     for (Thread* x : threads_)
-        if (x != t && (x->run == Thread::State::Runnable || (x->run == Thread::State::Blocked && x->woken)))
+        if (x != t && x->task().suspend_count <= 0 &&
+            (x->run == Thread::State::Runnable || (x->run == Thread::State::Blocked && x->woken)))
             return true;
     return false;
 }
