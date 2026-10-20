@@ -205,6 +205,8 @@ int64_t do_kevent(Sys& s, int kqfd, uint64_t changes, uint32_t nchanges, uint64_
             auto r = s.mem.load<kevent32>(changes + rec * i);
             ev = {r.ident, r.filter, r.flags, r.fflags, r.data, r.udata, {0, 0}};
         }
+        if (log::trace())
+            CHP_LOG(Sys, "  change ident {} filter {} flags {:#x} fflags {:#x}", ev.ident, ev.filter, ev.flags, ev.fflags);
         int err = change(s.k, *kq, ev);
         if (err || (ev.flags & kEV_RECEIPT)) {
             Event out = ev;

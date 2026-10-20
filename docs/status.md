@@ -40,7 +40,11 @@ match what the emulated CPU reports through `cpuid`.
   backtrace whenever guest code reaches a symbol or an offset into it
   (`___cxa_throw` finds C++ exceptions; an offset just after a call shows its
   return value in rax).
-* `CHAMPAGNE_LOG=sys CHAMPAGNE_TRACE=1` traces every BSD call with paths.
+* `CHAMPAGNE_LOG=sys CHAMPAGNE_TRACE=1` traces every BSD call with paths
+  (and each kevent change: ident, filter, flags).
+* `CHAMPAGNE_LOG=sched` reports every 5 s how much guest CPU time the
+  busiest threads used (`Preview/100 t43 1045ms`); match the thread number
+  with the `--watchdog` dump to see what it runs.
 * `--watchdog S` / `--idle-exit S` dump every thread's backtrace.
 
 ## Missing or approximate
@@ -63,9 +67,15 @@ match what the emulated CPU reports through `cpuid`.
   matching (by class and name), properties, iterators and notification
   registration work; user-client methods answer `kIOReturnUnsupported` and
   notifications never fire. No framebuffer or HID services.
-* **No file-system change notifications** (FSEvents, `EVFILT_VNODE`). Open
-  and save panels poll their directories and fontd rescans the font folders,
-  so a session with a panel open uses about half a core and never goes idle.
+* **No file-system change notifications** (FSEvents, `EVFILT_VNODE` never
+  fires): changes made outside the guest app don't show in open panels until
+  they resync. Nothing polls for them; on a local volume DesktopServices
+  doesn't use kqueue at all (only for volumes with `VOL_CAP_INT_REMOTE_EVENT`).
+* **Pulsing default buttons cost CPU.** AppKit's heartbeat thread redraws a
+  default button (the open panel's Open) about 30 times a second, as on 10.6;
+  emulated, that is about 20% of a core while one is on screen, and the
+  session never goes idle. Opening a panel also does about 15 s of one-time
+  work (sidebar icons, LaunchServices registration, font scans).
 * **Services nobody answers** (clients tolerate it): DirectoryService,
   notifyd, configd, distnoted, DiskArbitration, FSEvents, the pasteboard,
   mds, the Dock, `tsm.uiserver`.

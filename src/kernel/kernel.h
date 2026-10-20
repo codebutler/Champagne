@@ -154,6 +154,8 @@ private:
     std::vector<std::unique_ptr<Thread>> dead_threads_;
     uint64_t slice_end_ = 0;
     Thread* current_ = nullptr;
+    uint64_t last_cpu_report_ = 0;
+    void report_cpu();                      // CHAMPAGNE_LOG=sched: the busiest threads lately
     Task* main_ = nullptr;
     int main_status_ = -1;
     bool main_exited_ = false;

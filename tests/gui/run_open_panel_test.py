@@ -6,9 +6,10 @@ crashed on it.
 
     run_open_panel_test.py CHAMPAGNE_BINARY
 
-The panel keeps polling directories (no FSEvents yet), so the session never
-goes idle: the watchdog ends it, and the test checks that the panel drew
-and nothing faulted. Needs CHAMPAGNE_ROOT; skipped (exit 77) without it.
+The panel's Open button pulses (AppKit's heartbeat thread redraws it about
+30 times a second), so the session never goes idle: the watchdog ends it,
+and the test checks that the panel drew and nothing faulted. Needs
+CHAMPAGNE_ROOT; skipped (exit 77) without it.
 """
 
 import os

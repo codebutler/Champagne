@@ -230,6 +230,29 @@ void Kernel::stall_breaker() {
     }
 }
 
+// Every 5 s: the threads that ran guest code the longest since the last report.
+void Kernel::report_cpu() {
+    static std::map<std::pair<int, uint64_t>, uint64_t> last;
+    uint64_t t = now();
+    uint64_t span = last_cpu_report_ ? t - last_cpu_report_ : t - start_ns_;
+    last_cpu_report_ = t;
+    std::vector<std::tuple<uint64_t, std::string, uint64_t>> rows;
+    uint64_t total = 0;
+    for (Thread* th : sched_.threads()) {
+        auto key = std::make_pair(th->task().pid(), th->tid());
+        uint64_t d = th->cpu_ns - last[key];
+        last[key] = th->cpu_ns;
+        total += d;
+        if (d) rows.emplace_back(d, th->task().name() + "/" + std::to_string(th->task().pid()), th->tid());
+    }
+    std::sort(rows.rbegin(), rows.rend());
+    std::string line = std::format("cpu {:.0f}% over {:.1f}s:", 100.0 * double(total) / double(std::max<uint64_t>(span, 1)),
+                                   double(span) / 1e9);
+    for (size_t i = 0; i < rows.size() && i < 6; i++)
+        line += std::format(" {} t{} {}ms;", std::get<1>(rows[i]), std::get<2>(rows[i]), std::get<0>(rows[i]) / 1000000);
+    CHP_LOG(Sched, "{}", line);
+}
+
 void Kernel::run_thread(Thread* t) {
     Task& task = t->task();
     current_ = t;
@@ -239,6 +262,7 @@ void Kernel::run_thread(Thread* t) {
     running_ = &task;
     cpu::RunResult r = task.cpu().run(t->state, task);
     running_ = nullptr;
+    t->cpu_ns += now() - t0;
     memory_waiters_.wake_all();
     if (task.exiting || t->run == Thread::State::Dead) return;
     switch (r.reason) {
@@ -286,6 +310,7 @@ int Kernel::run() {
                 }
             }
         }
+        if (log::enabled(log::Sched) && t - last_cpu_report_ > 5'000'000'000) report_cpu();
         if (t - last_poll > 10'000'000) {
             last_poll = t;
             poll_host(0);

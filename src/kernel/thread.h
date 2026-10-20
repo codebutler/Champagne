@@ -31,6 +31,7 @@ public:
     cpu::ThreadState state;                 // Darwin format, always
     State run = State::Runnable;
     bool yield = false;                     // stop running after the current trap
+    uint64_t cpu_ns = 0;                    // time spent running guest code (CHAMPAGNE_LOG=sched)
 
     // Blocking (owned by the scheduler)
     Wait wait;
