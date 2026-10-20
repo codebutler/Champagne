@@ -2,6 +2,8 @@
 
 #include "core/log.h"
 #include "core/util/bytes.h"
+#include "host/host.h"
+#include "kernel/bsd/vfs/vfs.h"
 
 namespace champagne::services {
 
@@ -22,6 +24,16 @@ KMsg ok(const KMsg& m, std::initializer_list<uint32_t> words = {}) {
 }
 
 }  // namespace
+
+SecurityServer::SecurityServer(kernel::Kernel& k) : Service(k, "securityd") {
+    // The notification segment securityd publishes; clients map it read-only
+    // and throw if it is missing. Zeros: no producer has written yet.
+    std::string g;
+    if (k.vfs().resolve("/var/db/mds/messages/se_SecurityMessages", "/", false, &g) == 0 && !k.vfs().existing(g)) {
+        std::vector<uint8_t> zeros(0x8000);
+        host::fs::write_file(k.vfs().for_create(g), zeros);
+    }
+}
 
 std::optional<KMsg> SecurityServer::handle(KMsg& m) {
     switch (m.id) {

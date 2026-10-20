@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <map>
 
 #include "cpu/backend.h"
 
@@ -23,11 +24,13 @@ public:
     void float_changed(ThreadState& ts) override;
     void forget(ThreadState& ts) override;
     void interrupt() override;
+    void add_breakpoint(uint64_t addr, std::function<void(const ThreadState&)> fn) override;
 
     // Hook entry points (called from Unicorn).
     void on_syscall();
     bool on_bad_memory(int type, uint64_t addr);
     void on_interrupt(uint32_t intno);
+    void on_breakpoint(uint64_t addr);
 
 private:
     void write_gprs(const ThreadState& ts);
@@ -47,6 +50,7 @@ private:
     bool have_fault_ = false;
     RunResult fault_{};
     std::atomic<bool> interrupted_{false};
+    std::map<uint64_t, std::function<void(const ThreadState&)>> breakpoints_;
 };
 
 class UnicornBackend final : public Backend {

@@ -9,7 +9,7 @@ namespace champagne::services {
 
 class SecurityServer final : public Service {
 public:
-    explicit SecurityServer(kernel::Kernel& k) : Service(k, "securityd") {}
+    explicit SecurityServer(kernel::Kernel& k);
 
 protected:
     std::optional<KMsg> handle(KMsg& m) override;

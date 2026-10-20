@@ -10,6 +10,33 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
   screenshot identical to the prototype's reference.
 * Live host windows (`--window`) with mouse and keyboard input.
 
+## Other applications
+
+| App | State |
+|---|---|
+| TextEdit | works (reference test) |
+| Stickies | works: its window draws |
+| Preview | starts, shows no window (normal without a document) |
+| Calculator, Font Book, Dictionary | crash in CoreImage's software renderer (the prototype too, see below) |
+
+**CoreImage crash.** `QuartzCore\`_fe_fragment_render_quad+0xb3` reads
+`[[state+0x20]]` with a null pointer; `state` is built by `_fe_sw_quad`.
+CoreUI hits it in `ApplyEffectsToImage` (button images with effects). The
+fragment JIT itself works: `_fe_jit_compile_fragment_program` maps RWX
+memory, copies code and `mprotect`s it R-X, and the first programs render.
+Next step: break on `_fe_sw_quad` (`CHAMPAGNE_BREAK=_fe_sw_quad`) and find
+which input of the second filter is null (a sampler image that failed to
+load?). Dictionary first needed securityd's notification segment
+(`/var/db/mds/messages/se_SecurityMessages`), which the securityd service
+now creates.
+
+## Debugging aids
+
+* `CHAMPAGNE_BREAK=_symbol,...` prints the arguments and a backtrace each
+  time a guest function is entered (`___cxa_throw` finds C++ exceptions).
+* `CHAMPAGNE_LOG=sys CHAMPAGNE_TRACE=1` traces every BSD call with paths.
+* `--watchdog S` / `--idle-exit S` dump every thread's backtrace.
+
 ## Missing or approximate
 
 * **VFS metadata store.** File ids, volfs (`/.vol/<fsid>/<id>`), extended

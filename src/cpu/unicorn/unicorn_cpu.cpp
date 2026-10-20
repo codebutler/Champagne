@@ -44,6 +44,8 @@ void hook_interrupt(uc_engine*, uint32_t intno, void* user) {
 
 uint64_t* gpr_slot(abi::x86_thread_state64& g, int i) { return &g.rax + i; }
 
+void hook_code(uc_engine*, uint64_t addr, uint32_t, void* user) { static_cast<UnicornCpu*>(user)->on_breakpoint(addr); }
+
 }  // namespace
 
 UnicornCpu::UnicornCpu() {
@@ -238,6 +240,21 @@ bool UnicornCpu::on_bad_memory(int type, uint64_t addr) {
     }
     fault_.detail = kind;
     return false;
+}
+
+void UnicornCpu::add_breakpoint(uint64_t addr, std::function<void(const ThreadState&)> fn) {
+    breakpoints_[addr] = std::move(fn);
+    uc_hook h;
+    check(uc_hook_add(uc_, &h, UC_HOOK_CODE, reinterpret_cast<void*>(hook_code), this, addr, addr), "code hook");
+}
+
+void UnicornCpu::on_breakpoint(uint64_t addr) {
+    auto it = breakpoints_.find(addr);
+    if (it == breakpoints_.end() || !cur_) return;
+    ThreadState ts = *cur_;
+    read_gprs(ts);
+    uc_reg_read(uc_, UC_X86_REG_GS_BASE, &ts.gs_base);
+    it->second(ts);
 }
 
 void UnicornCpu::on_interrupt(uint32_t intno) {

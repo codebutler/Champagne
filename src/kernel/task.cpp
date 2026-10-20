@@ -39,10 +39,35 @@ uint64_t Task::alloc(uint64_t size, int prot) {
     return *a;
 }
 
+namespace {
+const std::vector<macho::Symbol>& image_symbols(const LoadedImage& img);
+}
+
 void Task::add_image(LoadedImage img) {
     auto it = std::lower_bound(images_.begin(), images_.end(), img.lo,
                                [](const LoadedImage& a, uint64_t lo) { return a.lo < lo; });
-    images_.insert(it, std::move(img));
+    it = images_.insert(it, std::move(img));
+    // CHAMPAGNE_BREAK=sym,sym...: a backtrace whenever a guest function is entered
+    static const std::string breaks = host::getenv("CHAMPAGNE_BREAK");
+    if (breaks.empty()) return;
+    const LoadedImage& li = *it;
+    for (auto& sym : image_symbols(li)) {
+        std::string name = sym.name;
+        if (("," + breaks + ",").find("," + name + ",") == std::string::npos) continue;
+        uint64_t addr = sym.value + li.slide;
+        cpu_->add_breakpoint(addr, [this, name](const cpu::ThreadState& ts) {
+            static int hits = 0;
+            if (++hits > 200) return;
+            std::string bt = "  -> " + symbolicate(vm_->r64(ts.gpr.rsp));
+            cpu::ThreadState frame = ts;
+            std::string rest = backtrace(frame, 25);
+            std::fprintf(stderr, "[break] %s: %s(%#llx, %#llx, %#llx, %#llx)\n%s\n%s\n", name_.c_str(), name.c_str(),
+                         (unsigned long long)ts.gpr.rdi, (unsigned long long)ts.gpr.rsi,
+                         (unsigned long long)ts.gpr.rdx, (unsigned long long)ts.gpr.rcx, bt.c_str(),
+                         rest.substr(rest.find('\n') == std::string::npos ? rest.size() : rest.find('\n') + 1).c_str());
+        });
+        CHP_WARN("[break] {}: breakpoint on {} at {:#x}", name_, name, addr);
+    }
 }
 
 namespace {

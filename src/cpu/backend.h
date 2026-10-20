@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -74,6 +75,10 @@ public:
 
     // Thread-safe: makes the running thread stop soon (Stop::Interrupted).
     virtual void interrupt() = 0;
+
+    // Debugging: calls `fn` (with the registers current) whenever guest code
+    // reaches `addr`. Slows execution; for diagnostics only.
+    virtual void add_breakpoint(uint64_t addr, std::function<void(const ThreadState&)> fn) = 0;
 };
 
 class Backend {

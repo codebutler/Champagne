@@ -526,6 +526,7 @@ std::optional<KMsg> make_memory_entry(Ctx& c) {
 
 std::optional<KMsg> host_info(Ctx& c) {
     uint32_t flavor = c.args.u32(), cnt = c.args.u32();
+    CHP_LOG(Mig, "host_info flavor {} count {}", flavor, cnt);
     std::vector<uint32_t> info;
     switch (flavor) {
     case 1: info = {1, 1, 1u << 30, 7, 3, 0, 1, 1, 1, 1, 0, 1u << 30}; break;   // HOST_BASIC_INFO

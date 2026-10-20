@@ -1,5 +1,6 @@
 // sysctl: the values a 10.6.7 MacBook Pro would report, with one CPU.
 #include <cstring>
+#include <format>
 #include <variant>
 
 #include "core/log.h"
@@ -148,6 +149,11 @@ int64_t sys_sysctl(Sys& s) {
         return 0;
     }
 
+    if (log::enabled(log::Sysctl)) {
+        std::string m;
+        for (auto x : mib) m += std::format("{}{}", m.empty() ? "" : ".", x);
+        CHP_LOG(Sysctl, "{}: sysctl {}", s.task.name(), m);
+    }
     std::vector<uint8_t> val;
     bool is_string = false;
     if (mib[0] == 1 && mib[1] == 14) {                          // KERN_PROC
