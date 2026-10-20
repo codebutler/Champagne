@@ -16,8 +16,8 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
 | App | State |
 |---|---|
 | TextEdit | works (reference screenshot test) |
-| Stickies, Font Book, Dictionary | their windows draw (smoke test `gui_apps`) |
-| Calculator | its window frame draws; the content is grey: it is a layer-backed view, which 10.6 renders with Core Animation through OpenGL into a WindowServer surface. Needs surfaces, a minimal IOKit display service and the guest's software OpenGL renderer; see [layer-backed-views.md](layer-backed-views.md) |
+| Stickies, Font Book, Dictionary, Calculator | their windows draw (smoke test `gui_apps`) |
+| Calculator | works: draws and calculates (`12+30=` gives 42), through the `appkit-no-layer-backing` override; its layer-backed view would need Core Animation over OpenGL ([layer-backed-views.md](layer-backed-views.md)) |
 | Preview | starts, shows no window (normal without a document) |
 
 **The CoreImage crash (fixed).** Calculator, Font Book and Dictionary used to

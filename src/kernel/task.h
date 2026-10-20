@@ -2,6 +2,7 @@
 // threads. Mach's task and BSD's proc are one object here.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -28,6 +29,7 @@ struct LoadedImage {
     std::string host_path;
     uint64_t file_offset;           // of the Mach-O slice in the file
     mutable std::optional<std::vector<macho::Symbol>> symbols;     // sorted, unslid
+    std::optional<std::array<uint8_t, 16>> uuid;                   // LC_UUID
 };
 
 class Task final : public cpu::TrapHandler {
@@ -79,6 +81,8 @@ public:
     // ---- diagnostics --------------------------------------------------------
     std::string symbolicate(uint64_t addr) const;
     std::optional<uint64_t> lookup_symbol(const std::string& image_suffix, const std::string& name) const;
+    // A symbol's address in one loaded image.
+    std::optional<uint64_t> symbol_address(const LoadedImage& img, const std::string& name) const;
     std::string backtrace(const cpu::ThreadState& ts, int limit = 30);
     std::string registers(const cpu::ThreadState& ts) const;
 

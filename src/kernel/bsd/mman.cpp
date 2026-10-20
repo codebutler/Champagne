@@ -33,8 +33,7 @@ void register_image(Sys& s, const FileDescription& f, uint64_t addr, uint64_t le
     }
     const auto* text = img->segment("__TEXT");
     if (!text) return;
-    auto host = s.k.vfs().existing(f.path);
-    s.task.add_image({addr, addr + text->vmsize, addr - text->vmaddr, f.path, host ? *host : "", off, std::nullopt});
+    // decrypt first: image observers (hle patches) must see the plaintext
     if ((text->flags & macho::SG_PROTECTED_VERSION_1) && text->fileoff == 0) {
         uint64_t n = std::min(text->filesize, len);
         uint8_t* seg = s.mem.contiguous(addr, n, true);
@@ -43,6 +42,9 @@ void register_image(Sys& s, const FileDescription& f, uint64_t addr, uint64_t le
             macho::decrypt_protected_segment(std::span(seg, n));
         }
     }
+    auto host = s.k.vfs().existing(f.path);
+    s.task.add_image(
+        {addr, addr + text->vmsize, addr - text->vmaddr, f.path, host ? *host : "", off, std::nullopt, img->uuid()});
 }
 
 int64_t sys_mmap(Sys& s) {

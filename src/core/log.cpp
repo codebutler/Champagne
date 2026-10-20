@@ -16,7 +16,7 @@ constexpr Names kNames[] = {
     {"sys", Sys},       {"msg", Msg},     {"mig", Mig},       {"asl", Asl},     {"boot", Boot},
     {"task", Task},     {"thread", Thread}, {"ws", Ws},       {"wsall", WsAll}, {"file", File},
     {"vm", Vm},         {"attr", Attr},   {"sock", Sock},     {"sysctl", Sysctl},
-    {"securityd", Securityd}, {"sched", Sched}, {"cpu", Cpu}, {"mach", Mach},
+    {"securityd", Securityd}, {"sched", Sched}, {"cpu", Cpu}, {"mach", Mach}, {"hle", Hle},
 };
 
 uint32_t parse() {

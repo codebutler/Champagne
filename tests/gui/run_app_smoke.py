@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 SKIP = 77
-APPS = ['Stickies', 'Font Book', 'Dictionary']
+APPS = ['Stickies', 'Font Book', 'Dictionary', 'Calculator']
 
 
 def main(binary):

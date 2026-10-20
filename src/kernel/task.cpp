@@ -49,6 +49,7 @@ void Task::add_image(LoadedImage img) {
     auto it = std::lower_bound(images_.begin(), images_.end(), img.lo,
                                [](const LoadedImage& a, uint64_t lo) { return a.lo < lo; });
     it = images_.insert(it, std::move(img));
+    k_.image_loaded(*this, *it);
     // CHAMPAGNE_BREAK=sym,sym+0x1c,...: registers and a backtrace whenever
     // guest code reaches a symbol (or an offset into it)
     static const std::string breaks = host::getenv("CHAMPAGNE_BREAK");
@@ -133,6 +134,12 @@ std::optional<uint64_t> Task::lookup_symbol(const std::string& suffix, const std
         for (auto& s : image_symbols(img))
             if (s.name == name) return s.value + img.slide;
     }
+    return std::nullopt;
+}
+
+std::optional<uint64_t> Task::symbol_address(const LoadedImage& img, const std::string& name) const {
+    for (auto& s : image_symbols(img))
+        if (s.name == name) return s.value + img.slide;
     return std::nullopt;
 }
 

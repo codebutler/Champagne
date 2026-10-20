@@ -22,7 +22,7 @@ TextEdit 10.6.7, typing, under Champagne on an Apple Silicon Mac:
 | M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | done: daemons start on demand; file ids, volfs, ownership and xattrs come from Champagne's own store |
 | M4 | WindowServer, PNG output | done: the TextEdit screenshot matches the reference pixel for pixel |
 | M5 | Live windows and input on macOS; performance | done: live windows; document window in about 3.5 s (target ≤ 6 s) |
-| later | Native backend (Linux first), Windows host, HLE overrides | not started |
+| later | Native backend (Linux first), Windows host, HLE overrides | the `hle` layer exists with one override; the rest not started |
 
 See [docs/status.md](docs/status.md) for what is missing.
 
@@ -72,6 +72,8 @@ build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEd
 | `CHAMPAGNE_DAEMONS` | launchd jobs allowed to start (default: coreservicesd, fontd, FontWorker) |
 | `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2`; starts 2 s after a document-sized window draws |
 | `CHAMPAGNE_SLICE`, `CHAMPAGNE_STALL` | time slice (20 ms) and stall-breaker threshold (200 ms) |
+| `CHAMPAGNE_HLE` | guest-function overrides: `off`, or `-name,...` to disable some (see docs/architecture.md) |
+| `CHAMPAGNE_BREAK` | debugging: `_symbol,_symbol+0x2a,...` prints registers and a backtrace when guest code gets there |
 
 ## Tests
 
@@ -82,7 +84,7 @@ CHAMPAGNE_ROOT=~/snowleopard-root ctest --test-dir build --output-on-failure
 `unit` (Mach-O, Blowfish, plists, VM, metadata store, CPU backend),
 `layers` (the include rules), `guest` (golden command-line runs),
 `gui_textedit` (TextEdit typing, compared with the reference screenshot) and
-`gui_apps` (Stickies, Font Book and Dictionary reach their windows). The
+`gui_apps` (Stickies, Font Book, Dictionary and Calculator reach their windows). The
 last three are skipped without `CHAMPAGNE_ROOT`.
 
 ## Documentation

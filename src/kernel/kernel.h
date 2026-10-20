@@ -29,6 +29,7 @@ class MemObject;
 }
 class Task;
 class Thread;
+struct LoadedImage;
 
 struct Config {
     std::string root;               // the read-only 10.6 system
@@ -109,6 +110,15 @@ public:
     // flush the screen). Returning true keeps an idle run from exiting.
     void add_poller(std::function<bool()> fn) { pollers_.push_back(std::move(fn)); }
 
+    // ---- loaded code ----------------------------------------------------------------
+    // Observers called whenever a Mach-O is mapped into a task (exec, dyld's
+    // mmaps), before any of its code runs. The hle layer patches here.
+    using ImageObserver = std::function<void(Task&, const LoadedImage&)>;
+    void add_image_observer(ImageObserver fn) { image_observers_.push_back(std::move(fn)); }
+    void image_loaded(Task& t, const LoadedImage& img) {
+        for (auto& f : image_observers_) f(t, img);
+    }
+
     // ---- POSIX shared memory ------------------------------------------------------
     struct Shm {
         std::shared_ptr<vm::MemObject> obj;
@@ -165,6 +175,7 @@ private:
     };
     std::vector<Watch> watches_;
     std::vector<std::function<bool()>> pollers_;
+    std::vector<ImageObserver> image_observers_;
 
     uint64_t boot_sec_ = 0;
     uint64_t start_ns_ = 0;

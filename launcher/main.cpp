@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "hle/hle.h"
 #include "host/host.h"
 #include "kernel/kernel.h"
 #include "services/services.h"
@@ -29,7 +30,7 @@ void usage() {
                  "\n"
                  "environment: CHAMPAGNE_LOG=cat,... (sys msg mig asl boot task thread ws wsall file vm attr\n"
                  "             sock sysctl securityd sched cpu mach all), CHAMPAGNE_TRACE=1,\n"
-                 "             CHAMPAGNE_SLICE=ms, CHAMPAGNE_STALL=ms\n");
+                 "             CHAMPAGNE_SLICE=ms, CHAMPAGNE_STALL=ms, CHAMPAGNE_HLE=off|-name,...\n");
 }
 
 // Gives the guest the host's time zone, and a login user: passwd/group
@@ -150,6 +151,7 @@ int main(int argc, char** argv) {
             so.screenshot = screenshot;
             so.display = display.get();
             services::Services svc(k, so);
+            hle::install(k);
             kernel::SpawnOptions o;
             o.uid = cfg.uid;
             k.spawn(program, args, env, o);

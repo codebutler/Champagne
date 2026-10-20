@@ -100,6 +100,22 @@ to a kernel MIG server (task, thread, host, clock, semaphore, memory entry
 ports) which replies at once. Receiving copies it out into the receiver's
 name space with a trailer carrying the sender's audit token.
 
+## Guest-function overrides (hle)
+
+`src/hle` holds optional patches to guest code, for things Champagne can't
+provide yet or hot paths. Each is keyed by a dylib's UUID, checks the
+original bytes at every site before writing (all sites or none), and runs
+from the kernel's image-loaded hook (`Kernel::add_image_observer`) before
+the image's code executes; the kernel drops any translated code at the
+patched addresses. Overrides change guest behaviour, never the host, so they
+work on every host. `CHAMPAGNE_HLE=off` disables them all,
+`CHAMPAGNE_HLE=-name,...` the ones named; `CHAMPAGNE_LOG=hle` shows what was
+applied.
+
+| Override | Why |
+|---|---|
+| `appkit-no-layer-backing` | layer-backed views draw as ordinary views until Core Animation has OpenGL ([layer-backed-views.md](layer-backed-views.md)) |
+
 ## Threading model
 
 Today: one host thread runs the kernel and all guest threads. The design

@@ -66,7 +66,7 @@ Loaded map_macho(Task& task, const std::string& guest_path) {
     out.entry = *img.entry();
     const auto* text = img.segment("__TEXT");
     task.add_image({text ? text->vmaddr : lo, text ? text->vmaddr + text->vmsize : hi, 0, g, *host,
-                    slice->offset, std::nullopt});
+                    slice->offset, std::nullopt, img.uuid()});
     return out;
 }
 

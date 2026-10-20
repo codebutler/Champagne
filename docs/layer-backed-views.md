@@ -1,6 +1,8 @@
 # Layer-backed views (Calculator's grey content)
 
-Status: investigated 2026-10-20, not implemented. It needs OpenGL.
+Status: layer-backed views need OpenGL, which Champagne doesn't provide
+yet. A stopgap override (below) makes them draw as ordinary views, so
+Calculator works.
 
 ## What Calculator does
 
@@ -61,11 +63,20 @@ frameworks.
    accelerator exists, and its drawable must reach the surface from step 1.
    This is the large piece, and OpenGL apps (Chess) need it anyway.
 
-## A cheaper stopgap
+## The stopgap (implemented)
 
-An `hle` override (the guest-function override layer the architecture
-plans, keyed by dylib UUID) could make AppKit treat layer-backed views as
-ordinary ones: they would draw into the window backing like every other
-view, losing only Core Animation effects. That's portable (it changes guest
-behaviour, not the host), quick, and would make Calculator usable, but it
-hides the missing OpenGL path rather than providing it.
+The `hle` override `appkit-no-layer-backing` (src/hle/hle.cpp) makes AppKit
+10.6.7 treat layer-backed views as ordinary ones: they draw into the window
+backing like every other view, losing only Core Animation effects. A view
+becomes layer-backed two ways, and both are patched:
+
+| Site | Original | Patched |
+|---|---|---|
+| `-[NSView setWantsLayer:]+0x22`: keeps the `BOOL` argument in `ebx` | `mov ebx, edx` (`89 D3`) | `xor ebx, ebx` (`31 DB`) |
+| `-[NSView initWithCoder:]+0x545`: the nib's "is a layer-tree host" flag in `r13b` | `setne r13b` (`41 0F 95 C5`) | `xor r13d, r13d; nop` (`45 31 ED 90`) |
+
+The override applies only to AppKit with UUID
+`204DDF4C-70DB-DBB2-77C1-5EFB10B52A5C`, checks both sites' bytes before
+writing, and is switched off with `CHAMPAGNE_HLE=-appkit-no-layer-backing`
+(or `CHAMPAGNE_HLE=off` for every override). It must be retired once
+layer-backed views get the real path above.
