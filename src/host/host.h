@@ -170,6 +170,8 @@ public:
     // Thread-safe.
     virtual void update(uint32_t id, WindowUpdate u) = 0;
     virtual void close(uint32_t id) = 0;
+    // The guest display's size in points: the host screen.
+    virtual std::pair<int, int> size() const = 0;
 
     // Where host input goes, in guest display coordinates. etype is a
     // CGEventType (1 down, 2 up, 5 moved, 6 dragged); flags are CGEventFlags.

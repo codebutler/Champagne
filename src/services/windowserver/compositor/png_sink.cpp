@@ -16,7 +16,7 @@ void PngSink::write() {
     if (!dirty_) return;
     dirty_ = false;
     last_ = host::monotonic_ns();
-    host::write_png(path_, kDisplayWidth, kDisplayHeight, ws_.composite_rgb());
+    host::write_png(path_, ws_.display_width(), ws_.display_height(), ws_.composite_rgb());
     std::string stem = path_.ends_with(".png") ? path_.substr(0, path_.size() - 4) : path_;
     for (uint32_t wid : flushed_) {
         auto it = ws_.windows().find(wid);

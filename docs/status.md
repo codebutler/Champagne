@@ -15,7 +15,15 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
   window switches applications; quitting one brings the next forward.
 * Live host windows (`--window`) with mouse and keyboard input. Windows keep
   their alpha (rounded corners, translucent menus, shaped windows) and the
-  shadow the guest asks for; only the guest moves them.
+  shadow the guest asks for; only the guest moves them. The guest desktop is
+  the primary screen without the Dock. While Champagne is active, the guest's
+  menu bar is drawn over the host's (window level 27, over a filler for the
+  host strip at 26: light behind the guest's menu bar, black above it); switching to a host application hides
+  them, and the host menu bar is back. The guest's 22-point menu bar lines up
+  with the bottom of the host strip (24 points, 32 or more with a camera
+  notch); guest menus that reach the notch are hidden under it. The display
+  size is read once at start (no resolution or Dock changes), and other
+  screens aren't used.
 
 ## Other applications
 

@@ -101,7 +101,7 @@ void WindowServer::mouse_input(int etype, double gx, double gy, int clicks, uint
                                  {F_UNDER, {w->wid}},
                                  {F_UNDER2, {w->wid}},
                                  {F_WIN_H, {uint32_t(w->height())}},
-                                 {F_DISP_H, {uint32_t(kDisplayHeight)}}};
+                                 {F_DISP_H, {uint32_t(display_h_)}}};
     post_event(*w->conn, cg_event(uint32_t(etype), w->wid, float(gx), float(gy), lx, ly, flags, fields));
     if (etype == 2 || etype == 4 || etype == 26) grab_ = nullptr;
     if (moved && moved->conn)
@@ -130,7 +130,7 @@ void WindowServer::update_tracking(double gx, double gy) {
                 {F_TRACK_ID64, {uint32_t(a.id), uint32_t(a.id >> 32)}, true},
                 {F_TRACK_DATA64, {uint32_t(a.user_data), uint32_t(a.user_data >> 32)}, true},
                 {F_WIN_H, {uint32_t(w->height())}},
-                {F_DISP_H, {uint32_t(kDisplayHeight)}},
+                {F_DISP_H, {uint32_t(display_h_)}},
             };
             CHP_LOG(Ws, "window {}: tracking area {:#x} {}", w->wid, a.id, in ? "entered" : "exited");
             post_event(*w->conn, cg_event(in ? 8 : 9, w->wid, float(gx), float(gy), float(lx), float(ly), 0x100, fields));
@@ -157,7 +157,7 @@ void WindowServer::scroll_wheel(double gx, double gy, double dy, double dx, doub
         {F_WHEEL_POINT1, {pixels(py)}},     {F_WHEEL_POINT2, {pixels(px)}},
         {F_WHEEL_CONTINUOUS, {continuous ? 1u : 0u}},
         {F_UNDER, {w->wid}},                {F_UNDER2, {w->wid}},
-        {F_WIN_H, {uint32_t(w->height())}}, {F_DISP_H, {uint32_t(kDisplayHeight)}},
+        {F_WIN_H, {uint32_t(w->height())}}, {F_DISP_H, {uint32_t(display_h_)}},
     };
     post_event(*w->conn, cg_event(22, w->wid, float(gx), float(gy), float(gx - w->x0), float(gy - w->y0), 0x100, fields));
 }

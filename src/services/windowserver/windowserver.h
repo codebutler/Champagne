@@ -24,7 +24,8 @@ class MemObject;
 
 namespace champagne::services::ws {
 
-constexpr int kDisplayWidth = 1024, kDisplayHeight = 768;
+// The display without a host screen (PNG output, tests).
+constexpr int kDefaultDisplayWidth = 1024, kDefaultDisplayHeight = 768;
 
 class Shmem {
 public:
@@ -120,7 +121,10 @@ std::vector<Rect> region_rects(const std::vector<int32_t>& region);
 
 class WindowServer final : public Service {
 public:
-    explicit WindowServer(kernel::Kernel& k);
+    // One display of `width` x `height` points (the host screen in --window mode).
+    WindowServer(kernel::Kernel& k, int width = kDefaultDisplayWidth, int height = kDefaultDisplayHeight);
+    int display_width() const { return display_w_; }
+    int display_height() const { return display_h_; }
     ~WindowServer() override;
 
     const std::map<uint32_t, std::unique_ptr<Window>>& windows() const { return windows_; }
@@ -200,6 +204,7 @@ private:
     std::vector<Sink*> sinks_;
     Window *grab_ = nullptr, *key_window_ = nullptr;
     Conn* front_ = nullptr;                 // the active application
+    int display_w_, display_h_;
     struct Drag {
         Window* w;
         double sx, sy;

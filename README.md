@@ -62,7 +62,7 @@ build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEd
 | `--overlay DIR` | the writable layer above it (default `~/.champagne/overlay`) |
 | `--uid N` | user to run as (501, the default, is `cyan`; 0 is root) |
 | `--screenshot PNG` | write the composited screen (and each window) as PNGs |
-| `--window` | show guest windows as host windows (macOS) |
+| `--window` | show guest windows as host windows (macOS): the guest desktop is the primary screen without the Dock, and while Champagne is the active application the guest's menu bar covers the host's (without `--window` the display is 1024 x 768) |
 | `--idle-exit S` | exit (with a thread dump) after S seconds under 5 % CPU |
 | `--watchdog S` | dump every thread and exit after S seconds |
 

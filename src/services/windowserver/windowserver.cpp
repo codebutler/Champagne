@@ -79,9 +79,9 @@ void region_bounds(const std::vector<int32_t>& r, int* x0, int* y0, int* x1, int
     *y1 = *std::max_element(ys.begin(), ys.end());
 }
 
-std::vector<uint8_t> mode_description() {
+std::vector<uint8_t> mode_description(uint32_t width, uint32_t height) {
     std::vector<uint8_t> d(200);
-    const uint32_t a[10] = {0, 3, kDisplayWidth, kDisplayHeight, 4, kDisplayWidth * 4, 32, 8, 3, 60};
+    const uint32_t a[10] = {0, 3, width, height, 4, width * 4, 32, 8, 3, 60};
     for (int i = 0; i < 10; i++) store_le32(&d[size_t(4 * i)], a[i]);
     store_le32(&d[0x28], 72);
     store_le32(&d[0x2C], 72);
@@ -194,7 +194,8 @@ void Shmem::put(size_t off, const void* d, size_t n) { std::memcpy(data() + off,
 
 // ---- the server ----------------------------------------------------------------------
 
-WindowServer::WindowServer(kernel::Kernel& k) : Service(k, "windowserver"), started_(host::monotonic_ns()) {
+WindowServer::WindowServer(kernel::Kernel& k, int width, int height)
+    : Service(k, "windowserver"), display_w_(width), display_h_(height), started_(host::monotonic_ns()) {
     death_watch_ = std::make_shared<kernel::mach::Port>("ws-session");
     setup_displays();
     // Like the real server, updates disabled for over a second come back on
@@ -261,25 +262,25 @@ Shmem* WindowServer::new_shmem(size_t size) {
     return p;
 }
 
-// Display lock, display table (one 1024x768 display) and scoreboard.
+// Display lock, display table (one display) and scoreboard.
 void WindowServer::setup_displays() {
     display_lock_ = new_shmem(kPage);
     Shmem* t = display_table_ = new_shmem(kPage);
     t->le32(0, {1, 1, 1, 1, 1});                    // count, seeds (sync seed 1: no Sync on lock)
     size_t r = 0x20;
     t->le32(r, {kDisplayId});
-    auto md = mode_description();
+    auto md = mode_description(uint32_t(display_w_), uint32_t(display_h_));
     t->put(r + 4, md.data(), md.size());
-    t->lef(r + 0xD0, {0, 0, float(kDisplayWidth), float(kDisplayHeight)});
-    t->lef(r + 0xE0, {0, 0, float(kDisplayWidth), float(kDisplayHeight)});
+    t->lef(r + 0xD0, {0, 0, float(display_w_), float(display_h_)});
+    t->lef(r + 0xE0, {0, 0, float(display_w_), float(display_h_)});
     t->put(r + 0x100, "nknutriv", 8);
     const uint8_t flags[4] = {1, 1, 1, 1};          // online, active, main
     t->put(r + 0x10C, flags, 4);
     event_shmem_ = new_shmem(kPage);
     const uint8_t one = 1;
     event_shmem_->put(SB_VALID, &one, 1);
-    event_shmem_->lef(SB_CURSOR, {kDisplayWidth / 2.0f, kDisplayHeight / 2.0f});
-    framebuffer_ = new_shmem(size_t(kDisplayWidth) * 4 * kDisplayHeight);
+    event_shmem_->lef(SB_CURSOR, {display_w_ / 2.0f, display_h_ / 2.0f});
+    framebuffer_ = new_shmem(size_t(display_w_) * 4 * display_h_);
 }
 
 KMsg WindowServer::ok(const KMsg& m, const std::vector<uint8_t>& payload) { return mig_reply(m, 0, payload); }
@@ -618,7 +619,7 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
         return ok(m, w.buf);
     }
     case 29807:                                     // DisplayModeDescription
-        return ok(m, mode_description());
+        return ok(m, mode_description(uint32_t(display_w_), uint32_t(display_h_)));
     case 29812: {                                   // NumberOfDisplayModes
         Writer w;
         w.u32(1);
@@ -944,7 +945,7 @@ std::vector<uint8_t> WindowServer::frame_xrgb(const Window& w) const {
 
 std::vector<uint8_t> WindowServer::composite_rgb() const {
     static const uint8_t bg[3] = {0x3A, 0x6E, 0xA5};
-    std::vector<uint8_t> screen(size_t(kDisplayWidth) * kDisplayHeight * 3);
+    std::vector<uint8_t> screen(size_t(display_w_) * display_h_ * 3);
     for (size_t i = 0; i < screen.size(); i += 3) std::memcpy(&screen[i], bg, 3);
     std::vector<const Window*> wins;
     for (auto& [id, w] : windows_)
@@ -955,11 +956,11 @@ std::vector<uint8_t> WindowServer::composite_rgb() const {
         int width = std::max(w->width(), 1), height = std::max(w->height(), 1);
         for (int y = 0; y < height; y++) {
             int sy = w->y0 + y;
-            if (sy < 0 || sy >= kDisplayHeight) continue;
-            int xa = std::max(w->x0, 0), xb = std::min(w->x0 + width, kDisplayWidth);
+            if (sy < 0 || sy >= display_h_) continue;
+            int xa = std::max(w->x0, 0), xb = std::min(w->x0 + width, display_w_);
             for (int sx = xa; sx < xb; sx++) {
                 const uint8_t* p = &px[size_t(y) * w->rowbytes + 4 * size_t(sx - w->x0)];
-                uint8_t* d = &screen[(size_t(sy) * kDisplayWidth + size_t(sx)) * 3];
+                uint8_t* d = &screen[(size_t(sy) * display_w_ + size_t(sx)) * 3];
                 int inv = 255 - p[0];          // premultiplied over what is below
                 for (int c = 0; c < 3; c++) d[c] = uint8_t(std::min(255, p[c + 1] + d[c] * inv / 255));
             }

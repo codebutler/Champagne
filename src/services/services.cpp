@@ -10,7 +10,12 @@ Services::Services(kernel::Kernel& k, const Options& o) {
     logger = std::make_unique<Logger>(k);
     bootstrap->register_name("com.apple.system.logger", logger->port());
     iokit = std::make_unique<IoKit>(k);
-    windowserver = std::make_unique<ws::WindowServer>(k);
+    if (o.display) {
+        auto [w, h] = o.display->size();
+        windowserver = std::make_unique<ws::WindowServer>(k, w, h);
+    } else {
+        windowserver = std::make_unique<ws::WindowServer>(k);
+    }
     for (const char* n : {"com.apple.windowserver", "com.apple.windowserver.active", "com.apple.windowserver.session"})
         bootstrap->register_name(n, windowserver->port());
     if (!o.screenshot.empty()) {
