@@ -1,0 +1,18 @@
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+index 3d0bebd3..ad3e0c51 100644
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -874,7 +874,12 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
+         if (prot & PAGE_WRITE) {
+             if (section->readonly) {
+                 write_address |= TLB_DISCARD_WRITE;
+-            } else if (cpu_physical_memory_is_clean(iotlb)) {
++            } else if (cpu_physical_memory_is_clean(iotlb) && (section->mr->perms & UC_PROT_EXEC)) {
++                // Champagne: Unicorn keeps no dirty bitmap (every page reads
++                // as clean), so only executable pages need the
++                // self-modifying-code check on write; data pages take the
++                // fast path. Whoever changes a page's exec permission must
++                // drop its translations (uc_ctl_remove_cache).
+                 write_address |= TLB_NOTDIRTY;
+             }
+         }

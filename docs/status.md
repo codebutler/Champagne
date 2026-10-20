@@ -65,10 +65,26 @@ now creates.
 * **Native backend, Windows and Linux hosts**: not started (see
   [address-space.md](address-space.md)).
 
-## Performance notes
+## Performance
 
-TextEdit makes about 27,000 traps to its document window; trap handling in
-C++ is no longer a visible cost, so Unicorn's TCG (software TLB, block
-chaining) dominates. Ideas, in order: profile with `sample`/Instruments;
-make `mach_absolute_time` and `gettimeofday` native commpage code; avoid
-re-writing all registers on every `run()`.
+TextEdit's document window is on screen after about 3.5 s (3.1 s of CPU) on
+an Apple Silicon Mac; the prototype took 5.7 s. Trap handling in C++ is
+negligible; the rest is Unicorn. Three Unicorn patches
+(`third_party/patches/unicorn/`, applied at configure time) and real page
+protections took a CPU-bound guest benchmark (`bc` computing 1500 digits of
+π) from 16.3 s to 3.4 s:
+
+1. no exit check after every memory access (only needed when hooks on valid
+   accesses may stop emulation);
+2. unmapped/protection hooks no longer force every write onto the slow path;
+3. the self-modifying-code check on writes only for executable pages
+   (Unicorn keeps no dirty bitmap, so every page looked "clean").
+
+The backend maps pages with their real protections (data is not
+executable) and drops translated code when a page's exec permission
+changes or the kernel writes code directly.
+
+Next ideas: Unicorn still calls a helper at every translation block start
+to check for exit requests (an inline check, as QEMU does, would be
+cheaper); `mach_absolute_time` and `gettimeofday` could be native commpage
+code.

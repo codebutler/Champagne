@@ -88,6 +88,10 @@ void UnicornCpu::unmap(uint64_t guest, uint64_t size) { check(uc_mem_unmap(uc_, 
 
 void UnicornCpu::protect(uint64_t guest, uint64_t size, int prot) {
     check(uc_mem_protect(uc_, guest, size, uc_prot(prot)), "mem_protect");
+    // Writes to non-executable pages skip the self-modifying-code check
+    // (patch 0003), so code translated before a page lost or gains exec
+    // permission (a JIT rewriting its buffer) must go now.
+    uc_ctl_remove_cache(uc_, guest, guest + size);
 }
 
 void UnicornCpu::write_gprs(const ThreadState& ts) {

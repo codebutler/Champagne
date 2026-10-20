@@ -21,7 +21,7 @@ TextEdit 10.6.7, typing, under Champagne on an Apple Silicon Mac:
 | M2 | Mach IPC, kernel MIG, wait queues, bsdthread, workqueues, psynch, kqueue | done: `sw_vers`, `defaults`, `plutil` |
 | M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | done: daemons start on demand; file ids, volfs, ownership and xattrs come from Champagne's own store |
 | M4 | WindowServer, PNG output | done: the TextEdit screenshot matches the reference pixel for pixel |
-| M5 | Live windows and input on macOS; performance | live windows work; document window in about 5 s (target ≤ 6 s) |
+| M5 | Live windows and input on macOS; performance | done: live windows; document window in about 3.5 s (target ≤ 6 s) |
 | later | Native backend (Linux first), Windows host, HLE overrides | not started |
 
 See [docs/status.md](docs/status.md) for what is missing.
