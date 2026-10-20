@@ -1,0 +1,1 @@
+add_library(champagne_services INTERFACE)

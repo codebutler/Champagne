@@ -1,0 +1,146 @@
+// champagne: run a Mac OS X 10.6 x86-64 program.
+//
+//   champagne --root ROOT [--overlay DIR] [--uid N] [--screenshot PNG] [--window] PROGRAM [ARGS...]
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <format>
+#include <string>
+#include <vector>
+
+#include "host/host.h"
+#include "kernel/kernel.h"
+
+using namespace champagne;
+
+namespace {
+
+void usage() {
+    std::fprintf(stderr,
+                 "usage: champagne --root ROOT [--overlay DIR] [--uid N] [--idle-exit S] [--watchdog S]\n"
+                 "                 [--screenshot PNG] [--window] PROGRAM [ARGS...]\n"
+                 "\n"
+                 "  --root ROOT       the Mac OS X 10.6 system (read-only)\n"
+                 "  --overlay DIR     writable layer above it (default ~/.champagne/overlay)\n"
+                 "  --uid N           the user to run as (default 501; 0 for root)\n"
+                 "  --idle-exit S     exit after S seconds under 5%% CPU\n"
+                 "  --watchdog S      dump every thread and exit after S seconds\n"
+                 "\n"
+                 "environment: CHAMPAGNE_LOG=cat,... (sys msg mig asl boot task thread ws wsall file vm attr\n"
+                 "             sock sysctl securityd sched cpu mach all), CHAMPAGNE_TRACE=1,\n"
+                 "             CHAMPAGNE_SLICE=ms, CHAMPAGNE_STALL=ms\n");
+}
+
+// Gives the guest a login user: passwd/group entries and a home folder.
+void prepare_overlay(const std::string& root, const std::string& overlay, uint32_t uid, const std::string& user,
+                     const std::string& home) {
+    if (!uid) return;
+    struct File {
+        const char* name;
+        std::string line;
+    };
+    const File files[] = {
+        {"passwd", std::format("{}:*:{}:20:Cyan:{}:/bin/bash\n", user, uid, home)},
+        {"master.passwd", std::format("{}:*:{}:20::0:0:Cyan:{}:/bin/bash\n", user, uid, home)},
+        {"group", ""},
+    };
+    for (const auto& f : files) {
+        std::string dst = overlay + "/private/etc/" + f.name;
+        if (host::fs::exists(dst)) continue;
+        std::vector<uint8_t> data;
+        if (host::fs::read_file(root + "/private/etc/" + f.name, &data) < 0) continue;
+        std::string text(data.begin(), data.end());
+        if (f.line.empty()) {
+            auto pos = text.find("\nstaff:*:20:root\n");
+            if (pos != std::string::npos) text.replace(pos, 17, "\nstaff:*:20:root," + user + "\n");
+        } else {
+            text += f.line;
+        }
+        host::fs::mkdirs(overlay + "/private/etc");
+        host::fs::write_file(dst, std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+    }
+    for (const char* d : {"Library/Preferences", "Documents", "Desktop"}) host::fs::mkdirs(overlay + home + "/" + d);
+}
+
+double env_double(const char* name, double def) {
+    std::string v = host::getenv(name);
+    return v.empty() ? def : std::atof(v.c_str());
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    kernel::Config cfg;
+    std::string screenshot;
+    bool window = false;
+    int i = 1;
+    for (; i < argc; i++) {
+        std::string a = argv[i];
+        auto value = [&]() -> std::string {
+            if (i + 1 >= argc) {
+                usage();
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if (a == "--root") cfg.root = value();
+        else if (a == "--overlay") cfg.overlay = value();
+        else if (a == "--uid") cfg.uid = uint32_t(std::atoi(value().c_str()));
+        else if (a == "--idle-exit") cfg.idle_exit_s = std::atof(value().c_str());
+        else if (a == "--watchdog") cfg.watchdog_s = std::atof(value().c_str());
+        else if (a == "--screenshot") screenshot = value();
+        else if (a == "--window") window = true;
+        else if (a == "-h" || a == "--help") {
+            usage();
+            return 0;
+        } else if (a.rfind("--", 0) == 0) {
+            std::fprintf(stderr, "unknown option %s\n", a.c_str());
+            usage();
+            return 2;
+        } else {
+            break;
+        }
+    }
+    if (cfg.root.empty() || i >= argc) {
+        usage();
+        return 2;
+    }
+    if (cfg.overlay.empty()) cfg.overlay = host::home_dir() + "/.champagne/overlay";
+    if (!cfg.idle_exit_s) cfg.idle_exit_s = env_double("CHAMPAGNE_IDLE_EXIT", 0);
+    if (!cfg.watchdog_s) cfg.watchdog_s = env_double("CHAMPAGNE_WATCHDOG", 0);
+    cfg.slice_ns = uint64_t(env_double("CHAMPAGNE_SLICE", 20) * 1e6);
+    cfg.stall_ns = uint64_t(env_double("CHAMPAGNE_STALL", 200) * 1e6);
+    if (!cfg.uid) {
+        cfg.user = "root";
+        cfg.home = "/var/root";
+    }
+    std::string program = argv[i];
+    std::vector<std::string> args(argv + i, argv + argc);
+    std::vector<std::string> env = {
+        "HOME=" + cfg.home,
+        "USER=" + cfg.user,
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+        "TMPDIR=/tmp/",
+        "LANG=en_US.UTF-8",
+        std::format("__CF_USER_TEXT_ENCODING={:#x}:0:0", cfg.uid),
+    };
+    prepare_overlay(cfg.root, cfg.overlay, cfg.uid, cfg.user, cfg.home);
+    (void)window;
+    (void)screenshot;
+
+    uint64_t t0 = host::monotonic_ns();
+    int code;
+    try {
+        kernel::Kernel k(cfg, cpu::create_backend());
+        kernel::SpawnOptions o;
+        o.uid = cfg.uid;
+        k.spawn(program, args, env, o);
+        code = k.run();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "champagne: %s\n", e.what());
+        return 1;
+    }
+    std::fflush(stdout);
+    std::fprintf(stderr, "[champagne] exit %d after %.2fs\n", code, double(host::monotonic_ns() - t0) / 1e9);
+    return code;
+}

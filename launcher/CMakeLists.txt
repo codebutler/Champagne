@@ -1,0 +1,2 @@
+add_executable(champagne main.cpp)
+target_link_libraries(champagne PRIVATE champagne_services champagne_hle champagne_kernel)

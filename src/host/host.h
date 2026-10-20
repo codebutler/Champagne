@@ -1,0 +1,144 @@
+// The host layer: everything that needs the host operating system.
+//
+// Only src/host/* and src/cpu/native/* include platform headers. Errors are
+// reported as negative Darwin errno values (core/abi/errno.h), translated
+// from the host's own on non-Darwin hosts. Threads, mutexes and condition
+// variables come from the C++ standard library.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace champagne::host {
+
+// ---- memory ---------------------------------------------------------------
+
+size_t page_size();
+
+// Zeroed, readable and writable host memory, aligned to the host page size.
+// Returns nullptr when the host is out of memory.
+uint8_t* allocate(size_t size);
+void release(uint8_t* p, size_t size);
+
+// Memory that can be mapped by several guest address spaces. Under emulation
+// every guest mapping aliases the one host mapping; a native backend maps
+// the handle at each guest address instead.
+class SharedMemory {
+public:
+    static SharedMemory create(size_t size);
+    SharedMemory() = default;
+    SharedMemory(SharedMemory&&) noexcept;
+    SharedMemory& operator=(SharedMemory&&) noexcept;
+    SharedMemory(const SharedMemory&) = delete;
+    ~SharedMemory();
+
+    uint8_t* data() const { return data_; }
+    size_t size() const { return size_; }
+    explicit operator bool() const { return data_ != nullptr; }
+
+private:
+    uint8_t* data_ = nullptr;
+    size_t size_ = 0;
+    intptr_t handle_ = -1;
+};
+
+// ---- time -----------------------------------------------------------------
+
+uint64_t monotonic_ns();
+struct RealTime {
+    int64_t sec;
+    int64_t nsec;
+};
+RealTime realtime();
+
+// ---- files ----------------------------------------------------------------
+//
+// Host paths are absolute host paths (the VFS maps guest paths onto them).
+// Flags and modes use Darwin's values.
+
+struct FileStat {
+    uint64_t dev = 0;
+    uint64_t ino = 0;
+    uint32_t mode = 0;          // Darwin S_IF* | permission bits
+    uint32_t nlink = 0;
+    uint32_t uid = 0, gid = 0;
+    uint64_t rdev = 0;
+    int64_t size = 0;
+    int64_t blocks = 0;
+    int32_t blksize = 4096;
+    uint32_t flags = 0;         // BSD file flags (UF_*), 0 where the host has none
+    int64_t atime_ns = 0, mtime_ns = 0, ctime_ns = 0, birthtime_ns = 0;
+};
+
+namespace fs {
+
+int open(const std::string& path, uint32_t flags, uint32_t mode);   // fd or -errno
+int close(int fd);
+int64_t read(int fd, void* buf, size_t n);
+int64_t write(int fd, const void* buf, size_t n);
+int64_t pread(int fd, void* buf, size_t n, int64_t off);
+int64_t pwrite(int fd, const void* buf, size_t n, int64_t off);
+int64_t lseek(int fd, int64_t off, int whence);
+int ftruncate(int fd, int64_t len);
+int fsync(int fd);
+int fstat(int fd, FileStat* st);
+int stat(const std::string& path, FileStat* st);
+int lstat(const std::string& path, FileStat* st);
+int readlink(const std::string& path, std::string* target);
+int symlink(const std::string& target, const std::string& path);
+int link(const std::string& from, const std::string& to);
+int unlink(const std::string& path);
+int rmdir(const std::string& path);
+int mkdir(const std::string& path, uint32_t mode);
+int rename(const std::string& from, const std::string& to);
+int chmod(const std::string& path, uint32_t mode);
+int truncate(const std::string& path, int64_t len);
+int utimes(const std::string& path, int64_t atime_ns, int64_t mtime_ns);
+int copy_file(const std::string& from, const std::string& to);      // data, mode, times, xattrs
+int list_dir(const std::string& path, std::vector<std::string>* names);
+bool exists(const std::string& path);                              // lstat succeeds
+bool is_dir(const std::string& path);                              // follows links
+int mkdirs(const std::string& path);                               // mkdir -p
+int read_file(const std::string& path, std::vector<uint8_t>* data);
+int write_file(const std::string& path, std::span<const uint8_t> data);
+
+// Extended attributes, without following a final symlink. -ENOATTR if absent.
+int64_t getxattr(const std::string& path, const std::string& name, std::vector<uint8_t>* value);
+int setxattr(const std::string& path, const std::string& name, std::span<const uint8_t> value);
+int removexattr(const std::string& path, const std::string& name);
+int listxattr(const std::string& path, std::vector<std::string>* names);
+
+// The path an open descriptor refers to ("" if unknown).
+std::string fd_path(int fd);
+
+int pipe(int fds[2]);
+int socketpair(int fds[2]);
+int set_nonblocking(int fd, bool on);
+bool isatty(int fd);
+bool terminal_size(int fd, uint16_t* rows, uint16_t* cols);
+
+}  // namespace fs
+
+// ---- waiting for host file descriptors --------------------------------------
+
+struct PollFd {
+    int fd;
+    bool want_read, want_write;
+    bool readable = false, writable = false, hangup = false;
+};
+// Waits up to timeout_ns (-1: forever) for any entry to become ready.
+// Returns the number of ready entries, or -errno.
+int poll(std::span<PollFd> fds, int64_t timeout_ns);
+
+// ---- process --------------------------------------------------------------
+
+std::string getenv(const char* name);
+std::string home_dir();
+std::string executable_path();
+
+}  // namespace champagne::host

@@ -1,0 +1,772 @@
+// File calls: descriptors, paths, stat, directories, select/poll, POSIX shm.
+#include <algorithm>
+#include <format>
+
+#include "core/abi/bsd.h"
+#include "core/log.h"
+#include "core/util/bytes.h"
+#include "host/host.h"
+#include "kernel/bsd/fd/stat.h"
+#include "kernel/bsd/syscall.h"
+#include "kernel/bsd/vfs/vfs.h"
+#include "kernel/vm/address_space.h"
+
+namespace champagne::kernel::bsd {
+
+using namespace champagne::abi;
+
+void syslog_message(Sys& s, const std::vector<uint8_t>& data);     // socket.cpp
+
+FileDescription::~FileDescription() {
+    if (host_fd >= 0 && own_host_fd) host::fs::close(host_fd);
+}
+
+namespace {
+
+void check(int r) {
+    if (r < 0) throw Errno{-r};
+}
+int64_t check64(int64_t r) {
+    if (r < 0) throw Errno{int(-r)};
+    return r;
+}
+
+bool host_ready(int fd, bool write) {
+    host::PollFd p{fd, !write, write};
+    if (host::poll(std::span(&p, 1), 0) <= 0) return false;
+    return write ? p.writable || p.hangup : p.readable || p.hangup;
+}
+
+// Regular files never block; pipes, sockets and terminals park the thread
+// until the host descriptor is ready, then retry `attempt`.
+template <class F>
+int64_t io_or_park(Sys& s, const FileRef& f, bool write, F attempt) {
+    host::FileStat st;
+    bool may_block = host::fs::fstat(f->host_fd, &st) == 0 && (st.mode & kS_IFMT) != kS_IFREG &&
+                     (st.mode & kS_IFMT) != kS_IFDIR && !(f->flags & kO_NONBLOCK);
+    if (!may_block || host_ready(f->host_fd, write)) return check64(attempt(s.mem));
+    Wait w;
+    int fd = f->host_fd;
+    Kernel& k = s.k;
+    Thread& th = s.th;
+    w.desc = std::format("{} fd {}", write ? "write" : "read", fd);
+    w.arm = [&k, &th, fd, write] { k.watch_fd(fd, !write, write, th); };
+    w.cont = [f, fd, write, attempt](Thread& t, WakeReason) {
+        if (!host_ready(fd, write)) return Resume::Again;
+        int64_t r;
+        try {
+            r = attempt(t.task().vm());
+        } catch (const GuestFault&) {
+            r = -kEFAULT;
+        }
+        if (r < 0) fail(t, int(-r));
+        else complete(t, r);
+        return Resume::Done;
+    };
+    return s.park(std::move(w));
+}
+
+// ---- open/close/read/write ---------------------------------------------------------
+
+int64_t sys_open(Sys& s) {
+    std::string p = s.path(s.a[0]);
+    uint32_t flags = s.uarg(1), mode = s.uarg(2);
+    bool follow = !(flags & kO_NOFOLLOW);
+    std::string g = s.resolve(p, follow);
+    std::string h;
+    if ((flags & kO_ACCMODE) != kO_RDONLY || (flags & (kO_CREAT | kO_TRUNC))) {
+        auto e = s.k.vfs().existing(g);
+        if (e && (flags & kO_CREAT) && (flags & kO_EXCL)) throw Errno{kEEXIST};
+        if (!e && !(flags & kO_CREAT)) throw Errno{kENOENT};
+        if (e && host::fs::is_dir(*e)) throw Errno{kEISDIR};
+        h = e ? s.k.vfs().for_write(g) : s.k.vfs().for_create(g);
+    } else {
+        h = s.existing(g);
+    }
+    host::FileStat st;
+    bool is_dir = !Vfs::is_host_device(g) && host::fs::stat(h, &st) == 0 && (st.mode & kS_IFMT) == kS_IFDIR;
+    int fd;
+    if (is_dir) {
+        fd = host::fs::open(h, kO_RDONLY, 0);
+    } else {
+        uint32_t hf = flags & ~(kO_SHLOCK | kO_EXLOCK | kO_EVTONLY | kO_CLOEXEC);
+        fd = host::fs::open(h, hf, mode & ~s.p.umask & 07777);
+    }
+    check(fd);
+    auto f = std::make_shared<FileDescription>(is_dir ? FileDescription::Kind::Dir : FileDescription::Kind::File);
+    f->host_fd = fd;
+    f->path = g;
+    f->flags = flags;
+    int n = s.p.add_fd(f, 0, flags & kO_CLOEXEC);
+    CHP_LOG(File, "{}: open {} -> {}", s.task.name(), p, n);
+    return n;
+}
+
+int64_t sys_open_extended(Sys& s) {
+    // open_extended(path, flags, uid, gid, mode, xsecurity)
+    s.a[2] = s.a[4];
+    return sys_open(s);
+}
+
+int64_t sys_close(Sys& s) {
+    auto it = s.p.fds.find(s.iarg(0));
+    if (it == s.p.fds.end()) throw Errno{kEBADF};
+    s.p.fds.erase(it);
+    return 0;
+}
+
+int64_t sys_read(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    if (f->kind == FileDescription::Kind::Dir) throw Errno{kEISDIR};
+    if (f->kind == FileDescription::Kind::Socket && f->host_fd < 0) throw Errno{kENOTCONN};
+    if (f->kind != FileDescription::Kind::File && f->kind != FileDescription::Kind::Socket) throw Errno{kEBADF};
+    uint64_t buf = s.a[1], n = s.a[2];
+    int fd = f->host_fd;
+    return io_or_park(s, f, false, [fd, buf, n](GuestMemory& m) -> int64_t {
+        std::vector<uint8_t> tmp(n);
+        int64_t r = host::fs::read(fd, tmp.data(), n);
+        if (r > 0) m.write(buf, tmp.data(), size_t(r));
+        return r;
+    });
+}
+
+int64_t sys_pread(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    std::vector<uint8_t> tmp(s.a[2]);
+    int64_t r = check64(host::fs::pread(f->host_fd, tmp.data(), tmp.size(), int64_t(s.a[3])));
+    s.mem.write(s.a[1], tmp.data(), size_t(r));
+    return r;
+}
+
+int64_t sys_write(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    std::vector<uint8_t> data = s.mem.read_bytes(s.a[1], s.a[2]);
+    if (f->kind == FileDescription::Kind::Socket && f->host_fd < 0) {
+        syslog_message(s, data);
+        return int64_t(data.size());
+    }
+    if (f->kind == FileDescription::Kind::Dir) throw Errno{kEISDIR};
+    if (f->host_fd < 0) throw Errno{kEBADF};
+    int fd = f->host_fd;
+    return io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
+}
+
+int64_t sys_pwrite(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    auto data = s.mem.read_bytes(s.a[1], s.a[2]);
+    return check64(host::fs::pwrite(f->host_fd, data.data(), data.size(), int64_t(s.a[3])));
+}
+
+std::vector<iovec64> read_iov(Sys& s, uint64_t iov, uint32_t cnt) {
+    if (cnt > 1024) throw Errno{kEINVAL};
+    std::vector<iovec64> v(cnt);
+    if (cnt) s.mem.read(iov, v.data(), cnt * sizeof(iovec64));
+    return v;
+}
+
+int64_t sys_readv(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    auto iov = read_iov(s, s.a[1], s.uarg(2));
+    int64_t total = 0;
+    for (auto& v : iov) {
+        std::vector<uint8_t> tmp(v.len);
+        int64_t r = check64(host::fs::read(f->host_fd, tmp.data(), tmp.size()));
+        s.mem.write(v.base, tmp.data(), size_t(r));
+        total += r;
+        if (uint64_t(r) < v.len) break;
+    }
+    return total;
+}
+
+int64_t sys_writev(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    std::vector<uint8_t> data;
+    for (auto& v : read_iov(s, s.a[1], s.uarg(2))) {
+        auto b = s.mem.read_bytes(v.base, v.len);
+        data.insert(data.end(), b.begin(), b.end());
+    }
+    if (f->kind == FileDescription::Kind::Socket && f->host_fd < 0) {
+        syslog_message(s, data);
+        return int64_t(data.size());
+    }
+    int fd = f->host_fd;
+    return io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
+}
+
+int64_t sys_lseek(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    int64_t off = int64_t(s.a[1]);
+    int whence = s.iarg(2);
+    if (f->kind == FileDescription::Kind::Dir) {
+        f->pos = whence == 0 ? uint64_t(off) : f->pos + uint64_t(off);
+        return int64_t(f->pos);
+    }
+    return check64(host::fs::lseek(f->host_fd, off, whence));
+}
+
+int64_t sys_ftruncate(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    if (f->kind == FileDescription::Kind::Shm) {
+        auto& shm = *f->shm;
+        uint64_t len = s.a[1];
+        if (!shm.obj || shm.obj->size() < vm::round_page(len)) {
+            auto obj = vm::MemObject::shared(std::max<uint64_t>(vm::round_page(len), vm::kPageSize));
+            if (shm.obj) std::memcpy(obj->data(), shm.obj->data(), shm.obj->size());
+            shm.obj = obj;          // earlier mappings keep the old object alive
+        }
+        shm.length = len;
+        return 0;
+    }
+    check(host::fs::ftruncate(f->host_fd, int64_t(s.a[1])));
+    return 0;
+}
+
+int64_t sys_truncate(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]));
+    s.existing(g);
+    check(host::fs::truncate(s.k.vfs().for_write(g), int64_t(s.a[1])));
+    return 0;
+}
+
+int64_t sys_fsync(Sys& s) {
+    s.p.fd(s.iarg(0));
+    return 0;
+}
+
+// ---- POSIX shared memory -----------------------------------------------------------
+
+int64_t sys_shm_open(Sys& s) {
+    std::string name = s.mem.read_cstr(s.a[0], 256);
+    uint32_t oflag = s.uarg(1);
+    auto& table = s.k.shm();
+    auto it = table.find(name);
+    std::shared_ptr<Kernel::Shm> shm;
+    if (it == table.end()) {
+        if (!(oflag & kO_CREAT)) throw Errno{kENOENT};
+        shm = std::make_shared<Kernel::Shm>();
+        table[name] = shm;
+    } else {
+        if ((oflag & kO_CREAT) && (oflag & kO_EXCL)) throw Errno{kEEXIST};
+        shm = it->second;
+    }
+    auto f = std::make_shared<FileDescription>(FileDescription::Kind::Shm);
+    f->shm = shm;
+    f->path = "/shm/" + name;
+    f->flags = oflag;
+    CHP_LOG(Vm, "{}: shm_open {}", s.task.name(), name);
+    return s.p.add_fd(f);
+}
+
+int64_t sys_shm_unlink(Sys& s) {
+    if (!s.k.shm().erase(s.mem.read_cstr(s.a[0], 256))) throw Errno{kENOENT};
+    return 0;
+}
+
+// ---- descriptors ----------------------------------------------------------------------
+
+int64_t sys_dup(Sys& s) { return s.p.add_fd(s.p.fd(s.iarg(0))); }
+
+int64_t sys_dup2(Sys& s) {
+    int from = s.iarg(0), to = s.iarg(1);
+    FileRef f = s.p.fd(from);
+    if (from == to) return to;
+    s.p.fds[to] = FdEntry{f, false};
+    return to;
+}
+
+int64_t sys_pipe(Sys& s) {
+    int fds[2];
+    check(host::fs::pipe(fds));
+    auto r = std::make_shared<FileDescription>(FileDescription::Kind::File);
+    r->host_fd = fds[0];
+    r->path = "/dev/pipe";
+    auto w = std::make_shared<FileDescription>(FileDescription::Kind::File);
+    w->host_fd = fds[1];
+    w->path = "/dev/pipe";
+    w->flags = kO_WRONLY;
+    int a = s.p.add_fd(r);
+    int b = s.p.add_fd(w);
+    s.set_rdx(b);
+    return a;
+}
+
+int64_t sys_fcntl(Sys& s) {
+    int n = s.iarg(0);
+    FileRef f = s.p.fd(n);
+    int cmd = s.iarg(1);
+    uint64_t arg = s.a[2];
+    switch (cmd) {
+    case 0:                                         // F_DUPFD
+        return s.p.add_fd(f, int(arg));
+    case 1:                                         // F_GETFD
+        return s.p.fds[n].cloexec ? 1 : 0;
+    case 2:                                         // F_SETFD
+        s.p.fds[n].cloexec = arg & 1;
+        return 0;
+    case 3:                                         // F_GETFL
+        return f->flags & 0xFFFF;
+    case 4:                                         // F_SETFL
+        f->flags = (f->flags & kO_ACCMODE) | (uint32_t(arg) & ~kO_ACCMODE);
+        return 0;
+    case 50: {                                      // F_GETPATH
+        std::string p = f->path.empty() ? "/dev/tty" : f->path;
+        s.mem.write(arg, p.c_str(), p.size() + 1);
+        return 0;
+    }
+    case 7:                                         // F_GETLK: unlocked
+        s.mem.store<int16_t>(arg + 20, 2);
+        return 0;
+    case 5: case 6: case 8: case 9: case 40: case 41: case 42: case 43: case 44: case 45: case 46:
+    case 47: case 48: case 51: case 55: case 59: case 62:
+        return 0;
+    default:
+        CHP_LOG(File, "fcntl cmd {}", cmd);
+        throw Errno{kEINVAL};
+    }
+}
+
+int64_t sys_ioctl(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    uint32_t req = s.uarg(1);
+    uint64_t arg = s.a[2];
+    bool tty = f->host_fd >= 0 && f->host_fd <= 2 && host::fs::isatty(f->host_fd);
+    switch (req) {
+    case 0x20006601: case 0x20006602: case 0x8004667E: case 0x8004667D:    // FIOCLEX FIONCLEX FIONBIO FIOASYNC
+        return 0;
+    case 0x40487413: {                              // TIOCGETA: 72-byte termios on LP64
+        if (!tty) throw Errno{kENOTTY};
+        static const uint8_t cc[20] = {4, 0xFF, 0xFF, 0x7F, 0x17, 0x15, 0x12, 0xFF, 3, 0x1C,
+                                       0x1A, 0x19, 0x11, 0x13, 0x16, 0x0F, 1, 0, 0x14, 0xFF};
+        Writer w;
+        w.u64(0x2B02).u64(3).u64(0x4B00).u64(0x5CB).bytes(cc, 20).zeros(4).u64(9600).u64(9600);
+        s.mem.write(arg, w.buf.data(), w.size());
+        return 0;
+    }
+    case 0x40087468: {                              // TIOCGWINSZ
+        if (!tty) throw Errno{kENOTTY};
+        uint16_t rows = 24, cols = 80;
+        host::fs::terminal_size(f->host_fd, &rows, &cols);
+        winsize ws{rows, cols, 0, 0};
+        s.mem.store(arg, ws);
+        return 0;
+    }
+    case 0x4004667F:                                // FIONREAD
+        s.mem.w32(arg, 0);
+        return 0;
+    default:
+        CHP_LOG(File, "ioctl {:#x} on fd {}", req, s.iarg(0));
+        throw Errno{kENOTTY};
+    }
+}
+
+// ---- stat ---------------------------------------------------------------------------
+
+host::FileStat stat_path(Sys& s, uint64_t path, bool follow) {
+    std::string g = s.resolve(s.path(path), follow);
+    std::string h = s.existing(g);
+    host::FileStat st;
+    check(follow ? host::fs::stat(h, &st) : host::fs::lstat(h, &st));
+    return st;
+}
+
+host::FileStat fstat_fd(Sys& s, int n) {
+    FileRef f = s.p.fd(n);
+    host::FileStat st;
+    switch (f->kind) {
+    case FileDescription::Kind::Shm:
+        st.mode = kS_IFREG | 0644;
+        st.size = int64_t(f->shm->length);
+        st.uid = kUid;
+        st.gid = kGid;
+        st.nlink = 1;
+        return st;
+    case FileDescription::Kind::Kqueue:
+    case FileDescription::Kind::Socket:
+        if (f->host_fd < 0) {
+            st.mode = (f->kind == FileDescription::Kind::Socket ? kS_IFSOCK : kS_IFIFO) | 0666;
+            st.uid = kUid;
+            st.gid = kGid;
+            st.nlink = 1;
+            return st;
+        }
+        [[fallthrough]];
+    default:
+        check(host::fs::fstat(f->host_fd, &st));
+        return st;
+    }
+}
+
+int64_t sys_stat64(Sys& s) {
+    s.mem.store(s.a[1], to_stat64(stat_path(s, s.a[0], true)));
+    return 0;
+}
+
+int64_t sys_lstat64(Sys& s) {
+    s.mem.store(s.a[1], to_stat64(stat_path(s, s.a[0], false)));
+    return 0;
+}
+
+int64_t sys_fstat64(Sys& s) {
+    s.mem.store(s.a[1], to_stat64(fstat_fd(s, s.iarg(0))));
+    return 0;
+}
+
+int64_t sys_access(Sys& s) {
+    stat_path(s, s.a[0], true);
+    return 0;
+}
+
+int64_t sys_statfs64(Sys& s) {
+    s.mem.store(s.a[1], make_statfs64());
+    return 0;
+}
+
+int64_t sys_getfsstat64(Sys& s) {
+    if (s.a[0] && s.iarg(1) >= int(sizeof(statfs64))) s.mem.store(s.a[0], make_statfs64());
+    return 1;
+}
+
+// ---- paths ----------------------------------------------------------------------------
+
+int64_t sys_readlink(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]), false);
+    std::string h = s.existing(g);
+    std::string target;
+    check(host::fs::readlink(h, &target));
+    size_t n = std::min<size_t>(target.size(), s.a[2]);
+    s.mem.write(s.a[1], target.data(), n);
+    return int64_t(n);
+}
+
+int64_t sys_chdir(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]));
+    std::string h = s.existing(g);
+    if (!host::fs::is_dir(h)) throw Errno{kENOTDIR};
+    s.p.cwd = g;
+    return 0;
+}
+
+int64_t sys_fchdir(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    if (f->kind != FileDescription::Kind::Dir) throw Errno{kENOTDIR};
+    s.p.cwd = f->path;
+    return 0;
+}
+
+int64_t sys_mkdir(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]), false);
+    if (s.k.vfs().existing(g)) throw Errno{kEEXIST};
+    if (!s.k.vfs().existing(dirname(g))) throw Errno{kENOENT};
+    check(host::fs::mkdir(s.k.vfs().for_create(g), 0755));
+    return 0;
+}
+
+int64_t sys_rmdir(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]), false);
+    std::vector<std::string> names;
+    if (s.k.vfs().list(g, &names) == 0 && !names.empty()) throw Errno{kENOTEMPTY};
+    check(s.k.vfs().remove(g, true));
+    return 0;
+}
+
+int64_t sys_unlink(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]), false);
+    std::string h = s.existing(g);
+    if (host::fs::is_dir(h)) {
+        host::FileStat st;
+        if (host::fs::lstat(h, &st) == 0 && (st.mode & kS_IFMT) == kS_IFDIR) throw Errno{kEPERM};
+    }
+    check(s.k.vfs().remove(g, false));
+    return 0;
+}
+
+int64_t sys_rename(Sys& s) {
+    Vfs& v = s.k.vfs();
+    std::string from = s.resolve(s.path(s.a[0]), false);
+    std::string to = s.resolve(s.path(s.a[1]), false);
+    std::string fh = s.existing(from);
+    bool dir = host::fs::is_dir(fh);
+    std::string src = dir ? v.for_create(from) : v.for_write(from);
+    if (dir && !host::fs::exists(src)) host::fs::mkdirs(src);     // TODO: copy up directory trees
+    std::string dst = v.for_create(to);
+    if (dir && host::fs::is_dir(dst)) host::fs::rmdir(dst);
+    check(host::fs::rename(src, dst));
+    if (host::fs::exists(v.root() + from)) v.remove(from, dir);
+    return 0;
+}
+
+int64_t sys_symlink(Sys& s) {
+    std::string target = s.path(s.a[0]);
+    std::string g = s.resolve(s.path(s.a[1]), false);
+    if (s.k.vfs().existing(g)) throw Errno{kEEXIST};
+    check(host::fs::symlink(target, s.k.vfs().for_create(g)));
+    return 0;
+}
+
+int64_t sys_link(Sys& s) {
+    std::string from = s.resolve(s.path(s.a[0]));
+    std::string to = s.resolve(s.path(s.a[1]), false);
+    s.existing(from);
+    check(host::fs::link(s.k.vfs().for_write(from), s.k.vfs().for_create(to)));
+    return 0;
+}
+
+int64_t sys_chmod(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]));
+    s.existing(g);
+    host::fs::chmod(s.k.vfs().for_write(g), s.uarg(1) & 07777);
+    return 0;
+}
+
+int64_t sys_fchmod(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    if (!f->path.empty() && f->kind == FileDescription::Kind::File) {
+        if (auto h = s.k.vfs().existing(f->path)) host::fs::chmod(*h, s.uarg(1) & 07777);
+    }
+    return 0;
+}
+
+int64_t sys_utimes(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]));
+    s.existing(g);
+    if (!s.a[1]) {
+        auto now = host::realtime();
+        int64_t ns = now.sec * 1000000000 + now.nsec;
+        host::fs::utimes(s.k.vfs().for_write(g), ns, ns);
+    } else {
+        timeval64 tv[2];
+        s.mem.read(s.a[1], tv, sizeof tv);
+        host::fs::utimes(s.k.vfs().for_write(g), tv[0].tv_sec * 1000000000 + tv[0].tv_usec * 1000,
+                         tv[1].tv_sec * 1000000000 + tv[1].tv_usec * 1000);
+    }
+    return 0;
+}
+
+int64_t sys_pathconf(Sys& s) {
+    switch (s.iarg(1)) {
+    case 1: return 32767;   // _PC_LINK_MAX
+    case 2: return 255;     // _PC_MAX_CANON
+    case 3: return 255;     // _PC_MAX_INPUT
+    case 4: return 255;     // _PC_NAME_MAX
+    case 5: return 1024;    // _PC_PATH_MAX
+    case 6: return 255;     // _PC_PIPE_BUF
+    case 7: return 1;       // _PC_CHOWN_RESTRICTED
+    case 8: return 1;       // _PC_NO_TRUNC
+    default: return 255;
+    }
+}
+
+// ---- directories -------------------------------------------------------------------------
+
+const std::vector<DirEntry>& dir_entries(Sys& s, FileDescription& f) {
+    if (!f.entries) {
+        std::vector<DirEntry> out;
+        std::vector<std::string> names;
+        s.k.vfs().list(f.path, &names);
+        std::sort(names.begin(), names.end());
+        names.insert(names.begin(), {".", ".."});
+        for (auto& n : names) {
+            std::string g = n == "." ? f.path : n == ".." ? dirname(f.path) : join(f.path, n);
+            auto h = s.k.vfs().existing(g);
+            host::FileStat st;
+            bool ok = h && host::fs::lstat(*h, &st) == 0;
+            uint32_t fmt = ok ? (st.mode & kS_IFMT) : kS_IFREG;
+            uint8_t dt = fmt == kS_IFDIR ? 4 : fmt == kS_IFLNK ? 10 : 8;
+            out.push_back({ok ? st.ino : 1, dt, n});
+        }
+        f.entries = std::move(out);
+    }
+    return *f.entries;
+}
+
+int64_t sys_getdirentries64(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    if (f->kind != FileDescription::Kind::Dir) throw Errno{kENOTDIR};
+    const auto& ents = dir_entries(s, *f);
+    uint64_t nbytes = s.a[2];
+    Writer out;
+    uint64_t i = f->pos;
+    while (i < ents.size()) {
+        const auto& e = ents[i];
+        size_t reclen = (e.name.size() + 32) & ~size_t(7);
+        if (out.size() + reclen > nbytes) break;
+        size_t start = out.size();
+        out.u64(e.ino).u64(i + 1).u16(uint16_t(reclen)).u16(uint16_t(e.name.size())).u8(e.type).str(e.name);
+        out.zeros(reclen - (out.size() - start));
+        i++;
+    }
+    if (s.a[3]) s.mem.w64(s.a[3], f->pos);
+    f->pos = i;
+    s.mem.write(s.a[1], out.buf.data(), out.size());
+    return int64_t(out.size());
+}
+
+// ---- select / poll -------------------------------------------------------------------
+
+// Readiness of a guest descriptor: sockets without a host side are always
+// writable and never readable.
+bool fd_ready(Process& p, int n, bool write) {
+    auto it = p.fds.find(n);
+    if (it == p.fds.end()) return false;
+    const FileRef& f = it->second.file;
+    if (f->host_fd < 0) return write && f->kind == FileDescription::Kind::Socket;
+    return host_ready(f->host_fd, write);
+}
+
+int64_t sys_select(Sys& s) {
+    int nfds = std::min(s.iarg(0), 1024);
+    uint64_t rd = s.a[1], wr = s.a[2], ex = s.a[3], tv = s.a[4];
+    size_t nb = size_t((nfds + 31) / 32 * 4);
+    uint64_t deadline = 0;
+    bool poll_only = false;
+    if (tv) {
+        timeval64 t;
+        s.mem.read(tv, &t, sizeof t);
+        uint64_t ns = uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_usec) * 1000;
+        if (!ns) poll_only = true;
+        deadline = s.k.now() + ns;
+    }
+    auto want = [&](uint64_t ptr) {
+        std::vector<int> v;
+        if (!ptr) return v;
+        auto bits = s.mem.read_bytes(ptr, nb);
+        for (int i = 0; i < nfds; i++)
+            if (bits[size_t(i / 8)] >> (i % 8) & 1) v.push_back(i);
+        return v;
+    };
+    auto rds = want(rd), wrs = want(wr);
+    auto check_and_write = [rds, wrs, rd, wr, ex, nb](Thread& t, bool force) -> std::optional<int64_t> {
+        std::vector<uint8_t> out_r(nb), out_w(nb);
+        int64_t n = 0;
+        auto& p = t.task().proc();
+        for (int i : rds)
+            if (fd_ready(p, i, false)) out_r[size_t(i / 8)] |= uint8_t(1 << (i % 8)), n++;
+        for (int i : wrs)
+            if (fd_ready(p, i, true)) out_w[size_t(i / 8)] |= uint8_t(1 << (i % 8)), n++;
+        if (!n && !force) return std::nullopt;
+        auto& m = t.task().vm();
+        if (rd) m.write(rd, out_r.data(), nb);
+        if (wr) m.write(wr, out_w.data(), nb);
+        if (ex) m.fill(ex, 0, nb);
+        return n;
+    };
+    if (auto r = check_and_write(s.th, poll_only)) return *r;
+    Wait w;
+    w.deadline = deadline;
+    w.desc = "select";
+    Kernel& k = s.k;
+    Thread& th = s.th;
+    w.arm = [&k, &th, rds, wrs] {
+        auto& p = th.task().proc();
+        for (int i : rds)
+            if (auto it = p.fds.find(i); it != p.fds.end() && it->second.file->host_fd >= 0)
+                k.watch_fd(it->second.file->host_fd, true, false, th);
+        for (int i : wrs)
+            if (auto it = p.fds.find(i); it != p.fds.end() && it->second.file->host_fd >= 0)
+                k.watch_fd(it->second.file->host_fd, false, true, th);
+    };
+    w.cont = [check_and_write](Thread& t, WakeReason why) {
+        auto r = check_and_write(t, why == WakeReason::TimedOut);
+        if (!r) return Resume::Again;
+        complete(t, *r);
+        return Resume::Done;
+    };
+    return s.park(std::move(w));
+}
+
+int64_t sys_poll(Sys& s) {
+    uint64_t fds = s.a[0];
+    uint32_t nfds = s.uarg(1);
+    int timeout = s.iarg(2);
+    struct Ent {
+        int fd;
+        int16_t events;
+    };
+    std::vector<Ent> ents;
+    for (uint32_t i = 0; i < nfds; i++) ents.push_back({int(s.mem.r32(fds + 8 * i)), s.mem.load<int16_t>(fds + 8 * i + 4)});
+    auto check_and_write = [ents, fds](Thread& t, bool force) -> std::optional<int64_t> {
+        int64_t n = 0;
+        auto& p = t.task().proc();
+        std::vector<int16_t> rev(ents.size());
+        for (size_t i = 0; i < ents.size(); i++) {
+            if (p.fds.find(ents[i].fd) == p.fds.end()) {
+                rev[i] = 0x20;                      // POLLNVAL
+            } else {
+                if ((ents[i].events & 1) && fd_ready(p, ents[i].fd, false)) rev[i] |= 1;
+                if (ents[i].events & 4) rev[i] |= 4;
+            }
+            if (rev[i]) n++;
+        }
+        if (!n && !force) return std::nullopt;
+        for (size_t i = 0; i < ents.size(); i++) t.task().vm().store<int16_t>(fds + 8 * i + 6, rev[i]);
+        return n;
+    };
+    if (auto r = check_and_write(s.th, timeout == 0)) return *r;
+    Wait w;
+    w.deadline = timeout > 0 ? s.k.now() + uint64_t(timeout) * 1000000 : 0;
+    w.desc = "poll";
+    Kernel& k = s.k;
+    Thread& th = s.th;
+    w.arm = [&k, &th, ents] {
+        auto& p = th.task().proc();
+        for (auto& e : ents)
+            if (auto it = p.fds.find(e.fd); it != p.fds.end() && it->second.file->host_fd >= 0 && (e.events & 1))
+                k.watch_fd(it->second.file->host_fd, true, false, th);
+    };
+    w.cont = [check_and_write](Thread& t, WakeReason why) {
+        auto r = check_and_write(t, why == WakeReason::TimedOut);
+        if (!r) return Resume::Again;
+        complete(t, *r);
+        return Resume::Done;
+    };
+    return s.park(std::move(w));
+}
+
+}  // namespace
+
+void add_file_calls(Registry& r) {
+    r["open"] = sys_open;
+    r["open_extended"] = sys_open_extended;
+    r["close"] = sys_close;
+    r["read"] = sys_read;
+    r["pread"] = sys_pread;
+    r["write"] = sys_write;
+    r["pwrite"] = sys_pwrite;
+    r["readv"] = sys_readv;
+    r["writev"] = sys_writev;
+    r["lseek"] = sys_lseek;
+    r["ftruncate"] = sys_ftruncate;
+    r["truncate"] = sys_truncate;
+    r["fsync"] = r["fdatasync"] = sys_fsync;
+    r["shm_open"] = sys_shm_open;
+    r["shm_unlink"] = sys_shm_unlink;
+    r["dup"] = sys_dup;
+    r["dup2"] = sys_dup2;
+    r["pipe"] = sys_pipe;
+    r["fcntl"] = sys_fcntl;
+    r["ioctl"] = sys_ioctl;
+    r["stat64"] = r["stat"] = r["stat64_extended"] = r["stat_extended"] = sys_stat64;
+    r["lstat64"] = r["lstat"] = r["lstat64_extended"] = r["lstat_extended"] = sys_lstat64;
+    r["fstat64"] = r["fstat"] = r["fstat64_extended"] = r["fstat_extended"] = sys_fstat64;
+    r["access"] = r["access_extended"] = sys_access;
+    r["statfs64"] = r["statfs"] = r["fstatfs64"] = r["fstatfs"] = sys_statfs64;
+    r["getfsstat64"] = r["getfsstat"] = sys_getfsstat64;
+    r["readlink"] = sys_readlink;
+    r["chdir"] = r["__pthread_chdir"] = sys_chdir;
+    r["fchdir"] = r["__pthread_fchdir"] = sys_fchdir;
+    r["mkdir"] = r["mkdir_extended"] = sys_mkdir;
+    r["rmdir"] = sys_rmdir;
+    r["unlink"] = sys_unlink;
+    r["rename"] = sys_rename;
+    r["symlink"] = sys_symlink;
+    r["link"] = sys_link;
+    r["chmod"] = sys_chmod;
+    r["fchmod"] = sys_fchmod;
+    r["utimes"] = sys_utimes;
+    r["pathconf"] = r["fpathconf"] = sys_pathconf;
+    r["getdirentries64"] = sys_getdirentries64;
+    r["select"] = sys_select;
+    r["poll"] = sys_poll;
+}
+
+}  // namespace champagne::kernel::bsd

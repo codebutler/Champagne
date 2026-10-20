@@ -1,0 +1,94 @@
+// A guest process: its address space, CPU, port name space, BSD state and
+// threads. Mach's task and BSD's proc are one object here.
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "core/macho/macho.h"
+#include "cpu/backend.h"
+#include "kernel/bsd/proc/process.h"
+#include "kernel/mach/ipc_space.h"
+#include "kernel/vm/address_space.h"
+
+namespace champagne::kernel {
+
+class Kernel;
+class Thread;
+
+// A Mach-O mapped into the task, for symbolication.
+struct LoadedImage {
+    uint64_t lo, hi;                // its __TEXT range
+    uint64_t slide;
+    std::string guest_path;
+    std::string host_path;
+    uint64_t file_offset;           // of the Mach-O slice in the file
+    mutable std::optional<std::vector<macho::Symbol>> symbols;     // sorted, unslid
+};
+
+class Task final : public cpu::TrapHandler {
+public:
+    Task(Kernel& k, int pid, std::string name, uint32_t uid);
+    ~Task() override;
+    Task(const Task&) = delete;
+
+    Kernel& kernel() const { return k_; }
+    int pid() const { return pid_; }
+    const std::string& name() const { return name_; }
+
+    int ppid = 1;
+    uint32_t uid, gid;
+    std::vector<std::string> argv, env;
+    std::string exe_path;           // guest path
+
+    cpu::Cpu& cpu() { return *cpu_; }
+    vm::AddressSpace& vm() { return *vm_; }
+    mach::IpcSpace& ipc() { return ipc_; }
+    bsd::Process& proc() { return proc_; }
+    mach::PortRef task_port() const { return task_port_; }
+    std::map<int, mach::PortRef> special_ports;     // task_set_special_port (4: bootstrap)
+
+    std::vector<std::unique_ptr<Thread>> threads;
+    bool exiting = false;
+    int exit_status = 0;
+
+    // ---- loading ------------------------------------------------------------
+    // Maps the executable, dyld and the commpage, builds the initial stack,
+    // and creates the first thread at dyld's entry. Throws std::runtime_error.
+    void exec(const std::string& guest_path);
+    void add_image(LoadedImage img);
+    const std::vector<LoadedImage>& images() const { return images_; }
+
+    // ---- diagnostics --------------------------------------------------------
+    std::string symbolicate(uint64_t addr) const;
+    std::optional<uint64_t> lookup_symbol(const std::string& image_suffix, const std::string& name) const;
+    std::string backtrace(const cpu::ThreadState& ts, int limit = 30);
+    std::string registers(const cpu::ThreadState& ts) const;
+
+    // ---- traps --------------------------------------------------------------
+    bool on_trap(cpu::ThreadState& ts) override;
+    // Ends the task with a crash report.
+    void fault(Thread& t, const std::string& why);
+
+    // Allocates anonymous memory anywhere (OOL copyout and the like).
+    uint64_t alloc(uint64_t size, int prot = 3);
+
+private:
+    void trap(Thread& t, cpu::ThreadState& ts);
+
+    Kernel& k_;
+    int pid_;
+    std::string name_;
+    std::unique_ptr<cpu::Cpu> cpu_;
+    std::unique_ptr<vm::AddressSpace> vm_;
+    mach::IpcSpace ipc_;
+    bsd::Process proc_;
+    mach::PortRef task_port_;
+    std::vector<LoadedImage> images_;
+};
+
+}  // namespace champagne::kernel

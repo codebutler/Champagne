@@ -1,0 +1,50 @@
+// A minimal unit test harness: TEST(name) { CHECK(...); CHECK_EQ(a, b); }
+#pragma once
+
+#include <cstdio>
+#include <cstdlib>
+#include <format>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace champagne::test {
+
+struct Case {
+    const char* name;
+    void (*fn)();
+};
+std::vector<Case>& registry();
+void fail(const char* file, int line, const std::string& msg);
+// The Snow Leopard root (CHAMPAGNE_ROOT), or empty: tests that need it skip.
+std::string guest_root();
+struct Skip {};
+
+struct Register {
+    Register(const char* n, void (*f)()) { registry().push_back({n, f}); }
+};
+
+}  // namespace champagne::test
+
+#define TEST(name)                                                              \
+    static void test_##name();                                                  \
+    static ::champagne::test::Register reg_##name(#name, test_##name);          \
+    static void test_##name()
+
+#define CHECK(cond)                                                             \
+    do {                                                                        \
+        if (!(cond)) ::champagne::test::fail(__FILE__, __LINE__, #cond);        \
+    } while (0)
+
+#define CHECK_EQ(a, b)                                                          \
+    do {                                                                        \
+        auto _a = (a);                                                          \
+        auto _b = (b);                                                          \
+        if (!(_a == _b))                                                        \
+            ::champagne::test::fail(__FILE__, __LINE__,                         \
+                                    std::format("{} == {}: {} != {}", #a, #b, _a, _b)); \
+    } while (0)
+
+#define REQUIRE_ROOT()                                                          \
+    std::string root = ::champagne::test::guest_root();                         \
+    if (root.empty()) throw ::champagne::test::Skip{}

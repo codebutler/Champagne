@@ -1,0 +1,295 @@
+#include "kernel/kernel.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <deque>
+#include <stdexcept>
+
+#include "core/log.h"
+#include "host/host.h"
+#include "kernel/bsd/vfs/vfs.h"
+#include "kernel/commpage/commpage.h"
+#include "kernel/task.h"
+#include "kernel/thread.h"
+
+namespace champagne::kernel {
+
+Kernel::Kernel(Config cfg, std::unique_ptr<cpu::Backend> backend)
+    : cfg_(std::move(cfg)), backend_(std::move(backend)) {
+    vfs_ = std::make_unique<bsd::Vfs>(cfg_.root, cfg_.overlay);
+    host_port_ = std::make_shared<mach::Port>("host");
+    host_port_->kobj = mach::HostObj{};
+    clock_port_ = std::make_shared<mach::Port>("clock");
+    clock_port_->kobj = mach::ClockObj{};
+    commpage_ = commpage::build();
+    boot_sec_ = uint64_t(host::realtime().sec) - 600;
+    breaker_ = std::make_unique<std::thread>([this] { stall_breaker(); });
+}
+
+Kernel::~Kernel() {
+    {
+        std::lock_guard g(breaker_mutex_);
+        stop_breaker_ = true;
+    }
+    breaker_cv_.notify_all();
+    if (breaker_) breaker_->join();
+    // Tasks die first: their ports reference each other.
+    for (auto& t : tasks_) t->threads.clear();
+    tasks_.clear();
+    dead_tasks_.clear();
+    dead_threads_.clear();
+}
+
+uint64_t Kernel::now() const { return host::monotonic_ns(); }
+
+Task* Kernel::find_task(int pid) {
+    for (auto& t : tasks_)
+        if (t->pid() == pid && !t->exiting) return t.get();
+    return nullptr;
+}
+
+Task* Kernel::spawn(const std::string& path, const std::vector<std::string>& argv,
+                    const std::vector<std::string>& env, const SpawnOptions& opts) {
+    std::lock_guard g(lock_);
+    std::string name = opts.name;
+    if (name.empty()) name = path.substr(path.find_last_of('/') + 1);
+    auto task = std::make_unique<Task>(*this, next_pid_++, name, opts.uid);
+    task->ppid = opts.parent ? opts.parent->pid() : 1;
+    task->argv = argv;
+    task->env = env;
+    if (bootstrap_) task->special_ports[4] = bootstrap_;
+    Task* t = task.get();
+    tasks_.push_back(std::move(task));
+    try {
+        t->exec(path);
+    } catch (...) {
+        tasks_.pop_back();
+        throw;
+    }
+    if (!main_) main_ = t;
+    CHP_LOG(Task, "spawned {} pid {}", t->name(), t->pid());
+    return t;
+}
+
+Thread* Kernel::new_thread(Task& task) {
+    auto th = std::make_unique<Thread>(task, next_tid_++, sched_);
+    th->port = std::make_shared<mach::Port>("thread");
+    th->port->kobj = mach::ThreadObj{th.get()};
+    Thread* t = th.get();
+    task.threads.push_back(std::move(th));
+    sched_.add(t);
+    CHP_LOG(Thread, "{}: new thread {}", task.name(), t->tid());
+    return t;
+}
+
+void Kernel::thread_exit(Thread& t) {
+    Task& task = t.task();
+    sched_.remove(&t);
+    task.cpu().forget(t.state);
+    if (t.port) t.port->kobj = std::monostate{};
+    auto it = std::find_if(task.threads.begin(), task.threads.end(), [&](auto& p) { return p.get() == &t; });
+    if (it != task.threads.end()) {
+        dead_threads_.push_back(std::move(*it));
+        task.threads.erase(it);
+    }
+    CHP_LOG(Thread, "{}: thread {} exits", task.name(), t.tid());
+    if (task.threads.empty() && !task.exiting) task_exit(task, 0);
+}
+
+void Kernel::task_exit(Task& task, int status) {
+    if (task.exiting) return;
+    task.exiting = true;
+    task.exit_status = status;
+    for (auto& th : task.threads) {
+        sched_.remove(th.get());
+        task.cpu().forget(th->state);
+        if (th->port) th->port->kobj = std::monostate{};
+    }
+    if (task.task_port()) task.task_port()->kobj = std::monostate{};
+    // Kill its rights now so peers waiting on them wake up.
+    task.ipc().destroy_all();
+    task.proc().fds.clear();
+    zombies_.push_back({task.ppid, task.pid(), status});
+    child_exit_.wake_all();
+    if (&task == main_) {
+        main_exited_ = true;
+        main_status_ = status;
+    } else {
+        std::fprintf(stderr, "[kernel] %s (pid %d) exited with %d\n", task.name().c_str(), task.pid(), status);
+    }
+    CHP_LOG(Task, "{} pid {} exits with {}", task.name(), task.pid(), status);
+}
+
+void Kernel::reap() {
+    // Only between slices: a dying task may be the one whose CPU just ran.
+    for (auto it = tasks_.begin(); it != tasks_.end();) {
+        if ((*it)->exiting) {
+            if (it->get() == main_) main_ = nullptr;
+            for (auto& th : (*it)->threads) dead_threads_.push_back(std::move(th));
+            (*it)->threads.clear();
+            dead_tasks_.push_back(std::move(*it));
+            it = tasks_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::erase_if(watches_, [](const Watch& w) {
+        return w.t->run != Thread::State::Blocked || w.t->woken;
+    });
+    dead_threads_.clear();
+    dead_tasks_.clear();
+}
+
+bool Kernel::slice_over() const { return now() >= slice_end_ && sched_.other_runnable(current_); }
+
+uint64_t Kernel::callout(uint64_t deadline, std::function<void()> fn) {
+    uint64_t id = next_callout_++;
+    callouts_[id] = Callout{deadline, std::move(fn)};
+    return id;
+}
+
+void Kernel::cancel(uint64_t id) { callouts_.erase(id); }
+
+void Kernel::fire_callouts() {
+    if (callouts_.empty()) return;
+    uint64_t t = now();
+    std::vector<std::function<void()>> due;
+    for (auto it = callouts_.begin(); it != callouts_.end();) {
+        if (it->second.deadline <= t) {
+            due.push_back(std::move(it->second.fn));
+            it = callouts_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto& f : due) f();
+}
+
+void Kernel::watch_fd(int fd, bool read, bool write, Thread& t) { watches_.push_back({fd, read, write, &t}); }
+
+void Kernel::poll_host(int64_t timeout_ns) {
+    std::erase_if(watches_, [](const Watch& w) {
+        return w.t->run != Thread::State::Blocked || w.t->woken;
+    });
+    std::vector<host::PollFd> fds;
+    for (auto& w : watches_) fds.push_back({w.fd, w.read, w.write});
+    if (fds.empty() && timeout_ns == 0) return;
+    int n = host::poll(fds, timeout_ns);
+    if (n <= 0) return;
+    std::vector<Thread*> ready;
+    for (size_t i = 0; i < fds.size(); i++)
+        if (fds[i].readable || fds[i].writable || fds[i].hangup) ready.push_back(watches_[i].t);
+    for (Thread* t : ready) sched_.wake(*t, WakeReason::Woken);
+}
+
+void Kernel::stall_breaker() {
+    const auto period = std::chrono::nanoseconds(cfg_.stall_ns / 2);
+    std::unique_lock g(breaker_mutex_);
+    while (!stop_breaker_) {
+        breaker_cv_.wait_for(g, period);
+        if (stop_breaker_) break;
+        Task* t = running_.load();
+        if (t && now() - last_trap_ns_.load() > cfg_.stall_ns) {
+            last_trap_ns_ = now();
+            stalls_++;
+            t->cpu().interrupt();
+        }
+    }
+}
+
+void Kernel::run_thread(Thread* t) {
+    Task& task = t->task();
+    current_ = t;
+    uint64_t t0 = now();
+    slice_end_ = t0 + cfg_.slice_ns;
+    last_trap_ns_ = t0;
+    running_ = &task;
+    cpu::RunResult r = task.cpu().run(t->state, task);
+    running_ = nullptr;
+    memory_waiters_.wake_all();
+    if (task.exiting || t->run == Thread::State::Dead) return;
+    switch (r.reason) {
+    case cpu::Stop::Trap:
+    case cpu::Stop::Interrupted:
+        break;
+    case cpu::Stop::Fault:
+        task.fault(*t, std::format("{} at {:#x}", r.detail, r.fault_addr));
+        break;
+    case cpu::Stop::Exception:
+        task.fault(*t, r.detail);
+        break;
+    }
+}
+
+int Kernel::run() {
+    std::lock_guard g(lock_);
+    start_ns_ = now();
+    uint64_t last_poll = 0;
+    std::deque<std::pair<uint64_t, uint64_t>> busy;    // (end, duration) of recent slices
+    const uint64_t idle_window = uint64_t(cfg_.idle_exit_s * 1e9);
+    const uint64_t watchdog = uint64_t(cfg_.watchdog_s * 1e9);
+
+    while (!main_exited_) {
+        reap();
+        if (tasks_.empty() || sched_.threads().empty()) break;
+        fire_callouts();
+        uint64_t t = now();
+        uint64_t next_deadline = sched_.expire(t);
+
+        if (watchdog && t - start_ns_ > watchdog) {
+            dump_threads(std::format("watchdog after {:g}s", cfg_.watchdog_s));
+            return 124;
+        }
+        if (idle_window) {
+            while (!busy.empty() && busy.front().first + idle_window < t) busy.pop_front();
+            uint64_t sum = 0;
+            for (auto& b : busy) sum += b.second;
+            if (t - start_ns_ > idle_window && sum < idle_window / 20) {
+                bool keep = false;
+                for (auto& p : pollers_) keep |= p();
+                if (!keep) {
+                    dump_threads(std::format("idle for {:g}s", cfg_.idle_exit_s));
+                    return 0;
+                }
+            }
+        }
+        if (t - last_poll > 10'000'000) {
+            last_poll = t;
+            poll_host(0);
+            for (auto& p : pollers_) p();
+        }
+
+        Thread* th = sched_.pick(current_);
+        if (!th) {
+            // Idle: sleep until the next deadline, callout or host event.
+            uint64_t wake = next_deadline;
+            for (auto& [id, c] : callouts_)
+                if (!wake || c.deadline < wake) wake = c.deadline;
+            int64_t timeout = 10'000'000;
+            if (wake) timeout = std::min<int64_t>(timeout, int64_t(wake) - int64_t(now()));
+            poll_host(std::max<int64_t>(timeout, 0));
+            continue;
+        }
+        uint64_t t0 = now();
+        run_thread(th);
+        uint64_t t1 = now();
+        busy.emplace_back(t1, t1 - t0);
+        if (busy.size() > 100000) busy.pop_front();
+    }
+    std::fflush(stdout);
+    return main_exited_ ? main_status_ : 0;
+}
+
+void Kernel::dump_threads(const std::string& why) {
+    std::fprintf(stderr, "\n*** %s: thread states\n", why.c_str());
+    for (auto& task : tasks_) {
+        for (auto& th : task->threads) {
+            std::string desc = th->run == Thread::State::Blocked ? th->wait.desc : "runnable";
+            std::fprintf(stderr, "%s [%s]\n%s\n", th->label().c_str(), desc.c_str(),
+                         task->backtrace(th->state, 20).c_str());
+        }
+    }
+}
+
+}  // namespace champagne::kernel
