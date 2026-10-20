@@ -74,7 +74,7 @@ bool Vfs::is_host_device(const std::string& g) {
 
 std::optional<std::string> Vfs::existing(const std::string& g) const {
     if (is_host_device(g)) return g;
-    if (deleted_.count(g)) return std::nullopt;
+    if (meta_.whited_out(g)) return std::nullopt;
     std::string o = overlay_ + (g == "/" ? "" : g);
     if (host::fs::exists(o)) return o;
     std::string r = root_ + (g == "/" ? "" : g);
@@ -140,7 +140,7 @@ int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, s
 std::string Vfs::for_write(const std::string& g) {
     if (is_host_device(g)) return g;
     std::string ov = overlay_ + g;
-    deleted_.erase(g);
+    meta_.restore(g);
     if (!host::fs::exists(ov)) {
         host::fs::mkdirs(overlay_ + dirname(g));
         std::string src = root_ + g;
@@ -150,7 +150,7 @@ std::string Vfs::for_write(const std::string& g) {
 }
 
 std::string Vfs::for_create(const std::string& g) {
-    deleted_.erase(g);
+    meta_.restore(g);
     host::fs::mkdirs(overlay_ + dirname(g));
     return overlay_ + g;
 }
@@ -163,11 +163,13 @@ int Vfs::remove(const std::string& g, bool dir) {
         if (r < 0) return r;
         had = true;
     }
-    if (host::fs::exists(root_ + g)) {
-        deleted_.insert(g);
+    if (host::fs::exists(root_ + g) && !meta_.whited_out(g)) {
         had = true;
+        meta_.removed(g);
+        meta_.white_out(g);
+    } else if (had) {
+        meta_.removed(g);
     }
-    if (had) meta_.removed(g);
     return had ? 0 : -kENOENT;
 }
 
@@ -195,8 +197,8 @@ int Vfs::rename(const std::string& from, const std::string& to) {
     std::string dst = for_create(to);
     if (dir && host::fs::is_dir(dst)) host::fs::rmdir(dst);
     if (int r = host::fs::rename(src, dst); r < 0) return r;
-    if (host::fs::exists(root_ + from)) deleted_.insert(from);
     meta_.renamed(from, to);
+    if (host::fs::exists(root_ + from)) meta_.white_out(from);
     return 0;
 }
 
@@ -233,7 +235,7 @@ int Vfs::stat(const std::string& g, host::FileStat* st) {
 int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
     std::set<std::string> seen;
     bool any = false;
-    if (deleted_.count(g)) return -kENOENT;
+    if (meta_.whited_out(g)) return -kENOENT;
     for (const std::string& base : {overlay_, root_}) {
         std::string h = base + (g == "/" ? "" : g);
         if (!host::fs::is_dir(h)) continue;
@@ -242,7 +244,7 @@ int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
         host::fs::list_dir(h, &v);
         for (auto& n : v) {
             if (g == "/" && base == overlay_ && n.rfind(kMetaFile, 0) == 0) continue;
-            if (seen.count(n) || deleted_.count(join(g, n))) continue;
+            if (seen.count(n) || meta_.whited_out(join(g, n))) continue;
             seen.insert(n);
             names->push_back(n);
         }

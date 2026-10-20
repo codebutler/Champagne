@@ -3,6 +3,7 @@
 #include <format>
 
 #include "core/abi/bsd.h"
+#include "core/macho/macho.h"
 #include "core/log.h"
 #include "core/util/bytes.h"
 #include "kernel/bsd/syscall.h"
@@ -235,13 +236,6 @@ int64_t sys_wait4(Sys& s) {
     return s.park(std::move(w));
 }
 
-int64_t sys_fork(Sys&) { throw Errno{kEAGAIN}; }
-
-int64_t sys_execve(Sys& s) {
-    CHP_WARN("[bsd] {}: execve({}) is not supported", s.task.name(), s.mem.read_cstr(s.a[0]));
-    throw Errno{kENOSYS};
-}
-
 std::vector<std::string> read_strv(Sys& s, uint64_t a) {
     std::vector<std::string> out;
     while (a) {
@@ -251,6 +245,112 @@ std::vector<std::string> read_strv(Sys& s, uint64_t a) {
         a += 8;
     }
     return out;
+}
+
+// fork and vfork: the child gets a copy of the address space (vfork's
+// sharing is not needed by programs that exec or exit right away).
+// Parent: rax = child pid, rdx = 0. Child: rdx = 1 (libc returns 0).
+int64_t sys_fork(Sys& s) {
+    Task* child = s.k.fork_task(s.task, s.th);
+    s.set_rdx(0);
+    return child->pid();
+}
+
+// The program to run for `path`: a Mach-O with x86-64 code, or a "#!"
+// script (whose interpreter is then run with the script as an argument).
+std::string exec_target(Sys& s, const std::string& path, std::vector<std::string>* argv, int depth = 0) {
+    std::string g = s.resolve(path);
+    std::string h = s.existing(g);
+    if (host::fs::is_dir(h)) throw Errno{kEACCES};
+    std::vector<uint8_t> head(512);
+    int fd = host::fs::open(h, kO_RDONLY, 0);
+    if (fd < 0) throw Errno{-fd};
+    int64_t n = host::fs::read(fd, head.data(), head.size());
+    host::fs::close(fd);
+    head.resize(size_t(std::max<int64_t>(n, 0)));
+    if (head.size() > 2 && head[0] == '#' && head[1] == '!') {
+        if (depth > 2) throw Errno{kELOOP};
+        std::string line(head.begin() + 2, head.end());
+        line = line.substr(0, line.find('\n'));
+        size_t a = line.find_first_not_of(" \t");
+        if (a == std::string::npos) throw Errno{kENOEXEC};
+        size_t b = line.find_first_of(" \t", a);
+        std::string interp = line.substr(a, b == std::string::npos ? std::string::npos : b - a);
+        std::string arg;
+        if (b != std::string::npos) {
+            size_t c = line.find_first_not_of(" \t", b);
+            if (c != std::string::npos) {
+                arg = line.substr(c);
+                while (!arg.empty() && (arg.back() == ' ' || arg.back() == '\t' || arg.back() == '\r')) arg.pop_back();
+            }
+        }
+        std::vector<std::string> nargv{interp};
+        if (!arg.empty()) nargv.push_back(arg);
+        nargv.push_back(path);
+        for (size_t i = 1; i < argv->size(); i++) nargv.push_back((*argv)[i]);
+        *argv = std::move(nargv);
+        return exec_target(s, interp, argv, depth + 1);
+    }
+    std::vector<uint8_t> file;
+    if (host::fs::read_file(h, &file) < 0) throw Errno{kEIO};
+    if (!macho::find_x86_64_slice(file)) throw Errno{head.size() >= 4 ? kEBADARCH : kENOEXEC};
+    return g;
+}
+
+// execve(path, argv, envp): the task keeps its pid, descriptors (but
+// close-on-exec ones) and Mach rights; everything else starts over.
+int64_t sys_execve(Sys& s) {
+    std::string path = s.path(s.a[0]);
+    std::vector<std::string> argv = read_strv(s, s.a[1]);
+    std::vector<std::string> env = read_strv(s, s.a[2]);
+    if (argv.empty()) argv.push_back(path);
+    std::string g = exec_target(s, path, &argv);
+
+    // the point of no return
+    Task& task = s.task;
+    for (auto& t : std::vector<Thread*>([&] {
+             std::vector<Thread*> v;
+             for (auto& th : task.threads)
+                 if (th.get() != &s.th) v.push_back(th.get());
+             return v;
+         }()))
+        s.k.thread_exit(*t);
+    for (auto it = s.p.fds.begin(); it != s.p.fds.end();) {
+        if (it->second.cloexec) it = s.p.fds.erase(it);
+        else ++it;
+    }
+    for (auto& [sig, act] : s.p.sigactions)
+        if (act.handler > 1) act = SigAction{};             // caught signals go back to their defaults
+    s.p.threadstart = s.p.wqthread = 0;
+    s.p.wq_items.clear();
+    s.p.wq_threads = s.p.wq_idle = 0;
+    s.p.cvs.clear();
+    task.argv = argv;
+    task.env = env;
+    task.rename(g.substr(g.find_last_of('/') + 1));
+    task.replace_address_space();
+    Task::Entry e;
+    try {
+        e = task.load_program(g);
+    } catch (const std::exception& ex) {
+        CHP_WARN("[bsd] execve {}: {}", g, ex.what());
+        s.k.task_exit(task, 127);
+        return 0;
+    }
+    CHP_LOG(Task, "{} pid {} exec {}", task.name(), task.pid(), g);
+    cpu::ThreadState fresh;
+    fresh.gpr.rip = e.pc;
+    fresh.gpr.rsp = e.sp;
+    s.th.state = fresh;                     // a new rip: the backend stops after this trap
+    s.parked = true;                        // nothing to return: the old program is gone
+    return 0;
+}
+
+// Only the form longjmp uses: sigreturn(NULL, UC_SET_ALT_STACK). Signals are
+// never delivered, so there is no frame to return from.
+int64_t sys_sigreturn(Sys& s) {
+    if (s.a[0] == 0) return 0;
+    throw Errno{kEINVAL};
 }
 
 // posix_spawn(pid_t *pid, const char *path, adesc, char **argv, char **envp)
@@ -314,6 +414,7 @@ void add_proc_calls(Registry& r) {
     r["wait4"] = sys_wait4;
     r["fork"] = r["vfork"] = sys_fork;
     r["execve"] = sys_execve;
+    r["sigreturn"] = sys_sigreturn;
     r["posix_spawn"] = sys_posix_spawn;
 }
 

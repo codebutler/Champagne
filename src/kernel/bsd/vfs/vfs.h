@@ -65,7 +65,6 @@ public:
 private:
     std::string root_, overlay_;
     User user_;
-    std::set<std::string> deleted_;     // whiteouts (this run only)
     MetaStore meta_;
 };
 

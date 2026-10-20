@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -48,6 +49,11 @@ public:
     void set_xattr(const std::string& g, const std::string& name, std::vector<uint8_t> value);
     bool remove_xattr(const std::string& g, const std::string& name);
 
+    // ---- whiteouts: entries of the read-only root the guest deleted ----------------
+    bool whited_out(const std::string& g) const { return whiteouts_.count(g) > 0; }
+    void white_out(const std::string& g);
+    void restore(const std::string& g);     // created again
+
 private:
     void load();
     void append(const std::string& line);
@@ -61,6 +67,7 @@ private:
     std::unordered_map<uint64_t, std::string> paths_;
     std::map<std::string, Owner> owners_;
     std::map<std::string, std::map<std::string, std::vector<uint8_t>>> xattrs_;
+    std::set<std::string> whiteouts_;
 };
 
 }  // namespace champagne::kernel::bsd

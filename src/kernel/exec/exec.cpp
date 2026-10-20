@@ -73,6 +73,25 @@ Loaded map_macho(Task& task, const std::string& guest_path) {
 }  // namespace
 
 void Task::exec(const std::string& guest_path) {
+    Entry e = load_program(guest_path);
+    Thread* t = k_.new_thread(*this);
+    t->state.gpr.rip = e.pc;
+    t->state.gpr.rsp = e.sp;
+}
+
+void Task::replace_address_space() {
+    retired_.emplace_back(std::move(vm_), std::move(cpu_));
+    cpu_ = k_.backend().create_cpu();
+    vm_ = std::make_unique<vm::AddressSpace>(*cpu_);
+    images_.clear();
+}
+
+void Task::drop_retired() {
+    for (auto& [vm, cpu] : retired_) vm.reset();      // the address space first: it refers to its CPU
+    retired_.clear();
+}
+
+Task::Entry Task::load_program(const std::string& guest_path) {
     std::string g;
     k_.vfs().resolve(guest_path, "/", true, &g);
     exe_path = g;
@@ -108,10 +127,7 @@ void Task::exec(const std::string& guest_path) {
     words.push_back(0);
     uint64_t sp = (base - 8 * words.size() - 64) & ~0xFull;
     vm_->write(sp, words.data(), 8 * words.size());
-
-    Thread* t = k_.new_thread(*this);
-    t->state.gpr.rip = dyld.entry;
-    t->state.gpr.rsp = sp;
+    return Entry{dyld.entry, sp};
 }
 
 }  // namespace champagne::kernel

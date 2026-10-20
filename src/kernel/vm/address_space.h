@@ -85,6 +85,10 @@ public:
     const Region* region_at_or_above(uint64_t addr) const;
     const Region* region_containing(uint64_t addr) const;
     const std::map<uint64_t, Region>& regions() const { return regions_; }
+    const std::vector<std::pair<uint64_t, uint64_t>>& reserved() const { return reserved_; }
+    // Makes this (empty) address space a copy of `parent`: private memory is
+    // copied, shared memory is shared (fork).
+    void copy_from(const AddressSpace& parent);
     uint64_t resident_bytes() const;
 
     uint8_t* translate(gaddr addr, size_t* avail, bool write) override;

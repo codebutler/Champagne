@@ -1,6 +1,7 @@
 #include "kernel/vm/address_space.h"
 
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 
 #include "cpu/backend.h"
@@ -163,6 +164,19 @@ const Region* AddressSpace::region_at_or_above(uint64_t addr) const {
 const Region* AddressSpace::region_containing(uint64_t addr) const {
     const Region* r = region_at_or_above(addr);
     return r && r->start <= addr ? r : nullptr;
+}
+
+void AddressSpace::copy_from(const AddressSpace& parent) {
+    reserved_ = parent.reserved_;
+    for (const auto& [start, r] : parent.regions_) {
+        if (r.shared) {
+            map_object(r.start, r.size(), r.prot, r.obj, r.offset, true);
+            continue;
+        }
+        auto obj = MemObject::anonymous(r.size());
+        std::memcpy(obj->data(), r.host(), r.size());
+        map_object(r.start, r.size(), r.prot, std::move(obj), 0, false);
+    }
 }
 
 uint64_t AddressSpace::resident_bytes() const {

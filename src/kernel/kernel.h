@@ -72,6 +72,8 @@ public:
     Task* find_task(int pid);
     Thread* current() const { return current_; }
     Thread* new_thread(Task& task);
+    // fork: a copy of `parent` running a copy of `caller`.
+    Task* fork_task(Task& parent, Thread& caller);
     void thread_exit(Thread& t);        // may be the current thread
     bool slice_over() const;            // the running thread should yield at this trap
     void task_exit(Task& task, int status);

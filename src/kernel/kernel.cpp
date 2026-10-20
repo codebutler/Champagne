@@ -72,6 +72,37 @@ Task* Kernel::spawn(const std::string& path, const std::vector<std::string>& arg
     return t;
 }
 
+Task* Kernel::fork_task(Task& parent, Thread& caller) {
+    auto child = std::make_unique<Task>(*this, next_pid_++, parent.name(), parent.uid);
+    Task* c = child.get();
+    c->gid = parent.gid;
+    c->ppid = parent.pid();
+    c->argv = parent.argv;
+    c->env = parent.env;
+    c->exe_path = parent.exe_path;
+    c->special_ports = parent.special_ports;
+    c->vm().copy_from(parent.vm());
+    for (const auto& img : parent.images()) c->add_image(img);
+    bsd::Process& p = parent.proc();
+    bsd::Process& q = c->proc();
+    q.fds = p.fds;
+    q.cwd = p.cwd;
+    q.umask = p.umask;
+    q.sigactions = p.sigactions;
+    q.threadstart = p.threadstart;
+    q.wqthread = p.wqthread;
+    q.pthsize = p.pthsize;
+    tasks_.push_back(std::move(child));
+    parent.cpu().sync_float(caller.state);
+    Thread* t = new_thread(*c);
+    t->state = caller.state;
+    t->state.gpr.rax = uint64_t(c->pid());
+    t->state.gpr.rdx = 1;                       // the child's half of fork's return
+    t->state.gpr.rflags &= ~abi::kRflagsCarry;
+    CHP_LOG(Task, "{} pid {} forked pid {}", parent.name(), parent.pid(), c->pid());
+    return c;
+}
+
 Thread* Kernel::new_thread(Task& task) {
     auto th = std::make_unique<Thread>(task, next_tid_++, sched_);
     th->port = std::make_shared<mach::Port>("thread");
@@ -115,7 +146,7 @@ void Kernel::task_exit(Task& task, int status) {
     if (&task == main_) {
         main_exited_ = true;
         main_status_ = status;
-    } else {
+    } else if (status != 0) {
         std::fprintf(stderr, "[kernel] %s (pid %d) exited with %d\n", task.name().c_str(), task.pid(), status);
     }
     CHP_LOG(Task, "{} pid {} exits with {}", task.name(), task.pid(), status);
@@ -137,6 +168,7 @@ void Kernel::reap() {
     std::erase_if(watches_, [](const Watch& w) {
         return w.t->run != Thread::State::Blocked || w.t->woken;
     });
+    for (auto& t : tasks_) t->drop_retired();
     dead_threads_.clear();
     dead_tasks_.clear();
 }

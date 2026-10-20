@@ -4,7 +4,8 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
 
 ## Works
 
-* Command-line programs: `echo`, `ls`, `sh -c`, `sw_vers`, `defaults`, `plutil`.
+* Command-line programs: `echo`, `ls`, `sw_vers`, `defaults`, `plutil`, and
+  shell pipelines (`fork`, `execve`, pipes, redirection, `wait4`).
 * TextEdit 10.6.7: coreservicesd, fontd and FontWorker start on demand; the
   document window is on screen after about 5 s; scripted typing produces a
   screenshot identical to the prototype's reference.
@@ -46,8 +47,9 @@ now creates.
   (deleting a file from the read-only root lasts one run), and renaming
   directory trees deeper than one level that exist only in the root.
 * **Signals are never delivered.** A fatal signal to self ends the task.
-  `fork`/`execve` are unsupported; `posix_spawn` works (file actions are
-  ignored).
+  `fork` copies the whole address space eagerly (no copy-on-write);
+  `vfork` is a `fork`. `execve` (with `#!` scripts) and `posix_spawn` work;
+  `posix_spawn` ignores file actions and attributes.
 * **Sockets are a stub.** `AF_UNIX` to syslog is accepted; `socketpair` is a
   host pair; everything else is refused.
 * **Services nobody answers** (clients tolerate it): DirectoryService,

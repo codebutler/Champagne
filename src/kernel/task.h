@@ -60,6 +60,19 @@ public:
     // Maps the executable, dyld and the commpage, builds the initial stack,
     // and creates the first thread at dyld's entry. Throws std::runtime_error.
     void exec(const std::string& guest_path);
+
+    // Where a freshly loaded program starts.
+    struct Entry {
+        uint64_t pc = 0, sp = 0;
+    };
+    // Maps a program into the (empty) address space with argv/env.
+    Entry load_program(const std::string& guest_path);
+    // Replaces the address space and CPU with fresh ones (execve). The old
+    // ones stay alive until the kernel next reaps (the CPU may be running).
+    void replace_address_space();
+    void drop_retired();
+    void clear_images() { images_.clear(); }
+    void rename(std::string n) { name_ = std::move(n); }
     void add_image(LoadedImage img);
     const std::vector<LoadedImage>& images() const { return images_; }
 
@@ -85,6 +98,7 @@ private:
     std::string name_;
     std::unique_ptr<cpu::Cpu> cpu_;
     std::unique_ptr<vm::AddressSpace> vm_;
+    std::vector<std::pair<std::unique_ptr<vm::AddressSpace>, std::unique_ptr<cpu::Cpu>>> retired_;
     mach::IpcSpace ipc_;
     bsd::Process proc_;
     mach::PortRef task_port_;

@@ -55,6 +55,19 @@ def main(binary):
 
         code, out, err = run('/bin/sh', '-c', 'echo shell; exit 3')
         check('sh -c', code == 3 and out == 'shell\n', out + err)
+
+        # fork, exec, pipes, redirection, wait, a file in the overlay
+        code, out, err = run('/bin/sh', '-c',
+                             'echo "b a c" | tr " " "\\n" | sort > /tmp/sorted; cat /tmp/sorted; '
+                             'rm /tmp/sorted; test -e /tmp/sorted || echo gone')
+        check('sh pipeline', code == 0 and out == 'a\nb\nc\ngone\n', out + err)
+
+        # a deleted system file stays deleted (whiteouts persist), and can come back
+        code, out, err = run('/bin/rm', '/usr/share/dict/README')
+        code2, out2, err2 = run('/bin/ls', '/usr/share/dict')
+        check('whiteout', code == 0 and 'README' not in out2.split() and 'words' in out2.split(), out2 + err2)
+        code, out, err = run('/bin/sh', '-c', 'echo back > /usr/share/dict/README; cat /usr/share/dict/README')
+        check('recreate after delete', code == 0 and out == 'back\n', out + err)
     return 1 if failures else 0
 
 
