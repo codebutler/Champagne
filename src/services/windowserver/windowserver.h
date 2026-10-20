@@ -84,6 +84,13 @@ struct Window {
     Shmem *info = nullptr, *lock = nullptr, *backing = nullptr, *guard = nullptr, *pixels = nullptr, *alpha = nullptr;
     uint32_t rowbytes = 0, alpha_rowbytes = 0;
     bool has_alpha = false;
+    // Where the window is opaque (window-local). Elsewhere (a titled window's
+    // rounded corners, shaped windows) the backing's premultiplied alpha counts.
+    std::vector<Rect> opaque;
+    float opacity = 1;                  // window-level alpha (SetWindowListAlpha)
+    // SetWindowShadowParameters: the server draws the shadow (0: none)
+    float shadow_std = 0, shadow_density = 0;
+    int shadow_dx = 0, shadow_dy = 0;
     int flushes = 0;
     uint32_t seed = 0;
     int64_t z = 0;
@@ -116,7 +123,10 @@ public:
     const std::map<uint32_t, std::unique_ptr<Window>>& windows() const { return windows_; }
     void add_sink(Sink* s) { sinks_.push_back(s); }
 
-    // The window as opaque xRGB rows (alpha windows over a light backdrop).
+    // The window as premultiplied ARGB rows: the backing, opaque inside the
+    // window's opaque shape.
+    std::vector<uint8_t> frame_argb(const Window& w) const;
+    // The same over a light backdrop, as opaque xRGB rows.
     std::vector<uint8_t> frame_xrgb(const Window& w) const;
     // The desktop: every ordered-in window with a backing store, by level, as RGB.
     std::vector<uint8_t> composite_rgb() const;
@@ -144,7 +154,8 @@ private:
     Window* window_arg(const KMsg& m, size_t off = 0);
     kernel::Task* task_of(const KMsg& m);
 
-    std::optional<KMsg> create_window(KMsg& m, uint32_t type, const std::vector<int32_t>& shape, uint32_t options);
+    std::optional<KMsg> create_window(KMsg& m, uint32_t type, const std::vector<int32_t>& shape,
+                                      const std::vector<int32_t>& opaque, uint32_t options);
     void fill_window_info(Window& w, bool bump = true);
     void make_backing(Window& w);
     void set_ordered(Window& w, bool on, bool front = true);

@@ -1,6 +1,7 @@
 #include "services/windowserver/windowserver.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <format>
@@ -103,10 +104,10 @@ uint32_t u32_at(const KMsg& m, size_t off) {
     return off + 4 <= args_size(m) ? load_le32(args(m) + off) : 0;
 }
 
-std::vector<int32_t> ool_ints(const KMsg& m) {
+std::vector<int32_t> ool_ints(const KMsg& m, size_t index = 0) {
     std::vector<int32_t> v;
-    if (m.descs.empty()) return v;
-    const auto& d = m.descs[0].data;
+    if (m.descs.size() <= index) return v;
+    const auto& d = m.descs[index].data;
     for (size_t i = 0; i + 4 <= d.size(); i += 4) v.push_back(int32_t(load_le32(&d[i])));
     return v;
 }
@@ -304,11 +305,12 @@ void WindowServer::post_event(Conn& c, const std::vector<uint8_t>& payload) {
 }
 
 std::optional<KMsg> WindowServer::create_window(KMsg& m, uint32_t type, const std::vector<int32_t>& shape,
-                                                uint32_t options) {
+                                                const std::vector<int32_t>& opaque, uint32_t options) {
     auto w = std::make_unique<Window>();
     w->wid = next_wid_++;
     w->conn = conn_of(m);
     region_bounds(shape, &w->x0, &w->y0, &w->x1, &w->y1);
+    w->opaque = region_rects(opaque);
     w->backing_type = type;
     w->info = new_shmem(kPage);
     w->lock = new_shmem(kPage);
@@ -603,11 +605,12 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
         auto shape = ints_at(m, 8, n);
         size_t o = 8 + 4 * size_t(n);
         uint32_t nop = u32_at(m, o);
+        auto opaque = ints_at(m, o + 4, nop);
         o += 4 + 4 * size_t(nop);
-        return create_window(m, type, shape, u32_at(m, o));
+        return create_window(m, type, shape, opaque, u32_at(m, o));
     }
     case 29587:                                     // CreateWindow(OOL shape, OOL opaque; type, nShape, nOpaque, options)
-        return create_window(m, u32_at(m, 0), ool_ints(m), u32_at(m, 12));
+        return create_window(m, u32_at(m, 0), ool_ints(m), ool_ints(m, 1), u32_at(m, 12));
     case 29282: {                                   // GetWindowInfo(wid) -> infoRef, lockRef
         Window* w = window_arg(m);
         if (!w) return mig_reply(m, kCGErrorFailure);
@@ -641,13 +644,30 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
         return ok(m);
     }
     case 29261:                                     // SetWindowShapeInline(wid, a2, n, ints)
-    case 29544:                                     // ShapeWindowInline(wid, a2, n, ints, ...)
         reshape(window_arg(m), ints_at(m, 12, u32_at(m, 8)));
         return ok(m);
+    case 29544: {                                   // ShapeWindowInline(wid, a2, n, ints[n], len1, off2, len2, off3, len3, off4, len4)
+        // four regions packed in ints: the shape at 0, the opaque shape third
+        uint32_t n = std::min<uint32_t>(u32_at(m, 8), 0x4000);
+        auto all = ints_at(m, 12, n);
+        size_t t = 12 + 4 * size_t(n);
+        uint32_t len1 = u32_at(m, t), off3 = u32_at(m, t + 12), len3 = u32_at(m, t + 16);
+        Window* w = window_arg(m);
+        if (w && size_t(off3) + len3 <= all.size())
+            w->opaque = region_rects({all.begin() + off3, all.begin() + off3 + len3});
+        all.resize(std::min<size_t>(len1, all.size()));
+        reshape(w, all);
+        return ok(m);
+    }
     case 29260:                                     // SetWindowShape(OOL region; wid, a2, n)
-    case 29543:                                     // ShapeWindow(4 OOL regions; ...)
         reshape(window_arg(m), ool_ints(m));
         return ok(m);
+    case 29543: {                                   // ShapeWindow(4 OOL regions; wid, a2, 4 counts)
+        Window* w = window_arg(m);
+        if (w && m.descs.size() >= 3) w->opaque = region_rects(ool_ints(m, 2));
+        reshape(w, ool_ints(m));
+        return ok(m);
+    }
     case 29394: {                                   // SetWindowRegion(OOL region; wid, name, n)
         uint32_t wid = u32_at(m, 0);
         auto [name, _] = mig_string(m, 4);
@@ -756,6 +776,36 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
     case 29244:                                     // ReenableUpdateForConnections(n, cids[n])
         if (updates_disabled_ > 0 && --updates_disabled_ == 0) release_updates();
         return ok(m);
+    case 29230:                                     // SetWindowShadowParameters(wid, float std, float density, dx, dy, flags)
+    case 29562: {                                   // ...WithStretch(the same, then stretch parameters)
+        if (Window* w = window_arg(m)) {
+            auto f = [&](size_t off) {
+                uint32_t bits = u32_at(m, off);
+                float v;
+                std::memcpy(&v, &bits, 4);
+                return std::isfinite(v) ? v : 0.0f;
+            };
+            w->shadow_std = std::clamp(f(4), 0.0f, 100.0f);
+            w->shadow_density = std::clamp(f(8), 0.0f, 1.0f);
+            w->shadow_dx = std::clamp(int32_t(u32_at(m, 12)), -100, 100);
+            w->shadow_dy = std::clamp(int32_t(u32_at(m, 16)), -100, 100);
+            notify(*w, kMoved);
+        }
+        return ok(m);
+    }
+    case 29247: {                                   // SetWindowListAlpha(n, wids[n], float alpha, float duration)
+        uint32_t n = std::min<uint32_t>(u32_at(m, 0), 0x400);
+        uint32_t bits = u32_at(m, 4 + 4 * size_t(n));
+        float alpha;
+        std::memcpy(&alpha, &bits, 4);
+        for (int32_t wid : ints_at(m, 4, n)) {
+            auto it = windows_.find(uint32_t(wid));
+            if (it == windows_.end()) continue;
+            it->second->opacity = std::clamp(alpha, 0.0f, 1.0f);
+            notify(*it->second, kMoved);
+        }
+        return ok(m);
+    }
     case 29279:                                     // FlushRegionInline(wid, n, ints): simpleroutine
     case 29280:                                     // FlushRegion(OOL region; wid, n): simpleroutine
         flush(window_arg(m));
@@ -769,18 +819,29 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
 
 constexpr int kBackdrop = 0xEC;
 
-std::vector<uint8_t> WindowServer::frame_xrgb(const Window& w) const {
-    size_t height = size_t(std::max(w.height(), 1)), width = size_t(std::max(w.width(), 1));
+std::vector<uint8_t> WindowServer::frame_argb(const Window& w) const {
+    const int width = std::max(w.width(), 1), height = std::max(w.height(), 1);
     const uint8_t* src = w.pixels->data();
-    std::vector<uint8_t> out(src, src + size_t(w.rowbytes) * height);
-    if (!w.has_alpha) return out;
-    for (size_t y = 0; y < height; y++) {
-        uint8_t* row = out.data() + y * w.rowbytes;
-        for (size_t x = 0; x < width; x++) {
-            uint8_t a = row[4 * x];
-            if (a == 255) continue;
-            int inv = 255 - a;
-            for (int c = 1; c < 4; c++) row[4 * x + size_t(c)] = uint8_t(std::min(255, row[4 * x + size_t(c)] + kBackdrop * inv / 255));
+    std::vector<uint8_t> out(src, src + size_t(w.rowbytes) * size_t(height));
+    for (const Rect& r : w.opaque) {
+        int xa = std::max(r.x0, 0), xb = std::min(r.x1, width);
+        for (int y = std::max(r.y0, 0); y < std::min(r.y1, height); y++)
+            for (int x = xa; x < xb; x++) out[size_t(y) * w.rowbytes + 4 * size_t(x)] = 0xFF;
+    }
+    return out;
+}
+
+std::vector<uint8_t> WindowServer::frame_xrgb(const Window& w) const {
+    const int width = std::max(w.width(), 1), height = std::max(w.height(), 1);
+    std::vector<uint8_t> out = frame_argb(w);
+    for (int y = 0; y < height; y++) {
+        uint8_t* row = out.data() + size_t(y) * w.rowbytes;
+        for (int x = 0; x < width; x++) {
+            uint8_t* p = row + 4 * size_t(x);
+            if (p[0] == 255) continue;
+            int inv = 255 - p[0];
+            for (int c = 1; c < 4; c++) p[c] = uint8_t(std::min(255, p[c] + kBackdrop * inv / 255));
+            p[0] = 255;
         }
     }
     return out;
@@ -795,7 +856,7 @@ std::vector<uint8_t> WindowServer::composite_rgb() const {
         if (w->ordered && w->pixels) wins.push_back(w.get());
     std::sort(wins.begin(), wins.end(), [](auto* a, auto* b) { return std::tie(a->level, a->z) < std::tie(b->level, b->z); });
     for (const Window* w : wins) {
-        auto px = frame_xrgb(*w);
+        auto px = frame_argb(*w);
         int width = std::max(w->width(), 1), height = std::max(w->height(), 1);
         for (int y = 0; y < height; y++) {
             int sy = w->y0 + y;
@@ -804,9 +865,8 @@ std::vector<uint8_t> WindowServer::composite_rgb() const {
             for (int sx = xa; sx < xb; sx++) {
                 const uint8_t* p = &px[size_t(y) * w->rowbytes + 4 * size_t(sx - w->x0)];
                 uint8_t* d = &screen[(size_t(sy) * kDisplayWidth + size_t(sx)) * 3];
-                d[0] = p[1];
-                d[1] = p[2];
-                d[2] = p[3];
+                int inv = 255 - p[0];          // premultiplied over what is below
+                for (int c = 0; c < 3; c++) d[c] = uint8_t(std::min(255, p[c + 1] + d[c] * inv / 255));
             }
         }
     }

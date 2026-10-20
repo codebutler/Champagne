@@ -150,10 +150,16 @@ struct WindowUpdate {
     int x = 0, y = 0, width = 0, height = 0;    // guest display coordinates, top-left origin
     int level = 0;
     bool visible = false;
-    bool has_frame = false;                     // a new frame: xRGB bytes, `rowbytes` per row
+    bool has_frame = false;                     // a new frame: big-endian ARGB words, `rowbytes` per row
     std::vector<uint8_t> frame;
     uint32_t rowbytes = 0;
     int frame_width = 0, frame_height = 0;      // the frame's own size (the window may differ)
+    bool frame_alpha = false;                   // the first byte of each pixel is (premultiplied) alpha
+    float alpha = 1;                            // the whole window's alpha
+    // The shadow the guest asked for: Gaussian standard deviation and density
+    // (0: none), offset in guest pixels (y down).
+    float shadow_std = 0, shadow_density = 0;
+    int shadow_dx = 0, shadow_dy = 0;
     int restack = 0;                            // 1: to the front, -1: to the back
 };
 

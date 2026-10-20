@@ -34,6 +34,11 @@ host::WindowUpdate HostSink::geometry(const Window& w) const {
     u.height = w.height();
     u.level = w.level;
     u.visible = w.ordered;
+    u.alpha = w.opacity;
+    u.shadow_std = w.shadow_std;
+    u.shadow_density = w.shadow_density;
+    u.shadow_dx = w.shadow_dx;
+    u.shadow_dy = w.shadow_dy;
     return u;
 }
 
@@ -42,7 +47,10 @@ void HostSink::send(const Window& w, bool with_frame, int restack) {
     u.restack = restack;
     if (with_frame && w.pixels && w.width() > 1 && w.height() > 1) {
         u.has_frame = true;
-        u.frame = ws_.frame_xrgb(w);
+        // the host composites, with the window's alpha (rounded corners,
+        // shaped windows such as the Help menu's arrow)
+        u.frame = ws_.frame_argb(w);
+        u.frame_alpha = true;
         u.rowbytes = w.rowbytes;
         u.frame_width = w.width();
         u.frame_height = w.height();

@@ -8,8 +8,11 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
   shell pipelines (`fork`, `execve`, pipes, redirection, `wait4`).
 * TextEdit 10.6.7: coreservicesd, fontd and FontWorker start on demand; the
   document window is on screen after about 5 s; scripted typing produces a
-  screenshot identical to the prototype's reference.
-* Live host windows (`--window`) with mouse and keyboard input.
+  screenshot identical to the reference (the prototype's, with window alpha
+  composited since: translucent menu bar, rounded corners).
+* Live host windows (`--window`) with mouse and keyboard input. Windows keep
+  their alpha (rounded corners, translucent menus, shaped windows) and the
+  shadow the guest asks for; only the guest moves them.
 
 ## Other applications
 

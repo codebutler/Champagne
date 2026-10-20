@@ -454,7 +454,7 @@ All are answered with a 36-byte RetCode 0 reply unless noted.
 | 29260 | SetWindowShape | OOL region @28 (16 bytes), NDR @44, 52 wid, 56 a2 (int), 60 nInts |
 | 29261 | SetWindowShapeInline | 32 wid, 36 a2, 40 nInts, 44.. ints |
 | **29543** | ShapeWindow | 4 OOL regions @28/44/60/76, NDR @92, 100 wid, 104 a2, 108/112/116/120 counts (was 29540) |
-| **29544** | ShapeWindowInline | 32 wid, 36 a2, 40 n, 44 ints… then the other region counts and data (was 29541) |
+| **29544** | ShapeWindowInline | 32 wid, 36 a2, 40 n, 44 ints[n] (four regions packed), then `len1, off2, len2, off3, len3, off4, len4` in ints: the shape at 0, the **opaque shape** third (was 29541); see §11 |
 | 29263 | CreateWindowAlphaPlane | 32 wid. Set info +0x12, then the backing gets an alpha plane. |
 | 29415 | OrderFrontConditionally | 32 psn.hi, 36 psn.lo, **40 wid**, 44 / 48 high / low halves of the 64-bit third argument (still "window is the third word") |
 | 29394 | SetWindowRegion | OOL region @28, NDR @44, **52 wid**, 56 string `{off, cnt}` + bytes (name), then nInts |
@@ -518,7 +518,8 @@ The **guard** (window.backing.RW, 0x14 bytes) is unchanged: +0 guard count (the 
 Any other depth fails the context creation.
 
 **With an alpha plane** (info +0x12 = 1), drawing is premultiplied ARGB in the same word order, so the
-alpha byte is memory byte 3 for 0x1004. [I]
+alpha byte is memory byte 3 for 0x1004. [I] In practice AppKit draws premultiplied ARGB into every
+window, with or without an alpha plane; the opaque shape decides where the server uses it (§11). [V]
 
 ### 5.4 Lock path, verified (`win/t_lock.py` runs the real `__CGSLockWindow` / `__CGSUnlockWindow`)
 
@@ -770,3 +771,31 @@ Champagne uses one second. During the first resize AppKit also sends
 `CreateWindowAlphaPlane` 29263, which gives the window a new backing: that
 backing must keep the old pixels, because AppKit redraws only what it
 believes changed. [V, TextEdit]
+
+**Window alpha and the opaque shape.** AppKit draws premultiplied ARGB into
+every backing store (the alpha byte is real even before
+`CreateWindowAlphaPlane`: Font Book's title-bar corner pixel is `302a2a2a`).
+The server uses that alpha outside the window's **opaque shape** and treats
+the opaque shape as opaque. A titled window's opaque shape is its rectangle
+minus 4×4 corners (only the top two for TextEdit, all four for textured
+windows like Font Book's), so the rounded corners are transparent; menus,
+the menu bar and the Help menu's guide arrow have an empty opaque shape, so
+their alpha counts everywhere (the menu bar is translucent). The opaque shape
+comes with `CreateWindow` (window-local) and is replaced by `ShapeWindow`
+29543 (third OOL region) or `ShapeWindowInline` 29544 (region 3 of the packed
+ints). Showing the corners opaque gives a dark wedge in each. [V, Font Book,
+TextEdit]
+
+**Shadows are the server's.** The client describes each window's shadow;
+the server draws it from the window's shape:
+
+| routine | arguments after NDR |
+|---|---|
+| SetWindowShadowParameters 29230 | `wid, f32 std, f32 density, i32 dx, i32 dy, flags` |
+| SetWindowShadowParametersWithStretch 29562 | the same, then three stretch values |
+| SetWindowListAlpha 29247 | `n, wids[n], f32 alpha, f32 duration` |
+
+Seen with Font Book: the key document window 20 / 0.49 / (0, 15), menus
+10 / 0.44 / (0, 10), and 0 for the menu bar and the guide arrow (no
+shadow). `dy` is downward (top-left origin). [V]
+
