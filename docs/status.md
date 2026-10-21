@@ -1,6 +1,7 @@
 # Status and known gaps
 
-As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
+As of 2026-10-21, with the Unicorn backend: on an Apple Silicon Mac, and on
+Windows (see [Windows](#windows)).
 
 ## Works
 
@@ -12,7 +13,10 @@ As of 2026-10-20, on an Apple Silicon Mac with the Unicorn backend.
   composited since: translucent menu bar, rounded corners).
 * Several applications at once, launched the way 10.6 does it: from the
   Finder, with `open`, or from a shell (test `gui_multitask`). Clicking a
-  window switches applications; quitting one brings the next forward.
+  window switches applications; quitting one brings the next forward. As of
+  2026-10-21 the test's Finder case fails, on macOS too (`d6ac98f` already
+  failed it): the scripted double click in Applications never spawns
+  Calculator.
 * Live host windows (`--window`) with mouse and keyboard input. Windows keep
   their alpha (rounded corners, translucent menus, shaped windows) and the
   shadow the guest asks for; only the guest moves them. The guest desktop is

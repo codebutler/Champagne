@@ -22,14 +22,14 @@ TextEdit 10.6.7, typing, under Champagne on an Apple Silicon Mac:
 | M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | done: daemons start on demand; file ids, volfs, ownership and xattrs come from Champagne's own store |
 | M4 | WindowServer, PNG output | done: the TextEdit screenshot matches the reference pixel for pixel |
 | M5 | Live windows and input on macOS; performance | done: live windows; document window in about 3.5 s (target ≤ 6 s) |
-| later | Windows host | done: command-line programs and live windows, from a root image |
+| M6 | Windows host, root images | done: command-line programs and live windows; the 10.6 system served from a root image |
 | later | Native backend (Linux first), HLE overrides | the `hle` layer exists with one override; the rest not started |
 
 See [docs/status.md](docs/status.md) for what is missing.
 
 ## Building
 
-Needs CMake ≥ 3.24, Ninja and a C++20 compiler (Apple clang on macOS).
+Needs CMake >= 3.24, Ninja and a C++20 compiler (Apple clang on macOS).
 Unicorn is a pinned submodule and is built with the project.
 
 ```bash
@@ -41,10 +41,11 @@ ninja -C build
 ### Windows
 
 Needs Visual Studio with the C++ workload (tested with Visual Studio 2026,
-MSVC 19.51; its bundled CMake and Ninja work). From an "x64 Native Tools"
-prompt:
+MSVC 19.51; its bundled CMake and Ninja work) and git. From an "x64 Native
+Tools" prompt:
 
 ```bat
+git submodule update --init
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 ninja -C build
 ```
@@ -69,7 +70,14 @@ Windows, whose file system can't hold the 10.6 names, symlinks and modes
 build/launcher/champagne --pack-root ~/snowleopard-root ~/snowleopard.rootimg
 ```
 
-Copy the image to the Windows machine and pass it as `--root`.
+Copy the image to the Windows machine and pass it as `--root`. Run
+Champagne from the Windows desktop (a terminal there): programs started over
+ssh run in Windows' non-interactive session, where windows don't show and
+everything is about 3.5 times slower.
+
+```bat
+build\launcher\champagne.exe --root C:/Users/me/snowleopard.rootimg --window /Applications/TextEdit.app/Contents/MacOS/TextEdit
+```
 
 ## Running
 
@@ -113,7 +121,11 @@ build/launcher/champagne --root ~/snowleopard-root --window /usr/bin/open /Syste
 CHAMPAGNE_ROOT=~/snowleopard-root ctest --test-dir build --output-on-failure
 ```
 
-`unit` (Mach-O, Blowfish, plists, VM, metadata store, CPU backend),
+`CHAMPAGNE_ROOT` may be a root image too. Without Python (as on a stock
+Windows), only `unit` is registered.
+
+`unit` (Mach-O, Blowfish, plists, VM, metadata store, root images, the host
+file layer, CPU backend),
 `layers` (the include rules), `guest` (golden command-line runs),
 `gui_textedit` (TextEdit typing, compared with the reference screenshot) and
 `gui_apps` (Stickies, Font Book, Dictionary and Calculator reach their windows). The

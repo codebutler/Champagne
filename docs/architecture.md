@@ -32,7 +32,7 @@ Headers live next to their sources and are included from `src/`
 | `src/core/abi` | guest structures with fixed-width fields (`stat64`, `kevent64_s`, Mach headers, thread state); Darwin constants carry a `k` prefix so host macros (`ENOENT`, `O_CREAT`) can't shadow them |
 | `src/core/util` | little-endian readers/writers, property lists |
 | `src/core/guest_ptr.h` | `GuestMemory`: guest address → host pointer, copy helpers, `GuestFault` |
-| `src/host` | memory, shared memory, clocks, files (Darwin errnos), fd polling, PNG, `Display` |
+| `src/host` | memory, shared memory, clocks, files (Darwin errnos), fd polling, PNG, `Display`: `posix/` (macOS and Linux), `macos/` (Cocoa display), `windows/` (Win32: files with POSIX names, symlinks and in-process pipes; layered-window display), `none/` (no display) |
 | `src/cpu` | `Cpu` (one per address space), `ThreadState` (Darwin `x86_thread_state64` + float state), the Unicorn backend |
 | `src/kernel/sched` | the scheduler, wait queues, continuations |
 | `src/kernel/vm` | address spaces, regions, memory objects |
@@ -153,8 +153,9 @@ Multi-threaded emulation is hard with Unicorn (atomics across instances
 aren't guaranteed atomic), so real parallelism is expected with a native
 backend.
 
-With `--window` the host UI owns the main thread (Cocoa needs it) and the
-kernel loop runs on a second thread. The compositor hands frames to the UI
+With `--window` the host UI owns the main thread (Cocoa's run loop on
+macOS, the message loop on Windows) and the kernel loop runs on a second
+thread. The compositor hands frames to the UI
 under a mutex; host input is queued and run on the kernel thread.
 
 ## Toward native execution
