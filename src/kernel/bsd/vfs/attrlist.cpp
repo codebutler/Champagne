@@ -80,15 +80,14 @@ struct Packer {
 
 // An attribute from the metadata store, else from the host file (attributes
 // the 10.6 files came with).
-std::vector<uint8_t> xattr(Sys& s, const std::string& g, const std::string& h, const char* name) {
-    if (auto v = s.k.vfs().meta().xattr(g, name)) return *v;
+std::vector<uint8_t> xattr(Sys& s, const std::string& g, const char* name) {
     std::vector<uint8_t> v;
-    if (host::fs::getxattr(h, name, &v) < 0) v.clear();
+    if (s.k.vfs().getxattr(g, name, &v) < 0) v.clear();
     return v;
 }
 
-std::vector<uint8_t> finder_info(Sys& s, const std::string& g, const std::string& h) {
-    std::vector<uint8_t> fi = xattr(s, g, h, "com.apple.FinderInfo");
+std::vector<uint8_t> finder_info(Sys& s, const std::string& g) {
+    std::vector<uint8_t> fi = xattr(s, g, "com.apple.FinderInfo");
     fi.resize(32);
     return fi;
 }
@@ -98,8 +97,8 @@ uint64_t parent_id(Sys& s, const std::string& g) {
     return s.k.vfs().file_id(dirname(g));
 }
 
-// The attribute data for guest path g (host path h), without the length word.
-std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const std::string& h, const attrlist& al,
+// The attribute data for guest path g, without the length word.
+std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const attrlist& al,
                                 const std::string* name_override = nullptr) {
     host::FileStat st;
     if (int r = s.k.vfs().stat(g, &st); r < 0) throw Errno{-r};
@@ -138,7 +137,7 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const std::string&
         {0x800, [&] { P.ts(st.ctime_ns); }},                    // CHGTIME
         {0x1000, [&] { P.ts(st.atime_ns); }},                   // ACCTIME
         {0x2000, [&] { P.ts(0); }},                             // BKUPTIME
-        {0x4000, [&] { P.add(finder_info(s, g, h)); }},         // FNDRINFO
+        {0x4000, [&] { P.add(finder_info(s, g)); }},         // FNDRINFO
         {0x8000, [&] { P.u32(st.uid); }},                       // OWNERID
         {0x10000, [&] { P.u32(st.gid); }},                      // GRPID
         {0x20000, [&] { P.u32(st.mode); }},                     // ACCESSMASK
@@ -187,7 +186,7 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const std::string&
         if (dirm & 0x4) P.u32(0);                               // MOUNTSTATUS
     }
     if (!is_dir && filem) {
-        uint64_t rsrc = xattr(s, g, h, "com.apple.ResourceFork").size();
+        uint64_t rsrc = xattr(s, g, "com.apple.ResourceFork").size();
         uint64_t alloc = (uint64_t(st.size) + 4095) & ~4095ull;
         uint64_t ralloc = (rsrc + 4095) & ~4095ull;
         const std::pair<uint32_t, std::function<void()>> f[] = {
@@ -213,10 +212,10 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const std::string&
     return P.finish();
 }
 
-int64_t write_attrs(Sys& s, const std::string& g, const std::string& h, uint64_t alist, uint64_t buf,
+int64_t write_attrs(Sys& s, const std::string& g, uint64_t alist, uint64_t buf,
                     uint64_t size, uint32_t options) {
     auto al = s.mem.load<attrlist>(alist);
-    auto data = pack_attrs(s, g, h, al);
+    auto data = pack_attrs(s, g, al);
     CHP_LOG(Attr, "getattrlist {} masks={:#x},{:#x},{:#x},{:#x} -> {} bytes (buf {})", g, al.commonattr,
             al.volattr, al.dirattr, al.fileattr, data.size() + 4, size);
     Writer full;
@@ -229,12 +228,14 @@ int64_t write_attrs(Sys& s, const std::string& g, const std::string& h, uint64_t
 int64_t sys_getattrlist(Sys& s) {
     uint32_t options = s.uarg(4);
     std::string g = s.resolve(s.path(s.a[0]), !(options & 1));     // FSOPT_NOFOLLOW
-    return write_attrs(s, g, s.existing(g), s.a[1], s.a[2], s.a[3], options);
+    s.existing(g);
+    return write_attrs(s, g, s.a[1], s.a[2], s.a[3], options);
 }
 
 int64_t sys_fgetattrlist(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
-    return write_attrs(s, f->path, s.existing(f->path), s.a[1], s.a[2], s.a[3], s.uarg(4));
+    s.existing(f->path);
+    return write_attrs(s, f->path, s.a[1], s.a[2], s.a[3], s.uarg(4));
 }
 
 // getdirentriesattr(fd, alist, buf, size, count*, basep*, newstate*, options)
@@ -252,12 +253,11 @@ int64_t sys_getdirentriesattr(Sys& s) {
     uint64_t i = f->pos;
     while (i < names.size() && n < maxcount) {
         std::string g = join(f->path, names[i]);
-        auto h = s.k.vfs().existing(g);
-        if (!h) {
+        if (!s.k.vfs().exists(g)) {
             i++;
             continue;
         }
-        auto rec = pack_attrs(s, g, *h, al, &names[i]);
+        auto rec = pack_attrs(s, g, al, &names[i]);
         if (out.size() + rec.size() + 4 > size) break;
         out.u32(uint32_t(rec.size() + 4)).bytes(rec);
         n++;

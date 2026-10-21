@@ -18,6 +18,8 @@ std::vector<Case>& registry();
 void fail(const char* file, int line, const std::string& msg);
 // The Snow Leopard root (CHAMPAGNE_ROOT), or empty: tests that need it skip.
 std::string guest_root();
+// Reads guest path g from the root (a directory or a root image); -errno.
+int read_root_file(const std::string& root, const std::string& g, std::vector<uint8_t>* data);
 struct Skip {};
 
 struct Register {

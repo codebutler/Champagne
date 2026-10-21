@@ -41,6 +41,7 @@ Headers live next to their sources and are included from `src/`
 | `src/kernel/exec` | mapping the executable and dyld, the initial stack |
 | `src/kernel/mach` | ports, name spaces, `mach_msg`, traps, semaphores, kernel MIG servers |
 | `src/kernel/bsd` | system calls: processes, files, memory, threads, kqueue, sockets, sysctl, the VFS |
+| `src/kernel/bsd/vfs` | the guest namespace: the overlay (a host directory) above the 10.6 system (a host directory or a root image, [decision 0008](decisions/0008-root-image.md)), symlink resolution, whiteouts, the metadata store |
 | `src/services` | launchd's bootstrap, securityd, ASL, IOKit (the master port and a small registry), the WindowServer and its compositor |
 | `src/gen` | generated tables (syscalls, CGS routines, commpage, Blowfish); see `tools/codegen` |
 

@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "core/log.h"
+#include "kernel/bsd/vfs/vfs.h"
 #include "kernel/kernel.h"
 #include "kernel/thread.h"
 
@@ -42,7 +43,7 @@ uint64_t Task::alloc(uint64_t size, int prot) {
 }
 
 namespace {
-const std::vector<macho::Symbol>& image_symbols(const LoadedImage& img);
+const std::vector<macho::Symbol>& image_symbols(bsd::Vfs& vfs, const LoadedImage& img);
 }
 
 void Task::add_image(LoadedImage img) {
@@ -66,7 +67,7 @@ void Task::add_image(LoadedImage img) {
         if (!item.empty()) wanted[item.substr(0, plus)].push_back(off);
         pos = e + 1;
     }
-    for (auto& sym : image_symbols(li)) {
+    for (auto& sym : image_symbols(k_.vfs(), li)) {
         auto w = wanted.find(sym.name);
         if (w == wanted.end()) continue;
         for (uint64_t off : w->second) {
@@ -90,11 +91,11 @@ void Task::add_image(LoadedImage img) {
 
 namespace {
 
-const std::vector<macho::Symbol>& image_symbols(const LoadedImage& img) {
+const std::vector<macho::Symbol>& image_symbols(bsd::Vfs& vfs, const LoadedImage& img) {
     if (!img.symbols) {
         std::vector<macho::Symbol> syms;
         std::vector<uint8_t> data;
-        if (host::fs::read_file(img.host_path, &data) == 0 && img.file_offset < data.size()) {
+        if (vfs.read_file(img.guest_path, &data) == 0 && img.file_offset < data.size()) {
             try {
                 macho::Image mo(std::span(data).subspan(img.file_offset));
                 syms = mo.symbols();
@@ -113,7 +114,7 @@ std::string Task::symbolicate(uint64_t addr) const {
     for (const auto& img : images_) {
         if (addr < img.lo || addr >= img.hi) continue;
         std::string shortname = img.guest_path.substr(img.guest_path.find_last_of('/') + 1);
-        const auto& syms = image_symbols(img);
+        const auto& syms = image_symbols(k_.vfs(), img);
         uint64_t unslid = addr - img.slide;
         auto it = std::upper_bound(syms.begin(), syms.end(), unslid,
                                    [](uint64_t v, const macho::Symbol& s) { return v < s.value; });
@@ -131,14 +132,14 @@ std::optional<uint64_t> Task::lookup_symbol(const std::string& suffix, const std
         if (img.guest_path.size() < suffix.size() ||
             img.guest_path.compare(img.guest_path.size() - suffix.size(), suffix.size(), suffix) != 0)
             continue;
-        for (auto& s : image_symbols(img))
+        for (auto& s : image_symbols(k_.vfs(), img))
             if (s.name == name) return s.value + img.slide;
     }
     return std::nullopt;
 }
 
 std::optional<uint64_t> Task::symbol_address(const LoadedImage& img, const std::string& name) const {
-    for (auto& s : image_symbols(img))
+    for (auto& s : image_symbols(k_.vfs(), img))
         if (s.name == name) return s.value + img.slide;
     return std::nullopt;
 }

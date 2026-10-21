@@ -1,6 +1,7 @@
 // champagne: run a Mac OS X 10.6 x86-64 program.
 //
 //   champagne --root ROOT [--overlay DIR] [--uid N] [--screenshot PNG] [--window] PROGRAM [ARGS...]
+//   champagne --pack-root DIR IMAGE
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -10,6 +11,8 @@
 
 #include "hle/hle.h"
 #include "host/host.h"
+#include "kernel/bsd/vfs/image/root_image.h"
+#include "kernel/bsd/vfs/vfs.h"
 #include "kernel/kernel.h"
 #include "services/services.h"
 
@@ -21,12 +24,14 @@ void usage() {
     std::fprintf(stderr,
                  "usage: champagne --root ROOT [--overlay DIR] [--uid N] [--idle-exit S] [--watchdog S]\n"
                  "                 [--screenshot PNG] [--window] PROGRAM [ARGS...]\n"
+                 "       champagne --pack-root DIR IMAGE\n"
                  "\n"
-                 "  --root ROOT       the Mac OS X 10.6 system (read-only)\n"
+                 "  --root ROOT       the Mac OS X 10.6 system (read-only): a directory or a root image\n"
                  "  --overlay DIR     writable layer above it (default ~/.champagne/overlay)\n"
                  "  --uid N           the user to run as (default 501; 0 for root)\n"
                  "  --idle-exit S     exit after S seconds under 5%% CPU\n"
                  "  --watchdog S      dump every thread and exit after S seconds\n"
+                 "  --pack-root DIR IMAGE   pack an extracted 10.6 system into a root image\n"
                  "\n"
                  "environment: CHAMPAGNE_LOG=cat,... (sys msg mig asl boot task thread ws wsall file vm attr\n"
                  "             sock sysctl securityd sched cpu mach all), CHAMPAGNE_TRACE=1,\n"
@@ -35,13 +40,14 @@ void usage() {
 
 // Gives the guest the host's time zone, and a login user: passwd/group
 // entries and a home folder.
-void prepare_overlay(const std::string& root, const std::string& overlay, uint32_t uid, const std::string& user,
-                     const std::string& home) {
+void prepare_overlay(kernel::bsd::Vfs& vfs, uint32_t uid, const std::string& user, const std::string& home) {
+    const std::string& overlay = vfs.overlay();
     std::string tz = host::timezone_name();
     std::string localtime = overlay + "/private/etc/localtime";
-    if (!tz.empty() && !host::fs::exists(localtime) && host::fs::exists(root + "/usr/share/zoneinfo/" + tz)) {
+    if (!tz.empty() && !host::fs::exists(localtime) && vfs.exists("/usr/share/zoneinfo/" + tz)) {
         host::fs::mkdirs(overlay + "/private/etc");
         host::fs::symlink("/usr/share/zoneinfo/" + tz, localtime);
+        vfs.overlay_changed();
     }
     if (!uid) return;
     struct File {
@@ -57,7 +63,7 @@ void prepare_overlay(const std::string& root, const std::string& overlay, uint32
         std::string dst = overlay + "/private/etc/" + f.name;
         if (host::fs::exists(dst)) continue;
         std::vector<uint8_t> data;
-        if (host::fs::read_file(root + "/private/etc/" + f.name, &data) < 0) continue;
+        if (vfs.read_file(std::string("/private/etc/") + f.name, &data) < 0) continue;
         std::string text(data.begin(), data.end());
         if (f.line.empty()) {
             auto pos = text.find("\nstaff:*:20:root\n");
@@ -69,6 +75,21 @@ void prepare_overlay(const std::string& root, const std::string& overlay, uint32
         host::fs::write_file(dst, std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
     }
     for (const char* d : {"Library/Preferences", "Documents", "Desktop"}) host::fs::mkdirs(overlay + home + "/" + d);
+    vfs.overlay_changed();
+}
+
+int pack_root(const std::string& src, const std::string& out) {
+    std::string error;
+    uint64_t t0 = host::monotonic_ns();
+    int r = kernel::bsd::write_root_image(src, out, &error, [](const std::string& line) {
+        std::fprintf(stderr, "[pack] %s\n", line.c_str());
+    });
+    if (r < 0) {
+        std::fprintf(stderr, "champagne: %s\n", error.c_str());
+        return 1;
+    }
+    std::fprintf(stderr, "[pack] done in %.1fs\n", double(host::monotonic_ns() - t0) / 1e9);
+    return 0;
 }
 
 double env_double(const char* name, double def) {
@@ -99,6 +120,10 @@ int main(int argc, char** argv) {
         else if (a == "--watchdog") cfg.watchdog_s = std::atof(value().c_str());
         else if (a == "--screenshot") screenshot = value();
         else if (a == "--window") window = true;
+        else if (a == "--pack-root") {
+            std::string src = value();
+            return pack_root(src, value());
+        }
         else if (a == "-h" || a == "--help") {
             usage();
             return 0;
@@ -133,8 +158,6 @@ int main(int argc, char** argv) {
         "LANG=en_US.UTF-8",
         std::format("__CF_USER_TEXT_ENCODING={:#x}:0:0", cfg.uid),
     };
-    prepare_overlay(cfg.root, cfg.overlay, cfg.uid, cfg.user, cfg.home);
-
     std::unique_ptr<host::Display> display;
     if (window) {
         display = host::create_display();
@@ -147,6 +170,7 @@ int main(int argc, char** argv) {
     auto session = [&]() -> int {
         try {
             kernel::Kernel k(cfg, cpu::create_backend());
+            prepare_overlay(k.vfs(), cfg.uid, cfg.user, cfg.home);
             services::Options so;
             so.screenshot = screenshot;
             so.display = display.get();

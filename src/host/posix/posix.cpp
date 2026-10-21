@@ -484,6 +484,12 @@ std::string getenv(const char* name) {
 
 std::string home_dir() { return getenv("HOME"); }
 
+std::string temp_dir() {
+    std::string t = getenv("TMPDIR");
+    while (t.size() > 1 && t.back() == '/') t.pop_back();
+    return t.empty() ? "/tmp" : t;
+}
+
 std::string timezone_name() {
     std::string tz = getenv("TZ");
     if (!tz.empty() && tz[0] != ':' && tz.find('/') != std::string::npos) return tz;

@@ -2,6 +2,7 @@
 #include <exception>
 
 #include "host/host.h"
+#include "kernel/bsd/vfs/image/root_image.h"
 #include "test.h"
 
 namespace champagne::test {
@@ -21,6 +22,13 @@ void fail(const char* file, int line, const std::string& msg) {
 }
 
 std::string guest_root() { return host::getenv("CHAMPAGNE_ROOT"); }
+
+int read_root_file(const std::string& root, const std::string& g, std::vector<uint8_t>* data) {
+    if (host::fs::is_dir(root)) return host::fs::read_file(root + g, data);
+    std::string error;
+    auto img = kernel::bsd::RootImage::open(root, &error);
+    return img ? img->read_file(g, data) : -2;
+}
 
 }  // namespace champagne::test
 

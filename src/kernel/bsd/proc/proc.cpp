@@ -260,14 +260,11 @@ int64_t sys_fork(Sys& s) {
 // script (whose interpreter is then run with the script as an argument).
 std::string exec_target(Sys& s, const std::string& path, std::vector<std::string>* argv, int depth = 0) {
     std::string g = s.resolve(path);
-    std::string h = s.existing(g);
-    if (host::fs::is_dir(h)) throw Errno{kEACCES};
-    std::vector<uint8_t> head(512);
-    int fd = host::fs::open(h, kO_RDONLY, 0);
-    if (fd < 0) throw Errno{-fd};
-    int64_t n = host::fs::read(fd, head.data(), head.size());
-    host::fs::close(fd);
-    head.resize(size_t(std::max<int64_t>(n, 0)));
+    s.existing(g);
+    if (s.k.vfs().is_dir(g)) throw Errno{kEACCES};
+    std::vector<uint8_t> file;
+    if (int r = s.k.vfs().read_file(g, &file); r < 0) throw Errno{-r};
+    std::vector<uint8_t> head(file.begin(), file.begin() + long(std::min<size_t>(file.size(), 512)));
     if (head.size() > 2 && head[0] == '#' && head[1] == '!') {
         if (depth > 2) throw Errno{kELOOP};
         std::string line(head.begin() + 2, head.end());
@@ -291,8 +288,6 @@ std::string exec_target(Sys& s, const std::string& path, std::vector<std::string
         *argv = std::move(nargv);
         return exec_target(s, interp, argv, depth + 1);
     }
-    std::vector<uint8_t> file;
-    if (host::fs::read_file(h, &file) < 0) throw Errno{kEIO};
     if (!macho::find_x86_64_slice(file)) throw Errno{head.size() >= 4 ? kEBADARCH : kENOEXEC};
     return g;
 }

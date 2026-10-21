@@ -1,9 +1,11 @@
-// The guest file namespace: the 10.6 system (read-only) under a writable
-// overlay directory. Symlinks resolve inside the guest root, so absolute
-// links on the 10.6 volume never escape to the host's /.
+// The guest file namespace: the 10.6 system (read-only: a host directory or
+// a root image) under a writable overlay directory. Symlinks resolve inside
+// the guest root, so absolute links on the 10.6 volume never escape to the
+// host's /.
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -11,6 +13,7 @@
 #include <vector>
 
 #include "host/host.h"
+#include "kernel/bsd/vfs/layer.h"
 #include "kernel/bsd/vfs/meta/meta_store.h"
 
 namespace champagne::kernel::bsd {
@@ -24,21 +27,41 @@ struct VfsUser {
 class Vfs {
 public:
     using User = VfsUser;
+    // `root` is a host directory or a root image; throws std::runtime_error
+    // if it is neither.
     Vfs(std::string root, std::string overlay, User user = {});
+    ~Vfs();
 
-    const std::string& root() const { return root_; }
     const std::string& overlay() const { return overlay_; }
+    bool root_is_image() const { return root_image_; }
 
     // Canonical guest path with every symlink resolved (the last only when
     // `follow`). Relative paths start at `cwd`. Returns -errno on failure.
     int resolve(const std::string& path, const std::string& cwd, bool follow, std::string* out);
-    // Host path of canonical guest path `g` (no resolution of g itself), or nullopt.
-    std::optional<std::string> existing(const std::string& g) const;
+
+    // ---- existing entries (canonical guest paths, a final link not followed) ----
+    // The layer that holds g (the overlay's copy hides the root's), or nullptr.
+    const Layer* layer_of(const std::string& g) const;
+    bool exists(const std::string& g) const;
+    // The layer's own view of g (no guest ownership; see stat).
+    int lstat(const std::string& g, host::FileStat* st) const;
+    bool is_dir(const std::string& g) const;
+    int readlink(const std::string& g, std::string* target) const;
+    int read_file(const std::string& g, std::vector<uint8_t>* data) const;
+    // A read-only view of regular file g.
+    int open(const std::string& g, OpenFile* f) const;
+    // Extended attributes: the metadata store's, else those the file came with.
+    int getxattr(const std::string& g, const std::string& name, std::vector<uint8_t>* value) const;
+    int listxattr(const std::string& g, std::vector<std::string>* names) const;
+
     // Host path to write canonical guest path `g` at: copies the file up into
     // the overlay first if it only exists below.
     std::string for_write(const std::string& g);
     // Host path where a new entry `g` is created (parents made in the overlay).
     std::string for_create(const std::string& g);
+    // Call after creating overlay entries other than through for_write and
+    // for_create.
+    void overlay_changed() { upper_cache_.clear(); }
     // Removes `g` from the overlay and hides the root's copy.
     int remove(const std::string& g, bool dir);
     // Merged directory listing (overlay first), without "." and "..".
@@ -59,13 +82,29 @@ public:
     int rename(const std::string& from, const std::string& to);
     MetaStore& meta() { return meta_; }
 
+    // Host character devices the guest opens by their own names.
     static bool is_host_device(const std::string& g);
     static constexpr const char* kMetaFile = ".champagne-meta";
 
 private:
-    std::string root_, overlay_;
+    // What the overlay has at g, cached: most lookups are for the system,
+    // and every overlay lookup is a host call (slow on Windows, where a
+    // symlink is a file to open). Only the VFS changes which entries the
+    // overlay has and what they are, so the cache is cleared when it does.
+    struct UpperEntry {
+        bool exists = false, link = false;
+        std::string target;
+    };
+    const UpperEntry& upper_entry(const std::string& g) const;
+    bool in_overlay(const std::string& g) const { return g == "/" || upper_entry(g).exists; }
+
+    std::string overlay_;
     User user_;
+    HostLayer upper_;
+    bool root_image_ = false;           // (before root_: open_root sets it)
+    std::unique_ptr<Layer> root_;
     MetaStore meta_;
+    mutable std::unordered_map<std::string, UpperEntry> upper_cache_;
 };
 
 std::string dirname(const std::string& g);

@@ -19,9 +19,9 @@ uint64_t fnv1a(std::span<const uint8_t> d) {
     return h;
 }
 
-std::vector<uint8_t> load(const std::string& path) {
+std::vector<uint8_t> load(const std::string& root, const std::string& g) {
     std::vector<uint8_t> d;
-    if (host::fs::read_file(path, &d) < 0) throw std::runtime_error("cannot read " + path);
+    if (test::read_root_file(root, g, &d) < 0) throw std::runtime_error("cannot read " + g);
     return d;
 }
 
@@ -61,7 +61,7 @@ TEST(blowfish_cbc_roundtrip) {
 
 TEST(macho_textedit_and_dyld) {
     REQUIRE_ROOT();
-    auto te = load(root + "/Applications/TextEdit.app/Contents/MacOS/TextEdit");
+    auto te = load(root, "/Applications/TextEdit.app/Contents/MacOS/TextEdit");
     auto slice = macho::find_x86_64_slice(te);
     CHECK(slice.has_value());
     CHECK_EQ(slice->offset, 0x1000u);
@@ -74,7 +74,7 @@ TEST(macho_textedit_and_dyld) {
     CHECK_EQ(img.segment("__TEXT")->vmsize, 0x1a000ull);
     CHECK_EQ(img.segment("__LINKEDIT")->vmaddr, 0x100021000ull);
 
-    auto dy = load(root + "/usr/lib/dyld");
+    auto dy = load(root, "/usr/lib/dyld");
     auto ds = macho::find_x86_64_slice(dy);
     macho::Image d(std::span(dy).subspan(ds->offset, ds->size));
     CHECK_EQ(d.filetype(), macho::MH_DYLINKER);
@@ -86,7 +86,7 @@ TEST(macho_textedit_and_dyld) {
 
 TEST(protected_fontd) {
     REQUIRE_ROOT();
-    auto f = load(root + "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/"
+    auto f = load(root, "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/"
                          "ATS.framework/Versions/A/Support/fontd");
     auto s = macho::find_x86_64_slice(f);
     macho::Image img(std::span(f).subspan(s->offset, s->size));

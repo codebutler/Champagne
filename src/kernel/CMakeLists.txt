@@ -24,6 +24,8 @@ champagne_layer(kernel SOURCES
     bsd/thread/threads.cpp
     bsd/sysctl/sysctl.cpp
     bsd/vfs/vfs.cpp
+    bsd/vfs/layer.cpp
+    bsd/vfs/image/root_image.cpp
     bsd/vfs/attrlist.cpp
     bsd/vfs/xattr.cpp
     bsd/vfs/meta/meta_store.cpp

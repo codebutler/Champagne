@@ -42,9 +42,7 @@ void register_image(Sys& s, const FileDescription& f, uint64_t addr, uint64_t le
             macho::decrypt_protected_segment(std::span(seg, n));
         }
     }
-    auto host = s.k.vfs().existing(f.path);
-    s.task.add_image(
-        {addr, addr + text->vmsize, addr - text->vmaddr, f.path, host ? *host : "", off, std::nullopt, img->uuid()});
+    s.task.add_image({addr, addr + text->vmsize, addr - text->vmaddr, f.path, off, std::nullopt, img->uuid()});
 }
 
 int64_t sys_mmap(Sys& s) {
@@ -87,7 +85,7 @@ int64_t sys_mmap(Sys& s) {
     }
     uint64_t got = 0;
     while (got < length) {
-        int64_t r = host::fs::pread(f->host_fd, dst + got, length - got, int64_t(off + got));
+        int64_t r = file_pread(*f, dst + got, length - got, int64_t(off + got));
         if (r <= 0) break;
         got += uint64_t(r);
     }

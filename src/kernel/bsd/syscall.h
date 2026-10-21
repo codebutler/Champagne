@@ -42,8 +42,8 @@ public:
     // A path argument (ENOENT if empty), and its canonical guest form.
     std::string path(uint64_t addr) const;
     std::string resolve(const std::string& path, bool follow = true) const;
-    // Host path of an existing guest path, or ENOENT.
-    std::string existing(const std::string& g) const;
+    // ENOENT unless guest path g exists.
+    void existing(const std::string& g) const;
 
     // Second result register (fork-style and pipe-style calls).
     void set_rdx(int64_t v) {

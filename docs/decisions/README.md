@@ -13,3 +13,4 @@ owner's confirmation.
 | [0005](0005-blocking.md) | Blocking with wait queues and continuations | accepted |
 | [0006](0006-errors.md) | Kernel errors as exceptions; prefixed Darwin constants | accepted |
 | [0007](0007-commpage.md) | The commpage as assembly laid out with `.org` | accepted |
+| [0008](0008-root-image.md) | The 10.6 system as a root image (needed on Windows) | provisional |

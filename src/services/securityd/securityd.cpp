@@ -29,7 +29,7 @@ SecurityServer::SecurityServer(kernel::Kernel& k) : Service(k, "securityd") {
     // The notification segment securityd publishes; clients map it read-only
     // and throw if it is missing. Zeros: no producer has written yet.
     std::string g;
-    if (k.vfs().resolve("/var/db/mds/messages/se_SecurityMessages", "/", false, &g) == 0 && !k.vfs().existing(g)) {
+    if (k.vfs().resolve("/var/db/mds/messages/se_SecurityMessages", "/", false, &g) == 0 && !k.vfs().exists(g)) {
         std::vector<uint8_t> zeros(0x8000);
         host::fs::write_file(k.vfs().for_create(g), zeros);
     }

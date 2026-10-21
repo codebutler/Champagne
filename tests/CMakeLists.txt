@@ -1,4 +1,4 @@
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_package(Python3 COMPONENTS Interpreter)
 
 add_executable(champagne_unit_tests
     unit/main.cpp
@@ -6,10 +6,16 @@ add_executable(champagne_unit_tests
     unit/test_plist.cpp
     unit/test_vm.cpp
     unit/test_meta.cpp
+    unit/test_root_image.cpp
     unit/test_cpu.cpp
+    unit/test_host_fs.cpp
 )
 target_link_libraries(champagne_unit_tests PRIVATE champagne_kernel champagne_cpu champagne_host champagne_core)
 add_test(NAME unit COMMAND champagne_unit_tests)
+if(NOT Python3_FOUND)
+    message(STATUS "no Python 3: only the unit tests are registered")
+    return()
+endif()
 add_test(NAME layers COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/check_layers.py ${PROJECT_SOURCE_DIR}/src)
 
 # These need CHAMPAGNE_ROOT in the environment and are skipped without it.

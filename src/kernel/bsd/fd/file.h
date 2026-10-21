@@ -48,9 +48,15 @@ public:
     std::string path;               // guest path, for F_GETPATH and fstat
     uint32_t flags = 0;             // open flags
 
+    // File: a read-only window [base, base + size) of host_fd (root image
+    // files), read at `pos`; size -1: the whole host file, through its offset.
+    int64_t base = 0;
+    int64_t size = -1;
+    bool windowed() const { return size >= 0; }
+
     // Dir
     std::optional<std::vector<DirEntry>> entries;
-    uint64_t pos = 0;
+    uint64_t pos = 0;               // also a window's offset
 
     // Kqueue
     std::map<std::pair<uint64_t, int16_t>, Knote> knotes;
@@ -67,5 +73,9 @@ public:
 };
 
 using FileRef = std::shared_ptr<FileDescription>;
+
+// Reads of a File, windowed or not (-errno on failure).
+int64_t file_read(FileDescription& f, void* buf, size_t n);
+int64_t file_pread(const FileDescription& f, void* buf, size_t n, int64_t off);
 
 }  // namespace champagne::kernel::bsd

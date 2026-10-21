@@ -1,6 +1,13 @@
 #include "cpu/unicorn/unicorn_cpu.h"
 
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4505)     // platform.h's unused static usleep()
+#endif
 #include <unicorn/unicorn.h>
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 #include <cstring>
 #include <format>

@@ -37,17 +37,17 @@ const Table& table() {
         add_kqueue_calls(r);
         add_socket_calls(r);
         add_misc_calls(r);
-        Table t;
+        Table table;
         for (const auto& s : kSyscalls) {
             if (s.num < 0 || s.num >= 512) continue;
-            t.names[size_t(s.num)] = s.name;
-            t.nargs[size_t(s.num)] = s.nargs;
+            table.names[size_t(s.num)] = s.name;
+            table.nargs[size_t(s.num)] = s.nargs;
             std::string base = s.name;
             if (base.size() > 9 && base.ends_with("_nocancel")) base.resize(base.size() - 9);
             auto it = r.find(base);
-            if (it != r.end()) t.handlers[size_t(s.num)] = it->second;
+            if (it != r.end()) table.handlers[size_t(s.num)] = it->second;
         }
-        return t;
+        return table;
     }();
     return t;
 }
@@ -85,10 +85,8 @@ std::string Sys::resolve(const std::string& path, bool follow) const {
     return g;
 }
 
-std::string Sys::existing(const std::string& g) const {
-    auto h = k.vfs().existing(g);
-    if (!h) throw Errno{abi::kENOENT};
-    return *h;
+void Sys::existing(const std::string& g) const {
+    if (!k.vfs().exists(g)) throw Errno{abi::kENOENT};
 }
 
 int64_t Sys::park(Wait w) {

@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <format>
 #include <string>
 
 #include "host/host.h"
@@ -10,11 +11,10 @@ using champagne::kernel::bsd::MetaStore;
 
 namespace {
 std::string temp_file() {
-    char tmpl[] = "/tmp/champagne-meta-XXXXXX";
-    int fd = mkstemp(tmpl);
-    host::fs::close(fd);
-    host::fs::unlink(tmpl);
-    return tmpl;
+    static int n = 0;
+    std::string f = std::format("{}/champagne-meta-{}-{}", host::temp_dir(), host::monotonic_ns(), n++);
+    host::fs::unlink(f);
+    return f;
 }
 }  // namespace
 

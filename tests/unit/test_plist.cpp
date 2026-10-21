@@ -43,7 +43,7 @@ TEST(plist_xml) {
 TEST(plist_binary_launchd) {
     REQUIRE_ROOT();
     std::vector<uint8_t> data;
-    CHECK(host::fs::read_file(root + "/System/Library/LaunchDaemons/com.apple.syslogd.plist", &data) == 0);
+    CHECK(test::read_root_file(root, "/System/Library/LaunchDaemons/com.apple.syslogd.plist", &data) == 0);
     auto v = plist::parse(data);
     CHECK(v.has_value() && v->is_dict());
     CHECK_EQ(*v->get("Label")->string(), std::string("com.apple.syslogd"));

@@ -25,10 +25,8 @@ std::string target(Sys& s, bool by_fd, uint32_t options) {
 }
 
 std::optional<std::vector<uint8_t>> lookup(Sys& s, const std::string& g, const std::string& name) {
-    if (auto v = s.k.vfs().meta().xattr(g, name)) return v;
-    auto h = s.k.vfs().existing(g);
     std::vector<uint8_t> v;
-    if (h && host::fs::getxattr(*h, name, &v) >= 0) return v;
+    if (s.k.vfs().getxattr(g, name, &v) == 0) return v;
     return std::nullopt;
 }
 
@@ -72,13 +70,8 @@ int64_t set(Sys& s, bool by_fd) {
 // listxattr(path, namebuf, size, options)
 int64_t list(Sys& s, bool by_fd) {
     std::string g = target(s, by_fd, s.uarg(3));
-    std::vector<std::string> names = s.k.vfs().meta().xattr_names(g);
-    if (auto h = s.k.vfs().existing(g)) {
-        std::vector<std::string> host_names;
-        host::fs::listxattr(*h, &host_names);
-        for (auto& n : host_names)
-            if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(n);
-    }
+    std::vector<std::string> names;
+    s.k.vfs().listxattr(g, &names);
     std::string out;
     for (auto& n : names) out += n + '\0';
     if (!s.a[1]) return int64_t(out.size());

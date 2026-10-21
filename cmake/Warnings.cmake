@@ -2,7 +2,9 @@ add_library(champagne_options INTERFACE)
 target_compile_definitions(champagne_options INTERFACE ${CHAMPAGNE_HOST_DEFINE})
 target_include_directories(champagne_options INTERFACE ${PROJECT_SOURCE_DIR}/src)
 if(MSVC)
-    target_compile_options(champagne_options INTERFACE /W4 /permissive-)
+    # /wd4100: unused parameters, as -Wno-unused-parameter below
+    target_compile_options(champagne_options INTERFACE /W4 /wd4100 /permissive- /utf-8 /Zc:__cplusplus /bigobj)
+    target_compile_definitions(champagne_options INTERFACE _CRT_SECURE_NO_WARNINGS)
 else()
     target_compile_options(champagne_options INTERFACE
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers

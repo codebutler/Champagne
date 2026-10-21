@@ -104,8 +104,38 @@ match what the emulated CPU reports through `cpuid`.
   generic replies from the generated table. No cursor; surfaces (OpenGL,
   layer-backed views) are not implemented; menus, sheets and server-side
   window dragging are untested on 10.6.
-* **Native backend, Windows and Linux hosts**: not started (see
+* **Windows host**: headless only. Command-line programs and the GUI
+  applications above run from a root image, and `--screenshot` works
+  (PNGs are uncompressed: no zlib); there is no live display (`--window`)
+  yet. Console input is untested, and the Python test drivers need a
+  Python install on the Windows machine.
+* **Native backend, Linux host**: not started (see
   [address-space.md](address-space.md)).
+
+## Windows
+
+Built with MSVC 19.51 (Visual Studio 2026) on an Intel Core i7-1355U laptop,
+with the 10.6.7 system as a root image ([decision 0008](decisions/0008-root-image.md)):
+
+| Test | Result |
+|---|---|
+| unit (with `CHAMPAGNE_ROOT` set to the image) | 21 of 21 pass |
+| guest (driven from a Mac over ssh) | 10 of 10 pass |
+| gui_textedit | 0 pixels differ; document window after 21 s (4.5 s on an M3 Pro) |
+| gui_apps | Stickies, Font Book, Dictionary and Calculator reach their windows |
+
+A CPU-bound shell loop takes twice as long as on the Mac, but GUI start-up
+takes nearly five times as long. Profiles show the time inside Unicorn
+(translated code, `helper_lookup_tb_ptr`, `helper_check_exit_request`, TLB
+refills). Release builds are about 15 % faster than RelWithDebInfo;
+`/Ob3` and link-time code generation made no difference. Still to try:
+Unicorn built with clang-cl, which honours QEMU's `always_inline`
+(under MSVC, `QEMU_ALWAYS_INLINE` is `__declspec(inline)`, not `__forceinline`).
+
+File metadata is not the bottleneck: the VFS caches what the overlay holds
+(presence, file type, link targets) and clears the cache whenever it changes
+the overlay. Without that cache, `ls -l`'s per-entry reads of `/etc/localtime`, `/etc/passwd`
+and `/etc/group` made a listing four times slower than on the Mac.
 
 ## Performance
 

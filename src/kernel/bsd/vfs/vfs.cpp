@@ -1,9 +1,12 @@
 #include "kernel/bsd/vfs/vfs.h"
 
+#include <algorithm>
 #include <deque>
+#include <stdexcept>
 
 #include "core/abi/bsd.h"
 #include "core/abi/errno.h"
+#include "kernel/bsd/vfs/image/root_image.h"
 
 namespace champagne::kernel::bsd {
 
@@ -60,11 +63,29 @@ bool at_or_under(const std::string& p, const std::string& dir) {
 }
 }  // namespace
 
+namespace {
+std::unique_ptr<Layer> open_root(const std::string& root, bool* image) {
+    *image = false;
+    if (host::fs::is_dir(root)) return std::make_unique<HostLayer>(root);
+    std::string error = root + ": no such directory or root image";
+    if (RootImage::is_image(root)) {
+        if (auto img = RootImage::open(root, &error)) {
+            *image = true;
+            return img;
+        }
+    }
+    throw std::runtime_error(error);
+}
+}  // namespace
+
 Vfs::Vfs(std::string root, std::string overlay, User user)
-    : root_(trimmed(std::move(root))),
-      overlay_(trimmed(std::move(overlay))),
+    : overlay_(trimmed(std::move(overlay))),
       user_(std::move(user)),
+      upper_(overlay_),
+      root_(open_root(trimmed(std::move(root)), &root_image_)),
       meta_((host::fs::mkdirs(overlay_), overlay_ + "/" + kMetaFile)) {}
+
+Vfs::~Vfs() = default;
 
 bool Vfs::is_host_device(const std::string& g) {
     for (const char* d : kHostDevices)
@@ -72,15 +93,85 @@ bool Vfs::is_host_device(const std::string& g) {
     return false;
 }
 
-std::optional<std::string> Vfs::existing(const std::string& g) const {
-    if (is_host_device(g)) return g;
-    if (meta_.whited_out(g)) return std::nullopt;
-    std::string o = overlay_ + (g == "/" ? "" : g);
-    if (host::fs::exists(o)) return o;
-    std::string r = root_ + (g == "/" ? "" : g);
-    if (host::fs::exists(r)) return r;
-    if (g == "/") return root_;
-    return std::nullopt;
+const Vfs::UpperEntry& Vfs::upper_entry(const std::string& g) const {
+    if (auto it = upper_cache_.find(g); it != upper_cache_.end()) return it->second;
+    UpperEntry e;
+    bool below_absent = false;
+    for (std::string d = dirname(g); d != "/"; d = dirname(d))
+        if (auto it = upper_cache_.find(d); it != upper_cache_.end()) {
+            below_absent = !it->second.exists;
+            break;
+        }
+    host::FileStat st;
+    if (!below_absent && upper_.lstat(g, &st) == 0) {
+        e.exists = true;
+        e.link = (st.mode & kS_IFMT) == kS_IFLNK;
+        if (e.link) upper_.readlink(g, &e.target);
+    } else if (std::string d = dirname(g); !below_absent && d != "/" && !upper_cache_.count(d)) {
+        upper_entry(d);         // so that g's siblings need no host call
+    }
+    return upper_cache_.emplace(g, std::move(e)).first->second;
+}
+
+const Layer* Vfs::layer_of(const std::string& g) const {
+    if (meta_.whited_out(g)) return nullptr;
+    if (in_overlay(g)) return &upper_;
+    if (root_->exists(g) || g == "/") return root_.get();
+    return nullptr;
+}
+
+bool Vfs::exists(const std::string& g) const { return is_host_device(g) || layer_of(g); }
+
+int Vfs::lstat(const std::string& g, host::FileStat* st) const {
+    if (is_host_device(g)) return host::fs::stat(g, st);
+    const Layer* l = layer_of(g);
+    return l ? l->lstat(g, st) : -kENOENT;
+}
+
+bool Vfs::is_dir(const std::string& g) const {
+    host::FileStat st;
+    return !is_host_device(g) && lstat(g, &st) == 0 && (st.mode & kS_IFMT) == kS_IFDIR;
+}
+
+int Vfs::readlink(const std::string& g, std::string* target) const {
+    const Layer* l = layer_of(g);
+    if (l == &upper_) {
+        const UpperEntry& e = upper_entry(g);
+        if (!e.link) return -kEINVAL;
+        *target = e.target;
+        return 0;
+    }
+    return l ? l->readlink(g, target) : -kENOENT;
+}
+
+int Vfs::read_file(const std::string& g, std::vector<uint8_t>* data) const {
+    const Layer* l = layer_of(g);
+    return l ? l->read_file(g, data) : -kENOENT;
+}
+
+int Vfs::open(const std::string& g, OpenFile* f) const {
+    const Layer* l = layer_of(g);
+    return l ? l->open(g, f) : -kENOENT;
+}
+
+int Vfs::getxattr(const std::string& g, const std::string& name, std::vector<uint8_t>* value) const {
+    if (auto v = meta_.xattr(g, name)) {
+        *value = std::move(*v);
+        return 0;
+    }
+    const Layer* l = layer_of(g);
+    return l ? l->getxattr(g, name, value) : -kENOENT;
+}
+
+int Vfs::listxattr(const std::string& g, std::vector<std::string>* names) const {
+    *names = meta_.xattr_names(g);
+    const Layer* l = layer_of(g);
+    if (!l) return -kENOENT;
+    std::vector<std::string> own;
+    l->listxattr(g, &own);
+    for (auto& n : own)
+        if (std::find(names->begin(), names->end(), n) == names->end()) names->push_back(n);
+    return 0;
 }
 
 int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, std::string* out) {
@@ -115,18 +206,25 @@ int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, s
         for (auto& x : cur) cand += "/" + x;
         cand += "/" + c;
         if (!todo.empty() || follow) {
-            auto h = existing(cand);
-            if (h && !is_host_device(cand)) {
+            const Layer* l = is_host_device(cand) ? nullptr : layer_of(cand);
+            bool link = false;
+            std::string target;
+            if (l == &upper_) {
+                const UpperEntry& e = upper_entry(cand);
+                link = e.link;
+                target = e.target;
+            } else if (l) {
                 host::FileStat st;
-                if (host::fs::lstat(*h, &st) == 0 && (st.mode & kS_IFMT) == kS_IFLNK) {
-                    if (++hops > 32) return -kELOOP;
-                    std::string target;
-                    if (int r = host::fs::readlink(*h, &target); r < 0) return r;
-                    auto parts = split(target);
-                    if (!target.empty() && target[0] == '/') cur.clear();
-                    for (auto it = parts.rbegin(); it != parts.rend(); ++it) todo.push_front(*it);
-                    continue;
-                }
+                link = l->lstat(cand, &st) == 0 && (st.mode & kS_IFMT) == kS_IFLNK;
+                if (link)
+                    if (int r = l->readlink(cand, &target); r < 0) return r;
+            }
+            if (link) {
+                if (++hops > 32) return -kELOOP;
+                auto parts = split(target);
+                if (!target.empty() && target[0] == '/') cur.clear();
+                for (auto it = parts.rbegin(); it != parts.rend(); ++it) todo.push_front(*it);
+                continue;
             }
         }
         cur.push_back(std::move(c));
@@ -139,31 +237,38 @@ int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, s
 
 std::string Vfs::for_write(const std::string& g) {
     if (is_host_device(g)) return g;
-    std::string ov = overlay_ + g;
+    std::string ov = upper_.host_path(g);
+    upper_cache_.clear();
+    bool hidden = meta_.whited_out(g);
     meta_.restore(g);
-    if (!host::fs::exists(ov)) {
-        host::fs::mkdirs(overlay_ + dirname(g));
-        std::string src = root_ + g;
-        if (host::fs::exists(src) && !host::fs::is_dir(src)) host::fs::copy_file(src, ov);
+    if (!upper_.exists(g)) {
+        host::fs::mkdirs(upper_.host_path(dirname(g)));
+        host::FileStat st;
+        if (!hidden && root_->lstat(g, &st) == 0 && (st.mode & kS_IFMT) == kS_IFREG) {
+            root_->copy_out(g, ov);
+            if (!meta_.owner(g).mode) meta_.set_mode(g, st.mode & 07777);     // the overlay may not keep it
+        }
     }
     return ov;
 }
 
 std::string Vfs::for_create(const std::string& g) {
+    upper_cache_.clear();
     meta_.restore(g);
-    host::fs::mkdirs(overlay_ + dirname(g));
-    return overlay_ + g;
+    host::fs::mkdirs(upper_.host_path(dirname(g)));
+    return upper_.host_path(g);
 }
 
 int Vfs::remove(const std::string& g, bool dir) {
-    std::string ov = overlay_ + g;
+    std::string ov = upper_.host_path(g);
+    upper_cache_.clear();
     bool had = false;
-    if (host::fs::exists(ov)) {
+    if (upper_.exists(g)) {
         int r = dir ? host::fs::rmdir(ov) : host::fs::unlink(ov);
         if (r < 0) return r;
         had = true;
     }
-    if (host::fs::exists(root_ + g) && !meta_.whited_out(g)) {
+    if (root_->exists(g) && !meta_.whited_out(g)) {
         had = true;
         meta_.removed(g);
         meta_.white_out(g);
@@ -174,21 +279,22 @@ int Vfs::remove(const std::string& g, bool dir) {
 }
 
 int Vfs::rename(const std::string& from, const std::string& to) {
-    auto fh = existing(from);
-    if (!fh) return -kENOENT;
-    bool dir = host::fs::is_dir(*fh);
+    if (!layer_of(from)) return -kENOENT;
+    upper_cache_.clear();
+    bool dir = is_dir(from);
     std::string src;
     if (dir) {
         // a directory that exists only below must move as a whole: copy it up first
-        src = overlay_ + from;
-        if (!host::fs::exists(src)) {
+        src = upper_.host_path(from);
+        if (!upper_.exists(from)) {
             host::fs::mkdirs(src);
             std::vector<std::string> names;
             list(from, &names);
             for (auto& n : names) {
                 std::string child = join(from, n);
-                if (auto ch = existing(child); ch && !host::fs::is_dir(*ch)) for_write(child);
-                else if (ch) host::fs::mkdirs(overlay_ + child);   // TODO: deeper trees
+                if (!exists(child)) continue;
+                if (!is_dir(child)) for_write(child);
+                else host::fs::mkdirs(upper_.host_path(child));   // TODO: deeper trees
             }
         }
     } else {
@@ -198,7 +304,7 @@ int Vfs::rename(const std::string& from, const std::string& to) {
     if (dir && host::fs::is_dir(dst)) host::fs::rmdir(dst);
     if (int r = host::fs::rename(src, dst); r < 0) return r;
     meta_.renamed(from, to);
-    if (host::fs::exists(root_ + from)) meta_.white_out(from);
+    if (root_->exists(from)) meta_.white_out(from);
     return 0;
 }
 
@@ -211,7 +317,7 @@ void Vfs::adjust(const std::string& g, host::FileStat* st) {
     // to the user; the 10.6 system is root's (admin's under /Applications
     // and /Library), as on a real installation.
     uint32_t uid, gid;
-    bool overlay_only = !host::fs::exists(root_ + g);
+    bool overlay_only = !root_->exists(g);
     if (at_or_under(g, user_.home) || (overlay_only && !at_or_under(g, "/private"))) {
         uid = user_.uid;
         gid = user_.gid;
@@ -225,9 +331,7 @@ void Vfs::adjust(const std::string& g, host::FileStat* st) {
 }
 
 int Vfs::stat(const std::string& g, host::FileStat* st) {
-    auto h = existing(g);
-    if (!h) return -kENOENT;
-    if (int r = is_host_device(g) ? host::fs::stat(*h, st) : host::fs::lstat(*h, st); r < 0) return r;
+    if (int r = lstat(g, st); r < 0) return r;
     adjust(g, st);
     return 0;
 }
@@ -236,14 +340,12 @@ int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
     std::set<std::string> seen;
     bool any = false;
     if (meta_.whited_out(g)) return -kENOENT;
-    for (const std::string& base : {overlay_, root_}) {
-        std::string h = base + (g == "/" ? "" : g);
-        if (!host::fs::is_dir(h)) continue;
-        any = true;
+    for (const Layer* l : {static_cast<const Layer*>(&upper_), static_cast<const Layer*>(root_.get())}) {
         std::vector<std::string> v;
-        host::fs::list_dir(h, &v);
+        if ((l == &upper_ && !in_overlay(g)) || l->list(g, &v) < 0) continue;
+        any = true;
         for (auto& n : v) {
-            if (g == "/" && base == overlay_ && n.rfind(kMetaFile, 0) == 0) continue;
+            if (g == "/" && l == &upper_ && n.rfind(kMetaFile, 0) == 0) continue;
             if (seen.count(n) || meta_.whited_out(join(g, n))) continue;
             seen.insert(n);
             names->push_back(n);
@@ -254,7 +356,7 @@ int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
 
 int Vfs::vol_path(uint64_t id, std::string* out) {
     auto p = meta_.path_for(id);
-    if (!p || !existing(*p)) return -kENOENT;
+    if (!p || !exists(*p)) return -kENOENT;
     *out = *p;
     return 0;
 }

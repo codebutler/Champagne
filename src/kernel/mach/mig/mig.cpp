@@ -743,7 +743,7 @@ void serve(KMsg&& req) {
         Ctx c{req, *target, thread, Reader(req.body, 8)};
         try {
             reply = it->second.second(c);
-        } catch (const GuestFault& f) {
+        } catch (const GuestFault&) {
             reply = mig_reply(req, KERN_INVALID_ADDRESS);
         }
         CHP_LOG(Mig, "{}: {}", target->name(), it->second.first);

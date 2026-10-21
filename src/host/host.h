@@ -214,6 +214,8 @@ std::string getenv(const char* name);
 // The host's time zone as a tz database name ("Asia/Shanghai"), or "".
 std::string timezone_name();
 std::string home_dir();
+// A directory for temporary files, without a trailing slash.
+std::string temp_dir();
 std::string executable_path();
 
 }  // namespace champagne::host

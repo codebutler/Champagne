@@ -22,7 +22,8 @@ TextEdit 10.6.7, typing, under Champagne on an Apple Silicon Mac:
 | M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | done: daemons start on demand; file ids, volfs, ownership and xattrs come from Champagne's own store |
 | M4 | WindowServer, PNG output | done: the TextEdit screenshot matches the reference pixel for pixel |
 | M5 | Live windows and input on macOS; performance | done: live windows; document window in about 3.5 s (target ≤ 6 s) |
-| later | Native backend (Linux first), Windows host, HLE overrides | the `hle` layer exists with one override; the rest not started |
+| later | Windows host | command-line programs run from a root image; no live windows yet |
+| later | Native backend (Linux first), HLE overrides | the `hle` layer exists with one override; the rest not started |
 
 See [docs/status.md](docs/status.md) for what is missing.
 
@@ -37,6 +38,20 @@ cmake -S . -B build -G Ninja
 ninja -C build
 ```
 
+### Windows
+
+Needs Visual Studio with the C++ workload (tested with Visual Studio 2026,
+MSVC 19.51; its bundled CMake and Ninja work). From an "x64 Native Tools"
+prompt:
+
+```bat
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+ninja -C build
+```
+
+Windows runs headless for now (`--screenshot`, no `--window`); see
+[docs/status.md](docs/status.md#windows).
+
 ## A 10.6.7 system root
 
 Apple's software can't be redistributed: build your own root from your own
@@ -45,6 +60,17 @@ install media (about 4.7 GB):
 ```bash
 tools/make_root.sh ~/Downloads/10.6.7-10J4139-ACDT-OSX.dmg ~/snowleopard-root
 ```
+
+`--root` takes that directory, or a root image packed from it: one
+read-only file (5.4 GB) that every host can serve, and the only way on
+Windows, whose file system can't hold the 10.6 names, symlinks and modes
+([decision 0008](docs/decisions/0008-root-image.md)):
+
+```bash
+build/launcher/champagne --pack-root ~/snowleopard-root ~/snowleopard.rootimg
+```
+
+Copy the image to the Windows machine and pass it as `--root`.
 
 ## Running
 
@@ -58,7 +84,8 @@ build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEd
 
 | Option | Meaning |
 |---|---|
-| `--root DIR` | the 10.6 system (never written to) |
+| `--root ROOT` | the 10.6 system (never written to): a directory or a root image |
+| `--pack-root DIR IMAGE` | pack an extracted system into a root image, then exit |
 | `--overlay DIR` | the writable layer above it (default `~/.champagne/overlay`) |
 | `--uid N` | user to run as (501, the default, is `cyan`; 0 is root) |
 | `--screenshot PNG` | write the composited screen (and each window) as PNGs |

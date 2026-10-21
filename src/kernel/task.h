@@ -26,7 +26,6 @@ struct LoadedImage {
     uint64_t lo, hi;                // its __TEXT range
     uint64_t slide;
     std::string guest_path;
-    std::string host_path;
     uint64_t file_offset;           // of the Mach-O slice in the file
     mutable std::optional<std::vector<macho::Symbol>> symbols;     // sorted, unslid
     std::optional<std::array<uint8_t, 16>> uuid;                   // LC_UUID

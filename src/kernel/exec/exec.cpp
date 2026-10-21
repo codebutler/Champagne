@@ -2,6 +2,7 @@
 // start the first thread at dyld's entry point.
 #include <stdexcept>
 
+#include "core/abi/errno.h"
 #include "core/log.h"
 #include "core/macho/macho.h"
 #include "core/macho/protect.h"
@@ -29,10 +30,9 @@ Loaded map_macho(Task& task, const std::string& guest_path) {
     std::string g;
     if (int r = k.vfs().resolve(guest_path, "/", true, &g); r < 0)
         throw std::runtime_error("cannot resolve " + guest_path);
-    auto host = k.vfs().existing(g);
-    if (!host) throw std::runtime_error(guest_path + ": no such file");
     std::vector<uint8_t> file;
-    if (host::fs::read_file(*host, &file) < 0) throw std::runtime_error("cannot read " + *host);
+    if (int r = k.vfs().read_file(g, &file); r < 0)
+        throw std::runtime_error(guest_path + (r == -abi::kENOENT ? ": no such file" : ": cannot read"));
     auto slice = macho::find_x86_64_slice(file);
     if (!slice) throw std::runtime_error(guest_path + ": no x86_64 code");
     std::span<uint8_t> data(file.data() + slice->offset, slice->size);
@@ -65,8 +65,8 @@ Loaded map_macho(Task& task, const std::string& guest_path) {
     if (!img.entry()) throw std::runtime_error(guest_path + ": no LC_UNIXTHREAD");
     out.entry = *img.entry();
     const auto* text = img.segment("__TEXT");
-    task.add_image({text ? text->vmaddr : lo, text ? text->vmaddr + text->vmsize : hi, 0, g, *host,
-                    slice->offset, std::nullopt, img.uuid()});
+    task.add_image({text ? text->vmaddr : lo, text ? text->vmaddr + text->vmsize : hi, 0, g, slice->offset,
+                    std::nullopt, img.uuid()});
     return out;
 }
 

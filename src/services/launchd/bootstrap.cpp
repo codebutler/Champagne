@@ -110,9 +110,8 @@ void Bootstrap::scan_jobs() {
         bool agent = std::string_view(dir).ends_with("Agents");
         for (auto& n : names) {
             if (!n.ends_with(".plist")) continue;
-            auto h = vfs.existing(std::string(dir) + "/" + n);
             std::vector<uint8_t> data;
-            if (!h || host::fs::read_file(*h, &data) < 0) continue;
+            if (vfs.read_file(std::string(dir) + "/" + n, &data) < 0) continue;
             auto pl = plist::parse(data);
             if (!pl || !pl->is_dict()) continue;
             Job job;
