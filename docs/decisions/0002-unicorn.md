@@ -13,8 +13,9 @@ submodule at configure time (idempotently; the submodule then shows as
 modified). They remove per-access overheads that made writes take
 Unicorn's slow path; see [status.md](../status.md#performance).
 
-**Licence (open).** Unicorn is GPLv2, so distributed builds that link it are
-GPL. Options: accept GPL for the project; or keep the emulation backend
-replaceable (it already sits behind `cpu::Backend`, and only
-`src/cpu/unicorn/` includes Unicorn) and ship non-GPL builds with another
-translator. To be decided before any release.
+**Licence.** Unicorn is GPLv2 only, so distributed builds that link it are
+GPLv2 as a whole. Champagne's own code is LGPL-2.1-or-later
+([0009](0009-licence.md)), which can be combined with it. The emulation
+backend stays replaceable (it sits behind `cpu::Backend`, and only
+`src/cpu/unicorn/` includes Unicorn), so builds with another translator
+could be LGPL.

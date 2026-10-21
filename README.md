@@ -77,5 +77,10 @@ status, all options, debugging settings, tests and design documents.
 
 ## Licence
 
-Not decided yet. Champagne includes Unicorn, which is GPLv2, so builds that
-include it are GPL; see [docs/decisions/0002-unicorn.md](docs/decisions/0002-unicorn.md).
+Champagne is free software, under the GNU Lesser General Public License,
+version 2.1 or (at your option) any later version: see [LICENSE](LICENSE).
+
+Builds include Unicorn, which is under the GNU General Public License
+version 2, so a built Champagne as a whole is distributed under GPL
+version 2. Apple's software isn't part of Champagne and isn't covered by
+its licence.
