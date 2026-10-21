@@ -1,0 +1,101 @@
+# Developing Champagne
+
+Champagne reimplements only the kernel: Mach IPC, BSD system calls, virtual
+memory, the commpage and exec. Everything above it runs unmodified from a
+real 10.6.7 system: dyld, libSystem, Foundation, AppKit, CoreGraphics.
+Daemons that need privileges or hardware are replaced by host-side
+services; the main one is the WindowServer, which shows guest windows on
+the host. Guest code runs on Unicorn (QEMU's TCG) for now.
+
+## Status
+
+| Milestone | Scope | State |
+|---|---|---|
+| M0 | CMake skeleton, host interfaces, Mach-O, guest ABI, unit tests | done |
+| M1 | VM, exec, trap gateway, Unicorn backend, commpage, BSD file calls, sysctl | done: `echo`, `ls /` |
+| M2 | Mach IPC, kernel MIG, wait queues, bsdthread, workqueues, psynch, kqueue | done: `sw_vers`, `defaults`, `plutil` |
+| M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | done: daemons start on demand; file ids, volfs, ownership and xattrs come from Champagne's own store |
+| M4 | WindowServer, PNG output | done: the TextEdit screenshot matches the reference pixel for pixel |
+| M5 | Live windows and input on macOS; performance | done: live windows; document window in about 3.5 s (target ≤ 6 s) |
+| M6 | Windows host, root images | done: command-line programs and live windows; the 10.6 system served from a root image |
+| later | Native backend (Linux first), HLE overrides | the `hle` layer exists with one override; the rest not started |
+
+See [status.md](status.md) for what works, what is missing, and
+measurements on each host.
+
+## Building
+
+Needs CMake >= 3.24, Ninja and a C++20 compiler: Apple clang on macOS,
+MSVC on Windows (tested with Visual Studio 2026, MSVC 19.51, whose bundled
+CMake and Ninja work). Unicorn is a pinned submodule, built with the
+project; CMake applies Champagne's patches to it
+(`third_party/patches/unicorn/`) when it configures, so the submodule
+always shows modified contents.
+
+```bash
+git submodule update --init
+cmake -S . -B build -G Ninja
+ninja -C build
+```
+
+The default build type is RelWithDebInfo. On Windows, configure with
+`-DCMAKE_BUILD_TYPE=Release` for speed (about 15 % faster).
+
+On Windows, run Champagne from the desktop session: a program started over
+ssh runs in Windows' non-interactive session, where its windows don't show
+and it runs about 3.5 times slower. From ssh, a scheduled task created with
+`/it` runs in the desktop session.
+
+## Options
+
+| Option | Meaning |
+|---|---|
+| `--root ROOT` | the 10.6 system (never written to): a directory or a root image ([decision 0008](decisions/0008-root-image.md)) |
+| `--pack-root DIR IMAGE` | pack an extracted system into a root image, then exit |
+| `--overlay DIR` | the writable layer above it (default `~/.champagne/overlay`) |
+| `--uid N` | user to run as (501, the default, is `alpine`; 0 is root) |
+| `--screenshot PNG` | write the composited screen (and each window) as PNGs |
+| `--window` | show guest windows as host windows (macOS and Windows; without it the display is 1024 x 768). On macOS the guest desktop is the primary screen without the Dock, and while Champagne is the active application the guest's menu bar covers the host's; on Windows it is the primary monitor's work area |
+| `--idle-exit S` | exit (with a thread dump) after S seconds under 5 % CPU |
+| `--watchdog S` | dump every thread and exit after S seconds |
+
+## Environment
+
+| Variable | Meaning |
+|---|---|
+| `CHAMPAGNE_LOG` | comma-separated categories: `sys` (with `CHAMPAGNE_TRACE=1`: every syscall), `msg`, `mig`, `asl`, `boot`, `task`, `thread`, `ws`, `wsall`, `file`, `vm`, `attr`, `sock`, `sysctl`, `securityd`, `sched`, `hle`, `iokit`, `all` |
+| `CHAMPAGNE_DAEMONS` | launchd jobs allowed to start (default: coreservicesd, fontd, FontWorker) |
+| `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2` (coordinates in the largest window; `dclick` double-clicks; `gclick`, `gdclick`, `gdrag`, `gmove` take screen coordinates); starts 2 s after a document-sized window draws, or 6 s after any window does |
+| `CHAMPAGNE_SLICE`, `CHAMPAGNE_STALL` | time slice (20 ms) and stall-breaker threshold (200 ms) |
+| `CHAMPAGNE_HLE` | guest-function overrides: `off`, or `-name,...` to disable some (see [architecture.md](architecture.md#guest-function-overrides-hle)) |
+| `CHAMPAGNE_BREAK` | debugging: `_symbol,_symbol+0x2a,...` prints registers and a backtrace when guest code gets there |
+
+## Tests
+
+```bash
+CHAMPAGNE_ROOT=/path/to/snowleopard-root ctest --test-dir build --output-on-failure
+```
+
+`CHAMPAGNE_ROOT` may be a root image too. Without Python (as on a stock
+Windows), only `unit` is registered.
+
+| Test | What |
+|---|---|
+| `unit` | Mach-O, Blowfish, plists, VM, metadata store, root images, the host file layer, CPU backend |
+| `layers` | the include rules |
+| `guest` | golden command-line runs |
+| `gui_textedit` | TextEdit typing, compared with the reference screenshot |
+| `gui_apps` | Stickies, Font Book, Dictionary and Calculator reach their windows |
+| `gui_scroll_hover`, `gui_resize`, `gui_open_panel`, `gui_multitask` | scrolling and hover, resizing, the open panel, several applications at once |
+
+Every test but `unit` and `layers` is skipped without `CHAMPAGNE_ROOT`.
+
+## Documentation
+
+* [architecture.md](architecture.md): layers, dependency rules, threading, how a trap is handled
+* [status.md](status.md): what works, known gaps, measurements
+* [address-space.md](address-space.md): the guest's fixed address ranges
+* [decisions/](decisions/): one short record per decision
+* [layer-backed-views.md](layer-backed-views.md): why Calculator's content is grey, and what fixing it needs
+* [protocols/cgs-protocol-10.6.md](protocols/cgs-protocol-10.6.md): the 10.6 WindowServer protocol
+* [handoff-2026-10-20.md](handoff-2026-10-20.md): the hand-off this project started from, with everything the Python prototype established
