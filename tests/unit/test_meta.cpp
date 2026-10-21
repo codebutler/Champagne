@@ -24,27 +24,27 @@ TEST(meta_ids_survive_reload) {
     {
         MetaStore m(f);
         CHECK_EQ(m.id_for("/"), MetaStore::kRootId);
-        a = m.id_for("/Users/cyan/Documents");
-        b = m.id_for("/Users/cyan/Documents/note.txt");
+        a = m.id_for("/Users/alpine/Documents");
+        b = m.id_for("/Users/alpine/Documents/note.txt");
         CHECK(a != b);
-        CHECK_EQ(m.id_for("/Users/cyan/Documents"), a);
-        m.set_owner("/Users/cyan/Documents/note.txt", 501, 20);
-        m.set_mode("/Users/cyan/Documents/note.txt", 0600);
-        m.set_xattr("/Users/cyan/Documents/note.txt", "com.apple.FinderInfo", {1, 2, 3});
+        CHECK_EQ(m.id_for("/Users/alpine/Documents"), a);
+        m.set_owner("/Users/alpine/Documents/note.txt", 501, 20);
+        m.set_mode("/Users/alpine/Documents/note.txt", 0600);
+        m.set_xattr("/Users/alpine/Documents/note.txt", "com.apple.FinderInfo", {1, 2, 3});
         // moving the directory moves its children with their ids and metadata
-        m.renamed("/Users/cyan/Documents", "/Users/cyan/Papers");
-        CHECK_EQ(*m.path_for(b), std::string("/Users/cyan/Papers/note.txt"));
+        m.renamed("/Users/alpine/Documents", "/Users/alpine/Papers");
+        CHECK_EQ(*m.path_for(b), std::string("/Users/alpine/Papers/note.txt"));
     }
     MetaStore m(f);
-    CHECK_EQ(m.id_for("/Users/cyan/Papers"), a);
-    CHECK_EQ(m.id_for("/Users/cyan/Papers/note.txt"), b);
+    CHECK_EQ(m.id_for("/Users/alpine/Papers"), a);
+    CHECK_EQ(m.id_for("/Users/alpine/Papers/note.txt"), b);
     CHECK(!m.path_for(999999).has_value());
-    auto o = m.owner("/Users/cyan/Papers/note.txt");
+    auto o = m.owner("/Users/alpine/Papers/note.txt");
     CHECK(o.uid && *o.uid == 501u && o.mode && *o.mode == 0600u);
-    auto x = m.xattr("/Users/cyan/Papers/note.txt", "com.apple.FinderInfo");
+    auto x = m.xattr("/Users/alpine/Papers/note.txt", "com.apple.FinderInfo");
     CHECK(x && x->size() == 3);
-    m.removed("/Users/cyan/Papers/note.txt");
+    m.removed("/Users/alpine/Papers/note.txt");
     CHECK(!m.path_for(b).has_value());
-    CHECK(m.id_for("/Users/cyan/Papers/new.txt") > b);     // ids are never reused
+    CHECK(m.id_for("/Users/alpine/Papers/new.txt") > b);     // ids are never reused
     host::fs::unlink(f);
 }

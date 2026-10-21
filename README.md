@@ -58,7 +58,7 @@ Apple's software can't be redistributed: build your own root from your own
 install media (about 4.7 GB):
 
 ```bash
-tools/make_root.sh ~/Downloads/10.6.7-10J4139-ACDT-OSX.dmg ~/snowleopard-root
+tools/make_root.sh /path/to/MacOSX-10.6.7.dmg /path/to/snowleopard-root
 ```
 
 `--root` takes that directory, or a root image packed from it: one
@@ -67,7 +67,7 @@ Windows, whose file system can't hold the 10.6 names, symlinks and modes
 ([decision 0008](docs/decisions/0008-root-image.md)):
 
 ```bash
-build/launcher/champagne --pack-root ~/snowleopard-root ~/snowleopard.rootimg
+build/launcher/champagne --pack-root /path/to/snowleopard-root /path/to/snowleopard.rootimg
 ```
 
 Copy the image to the Windows machine and pass it as `--root`. Run
@@ -76,17 +76,17 @@ ssh run in Windows' non-interactive session, where windows don't show and
 everything is about 3.5 times slower.
 
 ```bat
-build\launcher\champagne.exe --root C:/Users/me/snowleopard.rootimg --window /Applications/TextEdit.app/Contents/MacOS/TextEdit
+build\launcher\champagne.exe --root C:/path/to/snowleopard.rootimg --window /Applications/TextEdit.app/Contents/MacOS/TextEdit
 ```
 
 ## Running
 
 ```bash
-build/launcher/champagne --root ~/snowleopard-root /usr/bin/sw_vers
+build/launcher/champagne --root /path/to/snowleopard-root /usr/bin/sw_vers
 ```
 
 ```bash
-build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEdit.app/Contents/MacOS/TextEdit
+build/launcher/champagne --root /path/to/snowleopard-root --window /Applications/TextEdit.app/Contents/MacOS/TextEdit
 ```
 
 | Option | Meaning |
@@ -94,7 +94,7 @@ build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEd
 | `--root ROOT` | the 10.6 system (never written to): a directory or a root image |
 | `--pack-root DIR IMAGE` | pack an extracted system into a root image, then exit |
 | `--overlay DIR` | the writable layer above it (default `~/.champagne/overlay`) |
-| `--uid N` | user to run as (501, the default, is `cyan`; 0 is root) |
+| `--uid N` | user to run as (501, the default, is `alpine`; 0 is root) |
 | `--screenshot PNG` | write the composited screen (and each window) as PNGs |
 | `--window` | show guest windows as host windows (macOS and Windows; on Windows the guest desktop is the primary monitor's work area, Ctrl is Command and Alt is Option). On macOS: the guest desktop is the primary screen without the Dock, and while Champagne is the active application the guest's menu bar covers the host's (without `--window` the display is 1024 x 768) |
 | `--idle-exit S` | exit (with a thread dump) after S seconds under 5 % CPU |
@@ -103,7 +103,7 @@ build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEd
 A desktop session: start the Finder, then launch applications from it.
 
 ```bash
-build/launcher/champagne --root ~/snowleopard-root --window /usr/bin/open /System/Library/CoreServices/Finder.app
+build/launcher/champagne --root /path/to/snowleopard-root --window /usr/bin/open /System/Library/CoreServices/Finder.app
 ```
 
 | Environment | Meaning |
@@ -118,7 +118,7 @@ build/launcher/champagne --root ~/snowleopard-root --window /usr/bin/open /Syste
 ## Tests
 
 ```bash
-CHAMPAGNE_ROOT=~/snowleopard-root ctest --test-dir build --output-on-failure
+CHAMPAGNE_ROOT=/path/to/snowleopard-root ctest --test-dir build --output-on-failure
 ```
 
 `CHAMPAGNE_ROOT` may be a root image too. Without Python (as on a stock

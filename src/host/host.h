@@ -211,7 +211,7 @@ std::unique_ptr<Display> create_display();
 // ---- process --------------------------------------------------------------
 
 std::string getenv(const char* name);
-// The host's time zone as a tz database name ("Asia/Shanghai"), or "".
+// The host's time zone as a tz database name ("America/New_York"), or "".
 std::string timezone_name();
 std::string home_dir();
 // A directory for temporary files, without a trailing slash.

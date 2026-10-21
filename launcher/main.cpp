@@ -55,8 +55,8 @@ void prepare_overlay(kernel::bsd::Vfs& vfs, uint32_t uid, const std::string& use
         std::string line;
     };
     const File files[] = {
-        {"passwd", std::format("{}:*:{}:20:Cyan:{}:/bin/bash\n", user, uid, home)},
-        {"master.passwd", std::format("{}:*:{}:20::0:0:Cyan:{}:/bin/bash\n", user, uid, home)},
+        {"passwd", std::format("{}:*:{}:20:Alpine:{}:/bin/bash\n", user, uid, home)},
+        {"master.passwd", std::format("{}:*:{}:20::0:0:Alpine:{}:/bin/bash\n", user, uid, home)},
         {"group", ""},
     };
     for (const auto& f : files) {

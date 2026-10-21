@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build a Mac OS X 10.6 root for Champagne from the install DVD image:
-#   tools/make_root.sh 10.6.7-10J4139-ACDT-OSX.dmg OUT_DIR
+#   tools/make_root.sh INSTALL_DVD.dmg OUT_DIR
 #
 # Extracts the payloads of the packages a minimal system needs (BaseSystem,
 # Essentials, BSD, AdditionalEssentials: about 4.7 GB) into OUT_DIR. cpio's

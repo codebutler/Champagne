@@ -56,20 +56,21 @@ TEST(host_fs_names_round_trip) {
 }
 
 TEST(host_fs_symlinks) {
+    const std::string zone = "/usr/share/zoneinfo/America/New_York";
     std::string d = scratch_dir();
-    CHECK_EQ(host::fs::symlink("/usr/share/zoneinfo/Asia/Shanghai", d + "/localtime"), 0);
+    CHECK_EQ(host::fs::symlink(zone, d + "/localtime"), 0);
     CHECK_EQ(host::fs::symlink("x", d + "/localtime"), -kEEXIST);
     host::FileStat st;
     CHECK_EQ(host::fs::lstat(d + "/localtime", &st), 0);
     CHECK_EQ(st.mode & kS_IFMT, uint32_t(kS_IFLNK));
-    CHECK_EQ(st.size, int64_t(33));
+    CHECK_EQ(st.size, int64_t(zone.size()));
     std::string t;
     CHECK_EQ(host::fs::readlink(d + "/localtime", &t), 0);
-    CHECK(t == "/usr/share/zoneinfo/Asia/Shanghai");
+    CHECK(t == zone);
     CHECK(!host::fs::is_dir(d + "/localtime"));
     CHECK_EQ(host::fs::copy_file(d + "/localtime", d + "/copy"), 0);
     CHECK_EQ(host::fs::readlink(d + "/copy", &t), 0);
-    CHECK(t == "/usr/share/zoneinfo/Asia/Shanghai");
+    CHECK(t == zone);
     CHECK_EQ(host::fs::write_file(d + "/plain", bytes("x")), 0);
     CHECK_EQ(host::fs::readlink(d + "/plain", &t), -kEINVAL);
     for (const char* n : {"/localtime", "/copy", "/plain"}) CHECK_EQ(host::fs::unlink(d + n), 0);

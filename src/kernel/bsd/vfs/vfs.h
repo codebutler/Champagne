@@ -21,7 +21,7 @@ namespace champagne::kernel::bsd {
 // The login user: owns their home and files they create.
 struct VfsUser {
     uint32_t uid = 501, gid = 20;
-    std::string home = "/Users/cyan";
+    std::string home = "/Users/alpine";
 };
 
 class Vfs {

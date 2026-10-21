@@ -36,8 +36,8 @@ struct Config {
     std::string overlay;            // writable layer above it
     uint32_t uid = 501;
     uint32_t gid = 20;
-    std::string user = "cyan";
-    std::string home = "/Users/cyan";
+    std::string user = "alpine";
+    std::string home = "/Users/alpine";
     uint64_t slice_ns = 20'000'000;
     uint64_t stall_ns = 200'000'000;
     double idle_exit_s = 0;         // exit after this long under 5 % CPU (0: never)
