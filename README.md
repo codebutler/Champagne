@@ -22,7 +22,7 @@ TextEdit 10.6.7, typing, under Champagne on an Apple Silicon Mac:
 | M3 | Multiple tasks, launchd, securityd, ASL, POSIX shm, VFS metadata + volfs | done: daemons start on demand; file ids, volfs, ownership and xattrs come from Champagne's own store |
 | M4 | WindowServer, PNG output | done: the TextEdit screenshot matches the reference pixel for pixel |
 | M5 | Live windows and input on macOS; performance | done: live windows; document window in about 3.5 s (target ≤ 6 s) |
-| later | Windows host | command-line programs run from a root image; no live windows yet |
+| later | Windows host | done: command-line programs and live windows, from a root image |
 | later | Native backend (Linux first), HLE overrides | the `hle` layer exists with one override; the rest not started |
 
 See [docs/status.md](docs/status.md) for what is missing.
@@ -49,8 +49,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 ninja -C build
 ```
 
-Windows runs headless for now (`--screenshot`, no `--window`); see
-[docs/status.md](docs/status.md#windows).
+See [docs/status.md](docs/status.md#windows) for what works on Windows.
 
 ## A 10.6.7 system root
 
@@ -89,7 +88,7 @@ build/launcher/champagne --root ~/snowleopard-root --window /Applications/TextEd
 | `--overlay DIR` | the writable layer above it (default `~/.champagne/overlay`) |
 | `--uid N` | user to run as (501, the default, is `cyan`; 0 is root) |
 | `--screenshot PNG` | write the composited screen (and each window) as PNGs |
-| `--window` | show guest windows as host windows (macOS): the guest desktop is the primary screen without the Dock, and while Champagne is the active application the guest's menu bar covers the host's (without `--window` the display is 1024 x 768) |
+| `--window` | show guest windows as host windows (macOS and Windows; on Windows the guest desktop is the primary monitor's work area, Ctrl is Command and Alt is Option). On macOS: the guest desktop is the primary screen without the Dock, and while Champagne is the active application the guest's menu bar covers the host's (without `--window` the display is 1024 x 768) |
 | `--idle-exit S` | exit (with a thread dump) after S seconds under 5 % CPU |
 | `--watchdog S` | dump every thread and exit after S seconds |
 

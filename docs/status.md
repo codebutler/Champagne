@@ -104,38 +104,49 @@ match what the emulated CPU reports through `cpuid`.
   generic replies from the generated table. No cursor; surfaces (OpenGL,
   layer-backed views) are not implemented; menus, sheets and server-side
   window dragging are untested on 10.6.
-* **Windows host**: headless only. Command-line programs and the GUI
-  applications above run from a root image, and `--screenshot` works
-  (PNGs are uncompressed: no zlib); there is no live display (`--window`)
-  yet. Console input is untested, and the Python test drivers need a
-  Python install on the Windows machine.
+* **Windows host**: live windows (`--window`) and `--screenshot` work (PNGs
+  are uncompressed: no zlib). Host input methods are off in guest windows
+  (no IME composition yet); console input is untested; the Python test
+  drivers need a Python install on the Windows machine.
 * **Native backend, Linux host**: not started (see
   [address-space.md](address-space.md)).
 
 ## Windows
 
-Built with MSVC 19.51 (Visual Studio 2026) on an Intel Core i7-1355U laptop,
-with the 10.6.7 system as a root image ([decision 0008](decisions/0008-root-image.md)):
+Built with MSVC 19.51 (Visual Studio 2026, Release) on an Intel Core i7-1355U
+laptop at 125 % scaling, with the 10.6.7 system as a root image
+([decision 0008](decisions/0008-root-image.md)):
 
 | Test | Result |
 |---|---|
 | unit (with `CHAMPAGNE_ROOT` set to the image) | 21 of 21 pass |
 | guest (driven from a Mac over ssh) | 10 of 10 pass |
-| gui_textedit | 0 pixels differ; document window after 21 s (4.5 s on an M3 Pro) |
+| gui_textedit | 0 pixels differ; document window after 6.0 s (4.5 s on an M3 Pro) |
 | gui_apps | Stickies, Font Book, Dictionary and Calculator reach their windows |
+| `--window`, driven with host input | TextEdit's windows and menu bar on the desktop; clicks, typing, Return, Shift, Esc, Ctrl+A (Command-A), menus and dragging a window by its title bar work |
 
-A CPU-bound shell loop takes twice as long as on the Mac, but GUI start-up
-takes nearly five times as long. Profiles show the time inside Unicorn
-(translated code, `helper_lookup_tb_ptr`, `helper_check_exit_request`, TLB
-refills). Release builds are about 15 % faster than RelWithDebInfo;
-`/Ob3` and link-time code generation made no difference. Still to try:
-Unicorn built with clang-cl, which honours QEMU's `always_inline`
-(under MSVC, `QEMU_ALWAYS_INLINE` is `__declspec(inline)`, not `__forceinline`).
+Measure from the desktop session: a program started over ssh runs in
+Windows' non-interactive session and is about 3.5 times slower
+(TextEdit's window after 21 s), and its windows aren't visible. To run in
+the desktop session from ssh, use a scheduled task created with `/it`.
 
-File metadata is not the bottleneck: the VFS caches what the overlay holds
-(presence, file type, link targets) and clears the cache whenever it changes
-the overlay. Without that cache, `ls -l`'s per-entry reads of `/etc/localtime`, `/etc/passwd`
-and `/etc/group` made a listing four times slower than on the Mac.
+The live display (`src/host/windows/display.cpp`) gives each guest window a
+layered window: guest pixels become premultiplied BGRA, so rounded corners
+and translucent menus keep their alpha and transparent pixels let clicks
+through. The guest display is the primary monitor's work area. The process
+is not DPI aware, so Windows scales guest windows like other old
+applications (a guest pixel is a logical pixel, as it is a point on macOS).
+Windows has only topmost and normal bands: guest levels from 3 (floating
+panels, the menu bar, menus) are topmost and hide while another
+application is active, and guest levels and restacking order windows inside
+each band. Ctrl is Command, Alt is Option, the Windows key is Control; key
+codes come from scan codes.
+
+The VFS caches what the overlay holds (presence, file type, link targets),
+and clears that cache whenever it changes the overlay. Without the cache,
+`ls -l` made a listing four times slower than on the Mac, because it reads
+`/etc/localtime`, `/etc/passwd` and `/etc/group` for every entry and the
+overlay's symlinks are files to open on Windows.
 
 ## Performance
 
