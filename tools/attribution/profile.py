@@ -23,11 +23,19 @@ def symbols(build, nm):
 def classify(name, origin):
     if "tcg_qemu_tb_exec" in name or "/tcg/tci.c.o" in origin: return "interpreter"
     if "tcg_optimize" in name or "/tcg/optimize.c.o" in origin: return "optimize"
-    if re.search(r'tlb_fill|tlb_set_page|tlb_reset|victim_tlb_hit|unaligned_access|io_readx|io_writex', name):
+    if re.search(r'tlb_fill|tlb_set_page|victim_tlb_hit|unaligned_access|io_readx|io_writex', name):
         return "MMU slow or refill"
     if "/accel/tcg/cputlb.c.o" in origin or re.search(r'(?:_mmu_|(?:ld|st)[a-z_]*_mmu|tlb_)',name):
-        return "MMU load/store/TLB"
-    if "uc_tracecode" in name or "hook_count_cb" in name: return "hook"
+        if re.search(r"(?:^|_)(?:load_helper|ld[a-z0-9]*)(?:_|$)", name):
+            return "MMU loads"
+        if re.search(r"(?:^|_)(?:store_helper|st[a-z0-9]*)(?:_|$)", name):
+            return "MMU stores"
+        return "MMU/TLB management"
+    if "uc_tracecode" in name or "hook_count_cb" in name or "helper_check_exit_request" in name:
+        return "hook"
+    # The fixed-signature TCI call adapters are emitted into the translator's
+    # object file. They execute when the guest runs the previously built block.
+    if name.startswith(("adapter_helper_", "helper_")): return "other helpers"
     if any(x in name for x in ("probe::", "attribution::", "champagne_block_tag")): return "probe"
     if ("/tcg/" in origin and "/accel/tcg/" not in origin) or any(x in origin for x in
         ("translate.c.o","translate-all.c.o","translator.c.o","fpu/translate","/emit.c.o")):
@@ -38,7 +46,7 @@ def classify(name, origin):
     if "/src/hle/" in origin or "champagne::hle::" in name: return "HLE"
     if "/src/kernel/" in origin or "champagne::kernel::" in name: return "kernel"
     if re.search(r'helper_|_helper',name) or "_helper.c.o" in origin or "/fpu/" in origin or "tcg-runtime" in origin: return "other helpers"
-    if "/src/cpu/" in origin or "champagne::cpu::" in name or re.search(r"cpu_exec|cpu_tb_exec|tb_lookup|cpu_loop_exec|uc_emu_start|vm_start|tb_find",name): return "CPU engine"
+    if "/src/cpu/" in origin or "champagne::cpu::" in name or re.search(r"cpu_exec|cpu_tb_exec|tb_lookup|tb_htable_lookup|cpu_loop_exec|uc_emu_start|vm_start|tb_find",name): return "CPU engine"
     # Library and host wrappers inherit the nearest identifiable caller.
     return None
 
@@ -63,13 +71,16 @@ def analyze(out, origins):
     def translating(key):
         while key in nodes:
             name = nodes[key]["callFrame"]["functionName"]
-            if classify(name, origins.get(name,"")) in ("translation","optimize"):
+            if re.search(r"(?:^|_)(?:tb_gen_code|tcg_gen_code|translator_loop|gen_intermediate_code|tcg_optimize)(?:_|$)", name):
                 return True
             key = parent.get(key)
         return False
     in_translation = {k:translating(k) for k in nodes}
     translation_cpu = 0
-    mark_end = rec["marks"].get("document",rec["marks"]["completed"])
+    dispatch_self = 0
+    mark_end = rec["marks"].get("document") or rec["marks"].get("completed")
+    if not mark_end:
+        raise ValueError(f"{out.name}: missing interval end in process log")
     mark_start = rec["marks"]["main"]
     lo, hi = [(m[1]-rec["node_to_v8_offset"])*1e6 for m in (mark_start,mark_end)]
     proc_cpu = mark_end[0]-mark_start[0]
@@ -101,6 +112,7 @@ def analyze(out, origins):
         weight = cpu/(j-i)
         for _,key in points[i:j]:
             if in_translation[key]: translation_cpu+=weight
+            if "tcg_qemu_tb_exec" in nodes[key]["callFrame"]["functionName"]: dispatch_self+=weight
             charged[groups[key]]+=weight
             leaves[nodes[key]["callFrame"]["functionName"]]+=weight
     worker_names = collections.Counter()
@@ -114,7 +126,7 @@ def analyze(out, origins):
             charged["worker "+role] += cpu
     # This remainder includes threads too short to sample and interval boundaries.
     charged["other process CPU / sampling residual"] = proc_cpu-sum(charged.values())
-    return dict(cpu=proc_cpu,translation_inclusive=translation_cpu,idle_cpu=idle_cpu,idle_wall=mark_end[3]-mark_start[3],
+    return dict(cpu=proc_cpu,dispatch_self=dispatch_self,translation_inclusive=translation_cpu,idle_cpu=idle_cpu,idle_wall=mark_end[3]-mark_start[3],
                 host_state_wall=host_states,worker_names=worker_names,profile_samples=len(points),begin=lo,end=hi,groups=charged,leaves=leaves.most_common(60))
 
 if __name__=="__main__":

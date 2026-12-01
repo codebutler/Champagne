@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import struct
 import subprocess
 import time
@@ -25,7 +26,11 @@ p.add_argument("--runs", type=int, default=3)
 p.add_argument("--iterations", type=int, default=10000000)
 p.add_argument("--rep-check",action="store_true",help="use an eight-instruction REP store fixture for counter validation")
 p.add_argument("--watchdog", type=int, default=1800)
+p.add_argument("--pause-font-wait", type=float, default=0,
+               help="positive control: suspend this generator process during its first three-second wait")
 args = p.parse_args()
+if args.pause_font_wait and (args.program != "genatsdb" or args.profile or args.pause_font_wait < 0):
+    p.error("the font deadline control requires genatsdb and a positive duration without a V8 profile")
 if os.getpriority(os.PRIO_PROCESS, 0) < 10:
     os.setpriority(os.PRIO_PROCESS, 0, 10)
 
@@ -106,7 +111,7 @@ def sample_workers(pid, main_tid, output, previous):
 for _ in range(args.runs):
     overlay_state = "warm" if args.seed else "cold"
     cell = "-".join((args.engine, args.program, args.budget, args.counts or "raw", overlay_state,
-                     "trace" if os.getenv("CHAMPAGNE_LOG") else ("idle" if args.through_idle else ("profile" if args.profile else "time"))))
+                     "pause" if args.pause_font_wait else "trace" if os.getenv("CHAMPAGNE_LOG") else ("idle" if args.through_idle else ("profile" if args.profile else "time"))))
     out = args.out.resolve() / (cell + "-" + str(time.time_ns()))
     out.mkdir(parents=True)
     overlay = out/"overlay"
@@ -146,7 +151,19 @@ for _ in range(args.runs):
     start = time.monotonic()
     print("RUN", out.name, "load", round(load,2), flush=True)
     with (out/"stdout").open("wb") as stdout, (out/"stderr").open("wb") as stderr:
-        proc = subprocess.Popen(cmd, env=env, stdout=stdout, stderr=stderr)
+        proc = subprocess.Popen(cmd, env=env, stdout=stdout,
+                                stderr=subprocess.PIPE if args.pause_font_wait else stderr)
+        paused = False
+        if args.pause_font_wait:
+            for line in proc.stderr:
+                stderr.write(line)
+                if not paused and line.startswith(b"FONTWAIT begin"):
+                    os.kill(proc.pid, signal.SIGSTOP)
+                    try:
+                        time.sleep(args.pause_font_wait)
+                    finally:
+                        os.kill(proc.pid, signal.SIGCONT)
+                    paused = True
         with (out/"thread.tsv").open("w") as samples, (out/"workers.tsv").open("w") as workers:
             tid = 0
             previous = {}
@@ -178,7 +195,7 @@ for _ in range(args.runs):
     if args.program == "textedit":
         frame = "first document window after" in log if args.through_idle else "document" in marks
         valid = valid and frame and (out/"screen.png").is_file()
-    result = dict(valid=valid, cell=cell, node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0], start=start, wall=wall,
+    result = dict(valid=valid, cell=cell, trial_round=os.getenv("CHAMPAGNE_TRIAL_ROUND","primary"), host_pause=args.pause_font_wait if paused else 0, node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0], start=start, wall=wall,
                   user=ru.ru_utime, sys=ru.ru_stime, rss=ru.ru_maxrss, status=proc.returncode,
                   major_faults=ru.ru_majflt,minor_faults=ru.ru_minflt,voluntary_switches=ru.ru_nvcsw,
                   involuntary_switches=ru.ru_nivcsw,
