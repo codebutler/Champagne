@@ -16,13 +16,14 @@ for name in ("root", "native", "wasm", "out"):
     p.add_argument("--" + name, type=Path, required=True)
 p.add_argument("--seed", type=Path, help="copy this pre-warmed native overlay for each run")
 p.add_argument("--engine", choices=["native", "wasm"], required=True)
-p.add_argument("--program", choices=["echo", "sw_vers", "loop", "textedit"], required=True)
+p.add_argument("--program", choices=["echo", "sw_vers", "loop", "textedit","genatsdb"], required=True)
 p.add_argument("--budget", choices=["off", "instruction", "block"], required=True)
 p.add_argument("--counts", choices=["block", "exact"])
 p.add_argument("--profile", action="store_true")
 p.add_argument("--through-idle", action="store_true",help="continue after the first document to observe background font generation")
 p.add_argument("--runs", type=int, default=3)
 p.add_argument("--iterations", type=int, default=10000000)
+p.add_argument("--rep-check",action="store_true",help="use an eight-instruction REP store fixture for counter validation")
 p.add_argument("--watchdog", type=int, default=1800)
 args = p.parse_args()
 if os.getpriority(os.PRIO_PROCESS, 0) < 10:
@@ -58,6 +59,11 @@ def make_loop(path):
     # mov ecx,N; xor eax,eax; inc eax; dec ecx; jnz loop; xor edi,edi;
     # mov eax,SYS_exit; syscall. The entry retires exactly 3*N+5 instructions.
     code = b"\xb9" + struct.pack("<I", args.iterations) + bytes.fromhex("31c0 ffc0 ffc9 75fa 31ff b801000002 0f05")
+    if args.rep_check:
+        assert 0 < args.iterations <= 2048
+        # A stack buffer, REP STOSB, and exit. The entire entry retires eight
+        # instructions, independent of the number of bytes stored.
+        code = b"\xb9" + struct.pack("<I",args.iterations) + bytes.fromhex("4881ec00080000 4889e7 31c0 f3aa 31ff b801000002 0f05")
     assert 0 <= rip-vmaddr < filesize-len(code) and args.iterations > 0
     start = off + fileoff + rip-vmaddr
     data[start:start+len(code)] = code
@@ -100,7 +106,7 @@ def sample_workers(pid, main_tid, output, previous):
 for _ in range(args.runs):
     overlay_state = "warm" if args.seed else "cold"
     cell = "-".join((args.engine, args.program, args.budget, args.counts or "raw", overlay_state,
-                     "idle" if args.through_idle else ("profile" if args.profile else "time")))
+                     "trace" if os.getenv("CHAMPAGNE_LOG") else ("idle" if args.through_idle else ("profile" if args.profile else "time"))))
     out = args.out.resolve() / (cell + "-" + str(time.time_ns()))
     out.mkdir(parents=True)
     overlay = out/"overlay"
@@ -129,6 +135,7 @@ for _ in range(args.runs):
     else:
         cmd = [str(args.native.resolve()), "--root", str(args.root.resolve()), "--overlay", str(overlay)]
     programs = {"echo":["/bin/echo","hi"], "sw_vers":["/usr/bin/sw_vers"], "loop":["/benchloop"],
+                "genatsdb":["--watchdog",str(args.watchdog),"/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/genatsdb","-sysFonts","-nolocal"],
                 "textedit":["--idle-exit","3","--watchdog",str(args.watchdog),
                             "--screenshot",("/out/screen.png" if wasm else str(out/"screen.png")),
                             "/Applications/TextEdit.app/Contents/MacOS/TextEdit"]}
@@ -143,15 +150,15 @@ for _ in range(args.runs):
         with (out/"thread.tsv").open("w") as samples, (out/"workers.tsv").open("w") as workers:
             tid = 0
             previous = {}
-            while args.profile:
+            while args.profile or args.program == "textedit":
                 pid, status, ru = os.wait4(proc.pid, os.WNOHANG)
                 if pid:
                     break
                 tid, point = cpu_sample(proc.pid, tid)
                 if point:
                     print(*point, sep="\t", file=samples)
-                    sample_workers(proc.pid,tid,workers,previous)
-                time.sleep(.05)
+                    if args.profile: sample_workers(proc.pid,tid,workers,previous)
+                time.sleep(.05 if args.profile else .25)
             else:
                 _, status, ru = os.wait4(proc.pid, 0)
         proc.returncode = os.waitstatus_to_exitcode(status)
@@ -166,14 +173,18 @@ for _ in range(args.runs):
         valid = valid and output == "hi\n"
     if args.program == "sw_vers":
         valid = valid and "10.6.7" in output and "10J4139" in output
+    if args.program == "genatsdb":
+        valid = valid and "FontObjects generated =" in log
     if args.program == "textedit":
         frame = "first document window after" in log if args.through_idle else "document" in marks
         valid = valid and frame and (out/"screen.png").is_file()
     result = dict(valid=valid, cell=cell, node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0], start=start, wall=wall,
                   user=ru.ru_utime, sys=ru.ru_stime, rss=ru.ru_maxrss, status=proc.returncode,
+                  major_faults=ru.ru_majflt,minor_faults=ru.ru_minflt,voluntary_switches=ru.ru_nvcsw,
+                  involuntary_switches=ru.ru_nivcsw,
                   marks=marks, counters=list(map(int,counters[-1].split())) if counters else None,
                   fonts=re.findall(r"FontObjects generated = (\d+)",log),
-                  ats_timeouts=log.count("ATSFindFolder timeout"), iterations=args.iterations)
+                  ats_timeouts=log.count("ATSFindFolder timeout"), iterations=args.iterations,rep_check=args.rep_check)
     (out/"result.json").write_text(json.dumps(result)+"\n")
     print(json.dumps(result),flush=True)
     if not valid:

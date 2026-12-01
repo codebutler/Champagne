@@ -1,6 +1,6 @@
 # Attribution of Snow Leopard launch under WebAssembly
 
-The CLI budget matrix is complete. First-document profiles and overlay trials are in progress. The runtime-emitter decision is open.
+The CLI budget matrix is complete. First-document profiles and overlay trials are in progress. The runtime-emitter decision is open. Individual run records include the starting and ending load, user and system CPU seconds, measurement marks, retirement totals and outcome. [Run ledger](wasm-attribution/runs.tsv)
 
 ## Instruction budget
 
@@ -33,6 +33,14 @@ The finite-loop fixture in the runner copies the root's echo executable into the
 For the overlay A/B, each cold trial starts with an empty directory. Each warm trial receives an APFS copy-on-write clone of the same overlay from a completed native launch. Both wasm conditions mount the private overlay via NODEFS. The earlier feasibility run used MEMFS. The seed includes a 10,995,592-byte ATS annex, 174,080-byte ATS font file, 2,887,680-byte fontregistry.user, 356,352-byte LaunchServices store, and overlay metadata. No state is carried between trials.
 
 The profiler samples the Node isolate every 1 ms. Darwin libproc reports its main thread's user plus system time in nanoseconds. The runner polls that counter approximately every 50 ms. Within each observed interval we share its CPU delta among the V8 sample stacks whose timestamps fall inside the interval. The analysis clips at the main and first-document (or CLI completion) marks. V8 uses the uptime clock on this host and Node hrtime uses the raw monotonic clock, so each trial measures the offset between those clocks. Empty sample intervals, off-isolate work and boundary error are reported separately. These are sampled CPU estimates. Scheduler idle wall and process CPU are also timed directly around the no-runnable-thread poll. A sampling interval covers whatever inlined code the compiler retained in its outer function.
+
+## Reading the historical font logs
+
+Three new native through-idle trials also produced 179 objects after the document, with 12.49–13.60 total CPU seconds and starting loads of 52.61, 47.22 and 42.54.
+
+All three native feasibility logs put the 179-object message after the first document. The successful wasm log puts its zero-object message before the first document. The preceding guest messages identify an `ATSFindFolder` timeout for the system font directory and error −120 activating fonts. The other wasm attempt was blocked in TextEdit's font-registry Mach receive when its watchdog fired. The watchdog also found runnable fontd and LaunchServices threads. The foreground wait alone cannot account for the process's CPU or wall time.
+
+The x86-64 slice of `libATSServer.dylib` supplies a direct test. At unslid address 0x101a2, `ATSFindFolderWithInvalidatingCaches` initializes the relative timeout to three seconds. It creates a pthread at 0x1024a and waits on its condition variable at 0x10262. The worker calls `FSFindFolder` at 0x1041f. On return from the wait, the parent tests the worker's completion byte. If it is clear, it prints the timeout message and returns −120. The attribution build records wake reasons and elapsed times for the generator's three-second waits.
 
 ## Reproduction
 
