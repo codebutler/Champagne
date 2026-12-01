@@ -14,6 +14,9 @@ namespace champagne::cpu::unicorn {
 class UnicornCpu final : public Cpu {
 public:
     UnicornCpu();
+#ifdef CHAMPAGNE_ATTRIBUTION
+    void set_objc_range(uint64_t start, uint64_t end) override;
+#endif
     ~UnicornCpu() override;
 
     void map(uint64_t guest, uint64_t size, uint8_t* host, int prot) override;

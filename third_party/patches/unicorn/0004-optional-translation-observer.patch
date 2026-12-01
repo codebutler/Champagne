@@ -1,0 +1,26 @@
+--- a/qemu/accel/tcg/translator.c
++++ b/qemu/accel/tcg/translator.c
+@@ -31,6 +31,12 @@
+     }
+ #endif
+ }
++
++/* The private attribution build uses a fresh tag per emitted translation so
++ * execution counters survive invalidation and are not merged by address. */
++#ifdef CHAMPAGNE_ATTRIBUTION
++uint32_t (*champagne_block_tag)(void *, uint64_t, uint32_t, uint32_t);
++#endif
+
+ void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
+                      CPUState *cpu, TranslationBlock *tb, int max_insns)
+@@ -167,5 +173,10 @@
+         }
+
+         tcg_op->args[1] = db->tb->size;
++#ifdef CHAMPAGNE_ATTRIBUTION
++        if (champagne_block_tag) {
++            tcg_op->args[1] = champagne_block_tag(uc, tb->pc, tb->size, tb->icount);
++        }
++#endif
+     }
+ }

@@ -14,6 +14,14 @@ option(CHAMPAGNE_BACKEND_NATIVE "Build the native x86-64 CPU backend (not writte
 option(CHAMPAGNE_SYSTEM_UNICORN "Link an installed Unicorn instead of third_party/unicorn" OFF)
 option(CHAMPAGNE_TESTS "Build the unit tests" ON)
 
+option(CHAMPAGNE_ATTRIBUTION "Build the opt-in CPU attribution probes" OFF)
+if(CHAMPAGNE_ATTRIBUTION)
+    if(CHAMPAGNE_SYSTEM_UNICORN)
+        message(FATAL_ERROR "Attribution needs the bundled Unicorn translation observer")
+    endif()
+    add_compile_definitions(CHAMPAGNE_ATTRIBUTION)
+endif()
+
 include(cmake/Platform.cmake)
 include(cmake/Warnings.cmake)
 

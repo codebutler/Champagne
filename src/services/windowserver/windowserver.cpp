@@ -1,3 +1,6 @@
+#ifdef CHAMPAGNE_ATTRIBUTION
+#include "core/attribution.h"
+#endif
 #include "services/windowserver/windowserver.h"
 
 #include <algorithm>
@@ -552,6 +555,12 @@ void WindowServer::flush(Window* w) {
     w->flushes++;
     if (!first_document_ && w->ordered && std::min(w->width(), w->height()) > 100) {
         first_document_ = true;
+#ifdef CHAMPAGNE_ATTRIBUTION
+        if (std::getenv("CHAMPAGNE_FIRST_DOCUMENT")) {
+            attribution::mark("document");
+            k_.request_stop();
+        }
+#endif
         std::fprintf(stderr, "[champagne] first document window after %.2fs\n",
                      double(host::monotonic_ns() - started_) / 1e9);
     }

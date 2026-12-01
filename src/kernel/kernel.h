@@ -76,6 +76,7 @@ public:
     // fork: a copy of `parent` running a copy of `caller`.
     Task* fork_task(Task& parent, Thread& caller);
     void thread_exit(Thread& t);        // may be the current thread
+    void request_stop() { stop_requested_ = true; }
     bool slice_over() const;            // the running thread should yield at this trap
     void task_exit(Task& task, int status);
     uint64_t next_tid() { return next_tid_++; }
@@ -141,6 +142,9 @@ private:
     void run_thread(Thread* t);
     void reap();
     void poll_host(int64_t timeout_ns);
+#ifdef CHAMPAGNE_ATTRIBUTION
+    void poll_idle(int64_t timeout_ns);
+#endif
     void fire_callouts();
     void stall_breaker();
 
@@ -185,6 +189,7 @@ private:
     std::vector<std::function<bool()>> pollers_;
     std::vector<ImageObserver> image_observers_;
     std::vector<ExitObserver> exit_observers_;
+    bool stop_requested_ = false;
     bool session_over() const;
 
     uint64_t boot_sec_ = 0;

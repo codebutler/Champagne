@@ -1,4 +1,7 @@
 #include "cpu/unicorn/unicorn_cpu.h"
+#ifdef CHAMPAGNE_ATTRIBUTION
+#include "cpu/unicorn/attribution.h"
+#endif
 
 #if defined(_MSC_VER)
 #pragma warning(push)
@@ -81,9 +84,19 @@ UnicornCpu::UnicornCpu() {
     check(uc_hook_add(uc_, &h, UC_HOOK_INTR, reinterpret_cast<void*>(hook_interrupt), this, 1, 0),
           "interrupt hook");
     hooks_[2] = h;
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::attach(uc_, this);
+#endif
 }
 
+#ifdef CHAMPAGNE_ATTRIBUTION
+void UnicornCpu::set_objc_range(uint64_t start, uint64_t end) { probe::objc(uc_, start, end); }
+#endif
+
 UnicornCpu::~UnicornCpu() {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::detach(uc_);
+#endif
     if (uc_) uc_close(uc_);
 }
 
@@ -160,6 +173,9 @@ void UnicornCpu::float_changed(ThreadState& ts) {
 }
 
 void UnicornCpu::forget(ThreadState& ts) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::forget(uc_, &ts);
+#endif
     if (float_owner_ == &ts) float_owner_ = nullptr;
 }
 
@@ -186,7 +202,9 @@ RunResult UnicornCpu::run(ThreadState& ts, TrapHandler& handler) {
     have_fault_ = false;
     interrupted_.store(false, std::memory_order_relaxed);
 
-#ifdef __EMSCRIPTEN__
+#if defined(CHAMPAGNE_ATTRIBUTION)
+    size_t instruction_budget = probe::begin(uc_, &ts);
+#elif defined(__EMSCRIPTEN__)
     // Bound a non-trapping guest on a host without a stall-breaker thread.
     constexpr size_t instruction_budget = 100000;
 #else
@@ -249,6 +267,9 @@ void UnicornCpu::on_syscall() {
 }
 
 bool UnicornCpu::on_bad_memory(int type, uint64_t addr, int size) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::fault(uc_, static_cast<uc_mem_type>(type));
+#endif
     have_fault_ = true;
     fault_ = RunResult{Stop::Fault};
     fault_.fault_addr = addr;

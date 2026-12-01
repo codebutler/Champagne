@@ -3,6 +3,9 @@ Module.preRun = [() => {
   FS.mkdir('/guest');
   FS.mount(NODEFS, { root: process.env.CHAMPAGNE_ROOT }, '/guest');
   FS.mkdir('/overlay');
+  if (process.env.CHAMPAGNE_OVERLAY) {
+    FS.mount(NODEFS, { root: process.env.CHAMPAGNE_OVERLAY }, '/overlay');
+  }
   if (process.env.CHAMPAGNE_OUTPUT) {
     FS.mkdir('/out');
     FS.mount(NODEFS, { root: process.env.CHAMPAGNE_OUTPUT }, '/out');
@@ -22,7 +25,7 @@ Module.preRun = [() => {
         JSON.stringify({ linearBytes: HEAPU8.byteLength, reads }));
     });
   }
-  for (const name of ['CHAMPAGNE_LOG','CHAMPAGNE_TRACE','CHAMPAGNE_INPUT']) {
+  for (const name of ['CHAMPAGNE_LOG','CHAMPAGNE_TRACE','CHAMPAGNE_INPUT','CHAMPAGNE_BUDGET','CHAMPAGNE_COUNTS','CHAMPAGNE_BLOCKS','CHAMPAGNE_FIRST_DOCUMENT','CHAMPAGNE_METRICS','CHAMPAGNE_FONT_TRACE']) {
     if (process.env[name]) ENV[name] = process.env[name];
   }
 }];

@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Run a single measurement cell serially on macOS. Keep raw logs outside the tree."""
+import argparse
+import ctypes
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import time
+
+p = argparse.ArgumentParser(description=__doc__)
+for name in ("root", "native", "wasm", "out"):
+    p.add_argument("--" + name, type=Path, required=True)
+p.add_argument("--seed", type=Path, help="copy this pre-warmed native overlay for each run")
+p.add_argument("--engine", choices=["native", "wasm"], required=True)
+p.add_argument("--program", choices=["echo", "sw_vers", "loop", "textedit"], required=True)
+p.add_argument("--budget", choices=["off", "instruction", "block"], required=True)
+p.add_argument("--counts", choices=["block", "exact"])
+p.add_argument("--profile", action="store_true")
+p.add_argument("--runs", type=int, default=3)
+p.add_argument("--iterations", type=int, default=10000000)
+p.add_argument("--watchdog", type=int, default=1800)
+args = p.parse_args()
+if os.getpriority(os.PRIO_PROCESS, 0) < 10:
+    os.setpriority(os.PRIO_PROCESS, 0, 10)
+
+def make_loop(path):
+    # Preserve the guest's own loader and dyld environment. Change the entry in
+    # a disposable overlay copy of /bin/echo, never the supplied system image.
+    data = bytearray((args.root / "bin/echo").read_bytes())
+    off = 0
+    if data[:4] == bytes.fromhex("cafebabe"):
+        count, = struct.unpack_from(">I", data, 4)
+        for i in range(count):
+            cpu, _, start, length, _ = struct.unpack_from(">5I", data, 8 + i * 20)
+            if cpu == 0x1000007:
+                off = start
+                break
+    assert struct.unpack_from("<II", data, off) == (0xfeedfacf, 0x1000007)
+    ncmds, = struct.unpack_from("<I", data, off + 16)
+    pos = off + 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", data, pos)
+        if cmd == 25 and data[pos+8:pos+24].rstrip(b"\0") == b"__TEXT":
+            vmaddr, _, fileoff, filesize = struct.unpack_from("<QQQQ", data, pos+24)
+        if cmd == 5:
+            rip, = struct.unpack_from("<Q", data, pos+16+16*8)
+        pos += size
+    # mov ecx,N; xor eax,eax; inc eax; dec ecx; jnz loop; xor edi,edi;
+    # mov eax,SYS_exit; syscall. The entry retires exactly 3*N+5 instructions.
+    code = b"\xb9" + struct.pack("<I", args.iterations) + bytes.fromhex("31c0 ffc0 ffc9 75fa 31ff b801000002 0f05")
+    assert 0 <= rip-vmaddr < filesize-len(code) and args.iterations > 0
+    start = off + fileoff + rip-vmaddr
+    data[start:start+len(code)] = code
+    path.write_bytes(data)
+    path.chmod(0o755)
+
+libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+libproc.proc_pidinfo.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int)
+def cpu_sample(pid, tid):
+    # Darwin SDK PROC_PIDLISTTHREADS and PROC_PIDTHREADINFO use Mach thread
+    # handles. The first handle belongs to Node's initial (V8 isolate) thread.
+    if not tid:
+        ids = (ctypes.c_uint64 * 128)()
+        if libproc.proc_pidinfo(pid, 6, 0, ids, ctypes.sizeof(ids)) < 8:
+            return 0, None
+        tid = ids[0]
+    info = ctypes.create_string_buffer(112)
+    if libproc.proc_pidinfo(pid, 5, tid, info, len(info)) <= 0:
+        return 0, None
+    user, system = struct.unpack_from("=QQ", info.raw)
+    return tid, (time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)//1000, (user+system)//1000)
+
+for _ in range(args.runs):
+    overlay_state = "warm" if args.seed else "cold"
+    cell = "-".join((args.engine, args.program, args.budget, args.counts or "raw", overlay_state,
+                     "profile" if args.profile else "time"))
+    out = args.out.resolve() / (cell + "-" + str(time.time_ns()))
+    out.mkdir(parents=True)
+    overlay = out/"overlay"
+    overlay.mkdir()
+    if args.seed:
+        subprocess.run(["/bin/cp", "-cR", str(args.seed.resolve())+"/.", str(overlay)], check=True)
+    if args.program == "loop":
+        make_loop(overlay/"benchloop")
+    env = dict(os.environ, CHAMPAGNE_METRICS="1", CHAMPAGNE_FIRST_DOCUMENT="1",
+               CHAMPAGNE_FONT_TRACE="1", CHAMPAGNE_BUDGET=args.budget, CHAMPAGNE_ROOT=str(args.root.resolve()),
+               CHAMPAGNE_OVERLAY=str(overlay), CHAMPAGNE_OUTPUT=str(out))
+    env.pop("CHAMPAGNE_COUNTS", None)
+    if args.counts:
+        env["CHAMPAGNE_COUNTS"] = args.counts
+    wasm = args.engine == "wasm"
+    if args.counts == "exact":
+        env["CHAMPAGNE_BLOCKS"] = "/out/blocks.csv" if wasm else str(out/"blocks.csv")
+    if wasm:
+        cmd = ["node"]
+        if args.profile:
+            cmd += ["--cpu-prof", "--cpu-prof-interval=1000", "--cpu-prof-dir="+str(out),
+                    "--cpu-prof-name=cpu.cpuprofile"]
+        cmd += [str(args.wasm.resolve()), "--root", "/guest", "--overlay", "/overlay"]
+    else:
+        cmd = [str(args.native.resolve()), "--root", str(args.root.resolve()), "--overlay", str(overlay)]
+    programs = {"echo":["/bin/echo","hi"], "sw_vers":["/usr/bin/sw_vers"], "loop":["/benchloop"],
+                "textedit":["--idle-exit","3","--watchdog",str(args.watchdog),
+                            "--screenshot",("/out/screen.png" if wasm else str(out/"screen.png")),
+                            "/Applications/TextEdit.app/Contents/MacOS/TextEdit"]}
+    cmd += programs[args.program]
+    load = os.getloadavg()[0]
+    # V8 profiles use mach_absolute_time. libuv hrtime uses MONOTONIC_RAW.
+    offset = time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    start = time.monotonic()
+    print("RUN", out.name, "load", round(load,2), flush=True)
+    with (out/"stdout").open("wb") as stdout, (out/"stderr").open("wb") as stderr:
+        proc = subprocess.Popen(cmd, env=env, stdout=stdout, stderr=stderr)
+        with (out/"thread.tsv").open("w") as samples:
+            tid = 0
+            while args.profile:
+                pid, status, ru = os.wait4(proc.pid, os.WNOHANG)
+                if pid:
+                    break
+                tid, point = cpu_sample(proc.pid, tid)
+                if point:
+                    print(*point, sep="\t", file=samples)
+                time.sleep(.05)
+            else:
+                _, status, ru = os.wait4(proc.pid, 0)
+        proc.returncode = os.waitstatus_to_exitcode(status)
+    wall = time.monotonic()-start
+    log = (out/"stderr").read_text(errors="replace")
+    marks = {m[0]:list(map(float,m[1:])) for line in log.splitlines() if line.startswith("METRIC ")
+             for m in [line.split()[1:]]}
+    counters = re.findall(r"^COUNTS ([0-9 ]+)$", log, re.M)
+    output = (out/"stdout").read_text(errors="replace")
+    valid = proc.returncode == 0
+    if args.program == "echo":
+        valid = valid and output == "hi\n"
+    if args.program == "sw_vers":
+        valid = valid and "10.6.7" in output and "10J4139" in output
+    if args.program == "textedit":
+        valid = valid and "document" in marks and (out/"screen.png").is_file()
+    result = dict(valid=valid, cell=cell, node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0], start=start, wall=wall,
+                  user=ru.ru_utime, sys=ru.ru_stime, rss=ru.ru_maxrss, status=proc.returncode,
+                  marks=marks, counters=list(map(int,counters[-1].split())) if counters else None,
+                  fonts=re.findall(r"FontObjects generated = (\d+)",log),
+                  ats_timeouts=log.count("ATSFindFolder timeout"), iterations=args.iterations)
+    (out/"result.json").write_text(json.dumps(result)+"\n")
+    print(json.dumps(result),flush=True)
+    if not valid:
+        print("Unsuccessful trial; retain for the completion denominator",flush=True)

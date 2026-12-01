@@ -1,3 +1,6 @@
+#ifdef CHAMPAGNE_ATTRIBUTION
+#include "core/attribution.h"
+#endif
 // champagne: run a Mac OS X 10.6 x86-64 program.
 //
 //   champagne --root ROOT [--overlay DIR] [--uid N] [--screenshot PNG] [--window] PROGRAM [ARGS...]
@@ -100,6 +103,9 @@ double env_double(const char* name, double def) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    attribution::mark("main");
+#endif
     kernel::Config cfg;
     std::string screenshot;
     bool window = false;
@@ -180,6 +186,9 @@ int main(int argc, char** argv) {
             o.uid = cfg.uid;
             k.spawn(program, args, env, o);
             int c = k.run();
+#ifdef CHAMPAGNE_ATTRIBUTION
+            attribution::mark("completed");
+#endif
             svc.finish();
             return c;
         } catch (const std::exception& e) {

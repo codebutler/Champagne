@@ -1,6 +1,11 @@
 #include "kernel/sched/scheduler.h"
 
 #include <algorithm>
+#ifdef CHAMPAGNE_ATTRIBUTION
+#include <cstdio>
+#include <cstdlib>
+#include "kernel/kernel.h"
+#endif
 
 #include "core/log.h"
 #include "kernel/task.h"
@@ -57,6 +62,23 @@ void Scheduler::park(Thread& t) {
 
 void Scheduler::block(Thread& t, Wait w) {
     unlink(t);
+#ifdef CHAMPAGNE_ATTRIBUTION
+    static const bool trace_fonts = std::getenv("CHAMPAGNE_FONT_TRACE") != nullptr;
+    if (trace_fonts && w.deadline && w.cont && t.task().name().ends_with("genatsdb")) {
+        auto start = t.task().kernel().now();
+        auto seconds = (double(w.deadline) - double(start)) / 1e9;
+        if (seconds >= 2.5 && seconds <= 3.5) {
+            std::fprintf(stderr, "FONTWAIT begin %llu %s %.3f\n", (unsigned long long)t.tid(), w.desc.c_str(), seconds);
+            w.cont = [start, cont = std::move(w.cont)](Thread& th, WakeReason reason) {
+                auto result = cont(th, reason);
+                std::fprintf(stderr, "FONTWAIT wake %llu %s %.3f\n", (unsigned long long)th.tid(),
+                             reason == WakeReason::TimedOut ? "timeout" : "wake",
+                             double(th.task().kernel().now() - start) / 1e9);
+                return result;
+            };
+        }
+    }
+#endif
     t.wait = std::move(w);
     t.run = Thread::State::Blocked;
     t.woken = false;

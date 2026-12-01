@@ -29,5 +29,5 @@ if [ ! -d "$uc" ]; then
   trap - EXIT
 fi
 emcmake cmake -S "$src" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCHAMPAGNE_UNICORN_SOURCE="$uc" -DCHAMPAGNE_TESTS=OFF -DCMAKE_C_FLAGS=-sSUPPORT_LONGJMP=wasm -DCMAKE_CXX_FLAGS=-fwasm-exceptions
-cmake --build "$out" --target champagne --parallel 4
+  -DCHAMPAGNE_UNICORN_SOURCE="$uc" -DCHAMPAGNE_ATTRIBUTION="${CHAMPAGNE_ATTRIBUTION:-OFF}" -DCHAMPAGNE_TESTS=OFF -DCMAKE_C_FLAGS=-sSUPPORT_LONGJMP=wasm -DCMAKE_CXX_FLAGS=-fwasm-exceptions
+cmake --build "$out" --target champagne --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"

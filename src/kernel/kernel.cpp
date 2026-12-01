@@ -1,3 +1,6 @@
+#ifdef CHAMPAGNE_ATTRIBUTION
+#include "core/attribution.h"
+#endif
 #include "kernel/kernel.h"
 
 #include <algorithm>
@@ -184,7 +187,7 @@ void Kernel::reap() {
     dead_tasks_.clear();
 }
 
-bool Kernel::slice_over() const { return now() >= slice_end_ && sched_.other_runnable(current_); }
+bool Kernel::slice_over() const { return stop_requested_ || (now() >= slice_end_ && sched_.other_runnable(current_)); }
 
 uint64_t Kernel::callout(uint64_t deadline, std::function<void()> fn) {
     uint64_t id = next_callout_++;
@@ -289,6 +292,17 @@ void Kernel::run_thread(Thread* t) {
     }
 }
 
+#ifdef CHAMPAGNE_ATTRIBUTION
+// Keep a named frame for CPU samples while no guest thread can run.
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#endif
+void Kernel::poll_idle(int64_t timeout_ns) {
+    attribution::IdleSample sample;
+    poll_host(timeout_ns);
+}
+#endif
+
 int Kernel::run() {
     std::lock_guard g(lock_);
     start_ns_ = now();
@@ -297,7 +311,7 @@ int Kernel::run() {
     const uint64_t idle_window = uint64_t(cfg_.idle_exit_s * 1e9);
     const uint64_t watchdog = uint64_t(cfg_.watchdog_s * 1e9);
 
-    while (!session_over()) {
+    while (!stop_requested_ && !session_over()) {
         reap();
         if (tasks_.empty() || sched_.threads().empty()) break;
         fire_callouts();
@@ -336,7 +350,11 @@ int Kernel::run() {
                 if (!wake || c.deadline < wake) wake = c.deadline;
             int64_t timeout = 10'000'000;
             if (wake) timeout = std::min<int64_t>(timeout, int64_t(wake) - int64_t(now()));
+#ifdef CHAMPAGNE_ATTRIBUTION
+            poll_idle(std::max<int64_t>(timeout, 0));
+#else
             poll_host(std::max<int64_t>(timeout, 0));
+#endif
             continue;
         }
         uint64_t t0 = now();
