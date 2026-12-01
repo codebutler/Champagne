@@ -39,7 +39,7 @@ Each Node process mounts the host root with NODEFS and creates an empty writable
 
 All runs used the same shared Apple M1 Pro (10 cores, 32 GiB), macOS 27.0 build 26A428, arm64 Node 26.13.1, Emscripten 7.0.0-git with clang 24.0.0git, and Ninja Release builds. Native used Apple clang 21.0.0. No browser participated in these measurements. The system load average sampled during the trials was 34.25 over one minute. The install DVD was 8,535,310,336 bytes, SHA-1 `a9becb64dce5b585536c1e1b8409af7612efe978`, extracted with `tools/make_root.sh`. The guest identified itself as **Mac OS X 10.6.7, build 10J4139**. The directory used 4.70 GiB of allocated storage. [Installer record](https://archive.org/details/mbp-13-install-dvd-10.6.7)
 
-Wall times below run from process launch through exit, including Node startup. RSS comes from the macOS child-process high-water mark (`wait4().ru_maxrss`, bytes). Each entry lists the three consecutive independent runs in order. Filesystem caches were left warm between trials. CLI exit status and stdout were checked. TextEdit's first frame uses the WindowServer's first flush of an ordered window larger than 100 points on both axes. Whole-process RSS includes startup and the three-second idle-exit period.
+Wall times below run from process launch through exit, including Node startup. RSS comes from the macOS child-process high-water mark (`wait4().ru_maxrss`, bytes). The CLI and native TextEdit entries list three consecutive independent runs in order. The two wasm TextEdit rows are individual attempts. Filesystem caches were left warm between trials. CLI exit status and stdout were checked. TextEdit's first frame uses the WindowServer's first flush of an ordered window larger than 100 points on both axes. Whole-process RSS includes startup and the three-second idle-exit period.
 
 | Workload | Wall seconds | Peak RSS per run, MiB | First document, seconds |
 | --- | --- | --- | --- |
@@ -48,6 +48,8 @@ Wall times below run from process launch through exit, including Node startup. R
 | Native sw_vers | 0.155, 0.137, 0.174 | 32.2, 32.1, 32.2 | — |
 | Node wasm sw_vers | 4.180, 2.357, 1.788 | 194.3, 196.8, 224.4 | — |
 | Native TextEdit | 19.155, 19.330, 30.506 | 587.5, 743.6, 394.7 | 12.94, 13.16, 23.79 |
+| Node wasm TextEdit, file tracing | 602.666 (watchdog) | 862.4 | 588.40 |
+| Node wasm TextEdit, untraced repeat | 1202.760 (watchdog) | 331.3 | No document by 1,200 s |
 
 The median launch-to-exit slowdown was 19.0× for echo and 15.2× for sw_vers. As a startup control, the native launcher's help path took 15–184 ms, the Node launcher's help path 281–503 ms, and an empty Node process 153–316 ms (four runs each, same host). Per-process measurements on this shared host vary substantially.
 
@@ -70,6 +72,8 @@ An independent macOS trace of successful `read` and `pread` calls (Darwin interp
 A single wasm32 address space held TextEdit and its guest daemons through the document frame. The traced Node run reached 2.84 GiB of linear memory and 862.4 MiB peak process RSS. Linear memory measures allocated Wasm capacity, while RSS measures resident pages for the whole process. The evidence supports wasm32 for these workloads. The headroom under the configured 4 GiB limit is about 1.16 GiB for this trace.
 
 ## TextEdit as a browser window
+
+Only one of two full wasm TextEdit trials reached a document. The untraced repeat timed out after 1,200 s and produced no screenshot. At 1,157 s elapsed it had consumed 156 s of process CPU time. Its watchdog stack showed TextEdit waiting in a Mach receive for the font registry, fontd inserting font names through SQLite, and two runnable LaunchServices registration tasks parsing property lists. That locates the wait at the deadline. The relative contributions of shared-host contention, interpreter cost, and guest scheduling to the run-to-run difference remain unresolved.
 
 The [composited wasm screenshot](wasm-spike/textedit.png) shows the Untitled document, ruler, formatting controls and menu bar. Across the 1024 × 768 image, exactly 14 pixels differed from the first native run, all in the one-pixel-wide insertion caret. The saved PNG was recompressed losslessly and checked against the original.
 
