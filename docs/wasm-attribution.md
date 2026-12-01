@@ -1,6 +1,6 @@
 # Attribution of Snow Leopard launch under WebAssembly
 
-The CLI budget matrix is complete. First-document profiles and overlay trials are in progress. The runtime-emitter decision is open. Individual run records include the starting and ending load, user and system CPU seconds, measurement marks, retirement totals and outcome. [Run ledger](wasm-attribution/runs.tsv)
+The CLI timing, retirement and profiler cohorts are complete. The first-document and overlay cohorts are still collecting independent repeats. Individual run records include the starting and ending load, user and system CPU seconds, measurement marks, retirement totals and outcome. [Run ledger](wasm-attribution/runs.tsv)
 
 ## Instruction budget
 
@@ -17,6 +17,12 @@ The CLI budget matrix is complete. First-document profiles and overlay trials ar
 | loop | block | 30.6025 (30.6025–30.6025) | 1.453 (1.386–1.476) | 2.65 (1.71–3.64) | 3 / 3 |
 
 Cells show the median followed by the minimum and maximum. Each of the nine timing cells used fresh processes for three raw measurements and three retirement traces. The analytic check at 1,000 iterations counted exactly 3,005 guest instructions in the fixture entry in all three budget modes.
+
+## CLI profiles and first-document observations
+
+Three sw_vers profiles with worker accounting put the interpreter loop itself at **38.40% [38.08–41.68%] of process CPU**. Inclusive translation took **11.87% [10.22–12.76%]**. In three independent retirement traces about 91.98% of instructions belonged to blocks entered at least 100 times. The 1,415 qualifying instances accounted for 10.03% of translations. At least 83.15% of retirement remained after those blocks' first 100 entries. Commpage memory routines accounted for 0.6568% and ordinary objc_msgSend for 0.1445%. [CPU by trial](wasm-attribution/profiles.tsv) · [Heat by trial](wasm-attribution/heat.tsv)
+
+The first warm TextEdit instruction-budget profile reached the document in 204.56 process CPU seconds from main, with 136.44 seconds (66.70%) in the interpreter loop. The first warm block-budget profile took 74.44 seconds, including 42.48 seconds (57.07%) in the loop. A separate warm instruction-budget trace retired 1,613,139,492 guest instructions. 98.43% were in blocks entered at least 100 times. These GUI observations are single trials pending the full matched cohorts. [Translation counts](wasm-attribution/blocks)
 
 ## Measurement design
 

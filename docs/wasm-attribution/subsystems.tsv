@@ -1,0 +1,15 @@
+trial	load	group	seconds	percent
+wasm-sw_vers-instruction-raw-cold-profile-1796161835707824000	63.665039	kernel/CMakeFiles	0.141599	8.607343
+wasm-sw_vers-instruction-raw-cold-profile-1796161835707824000	63.665039	services/CMakeFiles	0.005146	0.312807
+wasm-sw_vers-instruction-raw-cold-profile-1796161893987343000	62.36377	kernel/CMakeFiles	0.168274	9.866919
+wasm-sw_vers-instruction-raw-cold-profile-1796161893987343000	62.36377	services/CMakeFiles	0.00443	0.25974
+wasm-sw_vers-instruction-raw-cold-profile-1796161951146110000	43.732422	kernel/CMakeFiles	0.204439	12.268146
+wasm-sw_vers-instruction-raw-cold-profile-1796161951146110000	43.732422	services/CMakeFiles	0.006712	0.402789
+wasm-sw_vers-instruction-raw-cold-profile-1796162002157749000	42.51416	kernel/CMakeFiles	0.158449	9.587149
+wasm-sw_vers-instruction-raw-cold-profile-1796162002157749000	42.51416	services/CMakeFiles	0.00555	0.335793
+wasm-sw_vers-instruction-raw-cold-profile-1796163072966883000	49.614746	kernel/CMakeFiles	0.192129	10.797906
+wasm-sw_vers-instruction-raw-cold-profile-1796163072966883000	49.614746	services/CMakeFiles	0.003613	0.203048
+wasm-textedit-block-raw-warm-profile-1796165619547814000	49.822754	kernel/CMakeFiles	6.985308	9.383943
+wasm-textedit-block-raw-warm-profile-1796165619547814000	49.822754	services/CMakeFiles	0.105068	0.141147
+wasm-textedit-instruction-raw-warm-profile-1796163177022980000	40.061035	kernel/CMakeFiles	9.374627	4.58273
+wasm-textedit-instruction-raw-warm-profile-1796163177022980000	40.061035	services/CMakeFiles	0.151408	0.074015
