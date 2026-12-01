@@ -68,6 +68,19 @@ def analyze(out, origins):
             key = parent.get(key)
         return "unresolved"
     groups = {k:leaf_group(k) for k in nodes}
+    def subsystem(key, group):
+        if group not in {"kernel", "services"}:
+            return None
+        prefix = f"/src/{group}/"
+        while key in nodes:
+            name = nodes[key]["callFrame"]["functionName"]
+            source = origins.get(name, "")
+            if prefix in source:
+                unit = source.split(prefix, 1)[1].split("/", 1)[0]
+                return f"{group}/{unit if '.' not in unit else 'common'}"
+            key = parent.get(key)
+        return f"{group}/unresolved"
+    subsystems = {k:subsystem(k, group) for k,group in groups.items()}
     def translating(key):
         while key in nodes:
             name = nodes[key]["callFrame"]["functionName"]
@@ -97,6 +110,7 @@ def analyze(out, origins):
     stamps = [x[0] for x in points]
     charged = collections.Counter()
     leaves = collections.Counter()
+    detail = collections.Counter()
     host_states = collections.Counter()
     for first,second in zip(timeline,timeline[1:]):
         a, ac = first[:2]
@@ -114,6 +128,7 @@ def analyze(out, origins):
             if in_translation[key]: translation_cpu+=weight
             if "tcg_qemu_tb_exec" in nodes[key]["callFrame"]["functionName"]: dispatch_self+=weight
             charged[groups[key]]+=weight
+            if subsystems[key]: detail[subsystems[key]] += weight
             leaves[nodes[key]["callFrame"]["functionName"]]+=weight
     worker_names = collections.Counter()
     worker_file = out/"workers.tsv"
@@ -127,7 +142,7 @@ def analyze(out, origins):
     # This remainder includes threads too short to sample and interval boundaries.
     charged["other process CPU / sampling residual"] = proc_cpu-sum(charged.values())
     return dict(cpu=proc_cpu,dispatch_self=dispatch_self,translation_inclusive=translation_cpu,idle_cpu=idle_cpu,idle_wall=mark_end[3]-mark_start[3],
-                host_state_wall=host_states,worker_names=worker_names,profile_samples=len(points),begin=lo,end=hi,groups=charged,leaves=leaves.most_common(60))
+                host_state_wall=host_states,worker_names=worker_names,subsystems=detail,profile_samples=len(points),begin=lo,end=hi,groups=charged,leaves=leaves.most_common(60))
 
 if __name__=="__main__":
     p = argparse.ArgumentParser(description=__doc__)
