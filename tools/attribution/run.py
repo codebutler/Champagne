@@ -2,6 +2,7 @@
 """Run a single measurement cell serially on macOS. Keep raw logs outside the tree."""
 import argparse
 import ctypes
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -19,12 +20,18 @@ p.add_argument("--program", choices=["echo", "sw_vers", "loop", "textedit"], req
 p.add_argument("--budget", choices=["off", "instruction", "block"], required=True)
 p.add_argument("--counts", choices=["block", "exact"])
 p.add_argument("--profile", action="store_true")
+p.add_argument("--through-idle", action="store_true",help="continue after the first document to observe background font generation")
 p.add_argument("--runs", type=int, default=3)
 p.add_argument("--iterations", type=int, default=10000000)
 p.add_argument("--watchdog", type=int, default=1800)
 args = p.parse_args()
 if os.getpriority(os.PRIO_PROCESS, 0) < 10:
     os.setpriority(os.PRIO_PROCESS, 0, 10)
+
+args.out.mkdir(parents=True, exist_ok=True)
+# Multiple invocations can share an output directory while keeping runs serial.
+trial_lock = (args.out / ".measurement.lock").open("a")
+fcntl.flock(trial_lock, fcntl.LOCK_EX)
 
 def make_loop(path):
     # Preserve the guest's own loader and dyld environment. Change the entry in
@@ -71,12 +78,29 @@ def cpu_sample(pid, tid):
     if libproc.proc_pidinfo(pid, 5, tid, info, len(info)) <= 0:
         return 0, None
     user, system = struct.unpack_from("=QQ", info.raw)
-    return tid, (time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)//1000, (user+system)//1000)
+    state, = struct.unpack_from("=i", info.raw, 24)
+    return tid, (time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)//1000, (user+system)//1000, state)
+
+def sample_workers(pid, main_tid, output, previous):
+    ids = (ctypes.c_uint64 * 128)()
+    n = libproc.proc_pidinfo(pid, 6, 0, ids, ctypes.sizeof(ids))
+    stamp = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)//1000
+    for tid in ids[:max(0,n)//8]:
+        if tid == main_tid: continue
+        info = ctypes.create_string_buffer(112)
+        if libproc.proc_pidinfo(pid, 5, tid, info, len(info)) != len(info): continue
+        user, system = struct.unpack_from("=QQ",info.raw)
+        elapsed = (user+system)//1000
+        old = previous.get(tid,0)
+        previous[tid] = elapsed
+        if elapsed > old:
+            role = info.raw[48:].split(b"\0",1)[0].decode(errors="replace") or "(unnamed worker)"
+            print(stamp,tid,role,elapsed-old,sep="\t",file=output)
 
 for _ in range(args.runs):
     overlay_state = "warm" if args.seed else "cold"
     cell = "-".join((args.engine, args.program, args.budget, args.counts or "raw", overlay_state,
-                     "profile" if args.profile else "time"))
+                     "idle" if args.through_idle else ("profile" if args.profile else "time")))
     out = args.out.resolve() / (cell + "-" + str(time.time_ns()))
     out.mkdir(parents=True)
     overlay = out/"overlay"
@@ -89,6 +113,8 @@ for _ in range(args.runs):
                CHAMPAGNE_FONT_TRACE="1", CHAMPAGNE_BUDGET=args.budget, CHAMPAGNE_ROOT=str(args.root.resolve()),
                CHAMPAGNE_OVERLAY=str(overlay), CHAMPAGNE_OUTPUT=str(out))
     env.pop("CHAMPAGNE_COUNTS", None)
+    if args.through_idle:
+        env.pop("CHAMPAGNE_FIRST_DOCUMENT",None)
     if args.counts:
         env["CHAMPAGNE_COUNTS"] = args.counts
     wasm = args.engine == "wasm"
@@ -114,8 +140,9 @@ for _ in range(args.runs):
     print("RUN", out.name, "load", round(load,2), flush=True)
     with (out/"stdout").open("wb") as stdout, (out/"stderr").open("wb") as stderr:
         proc = subprocess.Popen(cmd, env=env, stdout=stdout, stderr=stderr)
-        with (out/"thread.tsv").open("w") as samples:
+        with (out/"thread.tsv").open("w") as samples, (out/"workers.tsv").open("w") as workers:
             tid = 0
+            previous = {}
             while args.profile:
                 pid, status, ru = os.wait4(proc.pid, os.WNOHANG)
                 if pid:
@@ -123,6 +150,7 @@ for _ in range(args.runs):
                 tid, point = cpu_sample(proc.pid, tid)
                 if point:
                     print(*point, sep="\t", file=samples)
+                    sample_workers(proc.pid,tid,workers,previous)
                 time.sleep(.05)
             else:
                 _, status, ru = os.wait4(proc.pid, 0)
@@ -139,7 +167,8 @@ for _ in range(args.runs):
     if args.program == "sw_vers":
         valid = valid and "10.6.7" in output and "10J4139" in output
     if args.program == "textedit":
-        valid = valid and "document" in marks and (out/"screen.png").is_file()
+        frame = "first document window after" in log if args.through_idle else "document" in marks
+        valid = valid and frame and (out/"screen.png").is_file()
     result = dict(valid=valid, cell=cell, node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0], start=start, wall=wall,
                   user=ru.ru_utime, sys=ru.ru_stime, rss=ru.ru_maxrss, status=proc.returncode,
                   marks=marks, counters=list(map(int,counters[-1].split())) if counters else None,

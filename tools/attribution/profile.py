@@ -86,9 +86,13 @@ def analyze(out, origins):
     stamps = [x[0] for x in points]
     charged = collections.Counter()
     leaves = collections.Counter()
-    for (a,ac),(b,bc) in zip(timeline,timeline[1:]):
+    host_states = collections.Counter()
+    for first,second in zip(timeline,timeline[1:]):
+        a, ac = first[:2]
+        b, bc = second[:2]
         left,right = max(a,lo),min(b,hi)
         if right<=left or bc<ac: continue
+        if len(first)>2: host_states[first[2]]+=(right-left)/1e6
         cpu = (bc-ac)/1e6*(right-left)/(b-a)
         i,j = bisect.bisect_left(stamps,left),bisect.bisect_left(stamps,right)
         if i==j:
@@ -99,10 +103,19 @@ def analyze(out, origins):
             if in_translation[key]: translation_cpu+=weight
             charged[groups[key]]+=weight
             leaves[nodes[key]["callFrame"]["functionName"]]+=weight
-    # Residual includes off-isolate threads and gaps at measurement boundaries.
+    worker_names = collections.Counter()
+    worker_file = out/"workers.tsv"
+    if worker_file.exists():
+        for line in worker_file.read_text().splitlines():
+            stamp,handle,role,delta = line.split("\t")
+            if lo <= int(stamp) <= hi:
+                worker_names[role] += int(delta)/1e6
+        for role, cpu in worker_names.items():
+            charged["worker "+role] += cpu
+    # This remainder includes threads too short to sample and interval boundaries.
     charged["other process CPU / sampling residual"] = proc_cpu-sum(charged.values())
     return dict(cpu=proc_cpu,translation_inclusive=translation_cpu,idle_cpu=idle_cpu,idle_wall=mark_end[3]-mark_start[3],
-                profile_samples=len(points),begin=lo,end=hi,groups=charged,leaves=leaves.most_common(60))
+                host_state_wall=host_states,worker_names=worker_names,profile_samples=len(points),begin=lo,end=hi,groups=charged,leaves=leaves.most_common(60))
 
 if __name__=="__main__":
     p = argparse.ArgumentParser(description=__doc__)
