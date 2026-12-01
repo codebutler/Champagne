@@ -24,7 +24,9 @@ Kernel::Kernel(Config cfg, std::unique_ptr<cpu::Backend> backend)
     clock_port_->kobj = mach::ClockObj{};
     commpage_ = commpage::build();
     boot_sec_ = uint64_t(host::realtime().sec) - 600;
+#ifndef __EMSCRIPTEN__
     breaker_ = std::make_unique<std::thread>([this] { stall_breaker(); });
+#endif
 }
 
 Kernel::~Kernel() {

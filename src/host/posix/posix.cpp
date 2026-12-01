@@ -9,7 +9,9 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#ifndef __EMSCRIPTEN__
 #include <sys/xattr.h>
+#endif
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -383,6 +385,12 @@ int listxattr(const std::string& path, std::vector<std::string>* names) {
     }
     return 0;
 }
+#elif defined(__EMSCRIPTEN__)
+// NODEFS and MEMFS have no extended attribute interface.
+int64_t getxattr(const std::string&, const std::string&, std::vector<uint8_t>*) { return -abi::kENOATTR; }
+int setxattr(const std::string&, const std::string&, std::span<const uint8_t>) { return -abi::kENOTSUP; }
+int removexattr(const std::string&, const std::string&) { return -abi::kENOATTR; }
+int listxattr(const std::string&, std::vector<std::string>*) { return 0; }
 #else
 int64_t getxattr(const std::string& path, const std::string& name, std::vector<uint8_t>* value) {
     ssize_t n = ::lgetxattr(path.c_str(), ("user." + name).c_str(), nullptr, 0);

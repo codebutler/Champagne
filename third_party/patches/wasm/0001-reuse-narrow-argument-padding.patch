@@ -1,0 +1,74 @@
+--- a/qemu/tcg/tcg.c
++++ b/qemu/tcg/tcg.c
+@@ -1491,19 +1491,9 @@
+     }
+ #endif /* TCG_TARGET_EXTEND_ARGS */
+ 
+-    /* Unicorn.js (TCI/WASM adapter ABI): every logical helper argument must
+-     * occupy a full (lo,hi) 32-bit register pair so the adapters can
+-     * reconstruct it (A1..A6 in helper-adapter.h). Zero-extend narrow args. */
+-    for (i = 0; i < nargs; i++) {
+-        int arg_is_64bit = sizemask & (1 << (i+1)*2);
+-        if (!arg_is_64bit) {
+-            TCGv_i64 ext_temp = tcg_temp_new_i64(tcg_ctx);
+-            TCGv_i64 ext_orig = temp_tcgv_i64(tcg_ctx, args[i]);
+-            tcg_gen_ext32u_i64(tcg_ctx, ext_temp, ext_orig);
+-            args[i] = tcgv_i64_temp(tcg_ctx, ext_temp);
+-        }
+-    }
+-
++    /* Each adapter input occupies two words. Narrow values get a
++     * zero high word. Reuse one temporary for the entire call. */
++    TCGv_i32 zero = tcg_const_i32(tcg_ctx, 0);
+     op = tcg_emit_op(tcg_ctx, INDEX_op_call);
+ 
+     pi = 0;
+@@ -1541,42 +1531,14 @@
+         nb_rets = 0;
+     }
+     TCGOP_CALLO(op) = nb_rets;
+-
+-    real_args = 0;
+-    for (i = 0; i < nargs; i++) {
+-        int is_64bit = 1; /* Unicorn.js: always pair-split args for TCI adapter ABI */
+-        if (TCG_TARGET_REG_BITS < 64 && is_64bit) {
+-#ifdef TCG_TARGET_CALL_ALIGN_ARGS
+-            /* some targets want aligned 64 bit args */
+-            if (real_args & 1) {
+-                op->args[pi++] = TCG_CALL_DUMMY_ARG;
+-                real_args++;
+-            }
+-#endif
+-           /* If stack grows up, then we will be placing successive
+-              arguments at lower addresses, which means we need to
+-              reverse the order compared to how we would normally
+-              treat either big or little-endian.  For those arguments
+-              that will wind up in registers, this still works for
+-              HPPA (the only current STACK_GROWSUP target) since the
+-              argument registers are *also* allocated in decreasing
+-              order.  If another such target is added, this logic may
+-              have to get more complicated to differentiate between
+-              stack arguments and register arguments.  */
+-#if defined(HOST_WORDS_BIGENDIAN) != defined(TCG_TARGET_STACK_GROWSUP)
+-            op->args[pi++] = temp_arg(args[i] + 1);
+-            op->args[pi++] = temp_arg(args[i]);
+-#else
+-            op->args[pi++] = temp_arg(args[i]);
+-            op->args[pi++] = temp_arg(args[i] + 1);
+-#endif
+-            real_args += 2;
+-            continue;
+-        }
+ 
+-        op->args[pi++] = temp_arg(args[i]);
+-        real_args++;
++    for (i = 0; i < nargs; ++i) {
++        op->args[pi++] = temp_arg(args[i]);
++        op->args[pi++] = sizemask & (1u << ((i + 1) * 2))
++                       ? temp_arg(args[i] + 1) : tcgv_i32_arg(tcg_ctx, zero);
+     }
++    real_args = 2 * nargs;
++    tcg_temp_free_i32(tcg_ctx, zero);
+     op->args[pi++] = (uintptr_t)func;
+     op->args[pi++] = flags;
+     TCGOP_CALLI(op) = real_args;

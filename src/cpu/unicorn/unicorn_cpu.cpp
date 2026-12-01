@@ -186,7 +186,13 @@ RunResult UnicornCpu::run(ThreadState& ts, TrapHandler& handler) {
     have_fault_ = false;
     interrupted_.store(false, std::memory_order_relaxed);
 
-    uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, 0);
+#ifdef __EMSCRIPTEN__
+    // Bound a non-trapping guest on a host without a stall-breaker thread.
+    constexpr size_t instruction_budget = 100000;
+#else
+    constexpr size_t instruction_budget = 0;
+#endif
+    uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, instruction_budget);
     cur_ = nullptr;
     handler_ = nullptr;
 
