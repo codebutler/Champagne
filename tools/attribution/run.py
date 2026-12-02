@@ -22,6 +22,8 @@ p.add_argument("--budget", choices=["off", "instruction", "block"], required=Tru
 p.add_argument("--counts", choices=["block", "exact"])
 p.add_argument("--profile", action="store_true")
 p.add_argument("--through-idle", action="store_true",help="continue after the first document to observe background font generation")
+p.add_argument("--stop-after-fonts", action="store_true",
+               help="stop after both the document and the font-generation result appear in the guest log")
 p.add_argument("--runs", type=int, default=3)
 p.add_argument("--iterations", type=int, default=10000000)
 p.add_argument("--rep-check",action="store_true",help="use an eight-instruction REP store fixture for counter validation")
@@ -29,7 +31,12 @@ p.add_argument("--watchdog", type=int, default=1800)
 p.add_argument("--pause-font-wait", type=float, default=0,
                help="positive control: suspend this generator process during a selected three-second wait")
 p.add_argument("--pause-font-nth", type=int, default=1, help="ordinal of the generator wait to suspend")
+p.add_argument("--pause-at-arm", action="store_true", help="delay inside the native scheduler when the guest arms the selected wait")
 args = p.parse_args()
+if args.pause_at_arm and (not args.pause_font_wait or args.engine != "native"):
+    p.error("--pause-at-arm requires a native generator and --pause-font-wait")
+if args.stop_after_fonts and (args.program != "textedit" or args.counts or args.profile or args.through_idle):
+    p.error("the font-result endpoint requires a raw TextEdit process")
 if args.pause_font_nth < 1 or (args.pause_font_nth != 1 and not args.pause_font_wait):
     p.error("select a positive wait ordinal with --pause-font-wait")
 if args.pause_font_wait and (args.program != "genatsdb" or args.profile or args.pause_font_wait < 0):
@@ -114,7 +121,7 @@ def sample_workers(pid, main_tid, output, previous):
 for _ in range(args.runs):
     overlay_state = "warm" if args.seed else "cold"
     cell = "-".join((args.engine, args.program, args.budget, args.counts or "raw", overlay_state,
-                     ("pause" if args.pause_font_nth == 1 else f"pause{args.pause_font_nth}") if args.pause_font_wait else "trace" if os.getenv("CHAMPAGNE_LOG") else ("idle" if args.through_idle else ("profile" if args.profile else "time"))))
+                     (f"arm{args.pause_font_nth}" if args.pause_at_arm else "pause" if args.pause_font_nth == 1 else f"pause{args.pause_font_nth}") if args.pause_font_wait else "trace" if os.getenv("CHAMPAGNE_LOG") else ("fonts" if args.stop_after_fonts else "idle" if args.through_idle else ("profile" if args.profile else "time"))))
     out = args.out.resolve() / (cell + "-" + str(time.time_ns()))
     out.mkdir(parents=True)
     overlay = out/"overlay"
@@ -127,7 +134,12 @@ for _ in range(args.runs):
                CHAMPAGNE_FONT_TRACE="1", CHAMPAGNE_BUDGET=args.budget, CHAMPAGNE_ROOT=str(args.root.resolve()),
                CHAMPAGNE_OVERLAY=str(overlay), CHAMPAGNE_OUTPUT=str(out))
     env.pop("CHAMPAGNE_COUNTS", None)
-    if args.through_idle:
+    env.pop("CHAMPAGNE_FONT_PAUSE_NTH", None)
+    env.pop("CHAMPAGNE_FONT_PAUSE_MS", None)
+    if args.pause_at_arm:
+        env["CHAMPAGNE_FONT_PAUSE_NTH"] = str(args.pause_font_nth)
+        env["CHAMPAGNE_FONT_PAUSE_MS"] = str(round(args.pause_font_wait * 1000))
+    if args.through_idle or args.stop_after_fonts:
         env.pop("CHAMPAGNE_FIRST_DOCUMENT",None)
     if args.counts:
         env["CHAMPAGNE_COUNTS"] = args.counts
@@ -155,10 +167,11 @@ for _ in range(args.runs):
     print("RUN", out.name, "load", round(load,2), flush=True)
     with (out/"stdout").open("wb") as stdout, (out/"stderr").open("wb") as stderr:
         proc = subprocess.Popen(cmd, env=env, stdout=stdout,
-                                stderr=subprocess.PIPE if args.pause_font_wait else stderr)
+                                stderr=subprocess.PIPE if args.pause_font_wait and not args.pause_at_arm else stderr)
         paused = False
+        stopped_at_fonts = False
         wait_ordinal = 0
-        if args.pause_font_wait:
+        if args.pause_font_wait and not args.pause_at_arm:
             for line in proc.stderr:
                 stderr.write(line)
                 if line.startswith(b"FONTWAIT begin"):
@@ -172,13 +185,28 @@ for _ in range(args.runs):
                     finally:
                         os.kill(proc.pid, signal.SIGCONT)
                     paused = True
-        with (out/"thread.tsv").open("w") as samples, (out/"workers.tsv").open("w") as workers:
+        with ((out/"thread.tsv").open("w") as samples, (out/"workers.tsv").open("w") as workers,
+              (out/"stderr").open("rb") as guest_events):
+            event_tail = b""
+            saw_document = saw_fonts = False
             tid = 0
             previous = {}
             while args.profile or args.program == "textedit":
                 pid, status, ru = os.wait4(proc.pid, os.WNOHANG)
                 if pid:
                     break
+                if args.stop_after_fonts:
+                    chunk = event_tail + guest_events.read()
+                    saw_document |= b"first document window after" in chunk
+                    saw_fonts |= b"FontObjects generated =" in chunk
+                    event_tail = chunk[-64:]
+                    if saw_document and saw_fonts:
+                        # All observations for this cohort have arrived. This
+                        # isolated child may keep repainting after the document.
+                        os.kill(proc.pid, signal.SIGTERM)
+                        _, status, ru = os.wait4(proc.pid, 0)
+                        stopped_at_fonts = True
+                        break
                 tid, point = cpu_sample(proc.pid, tid)
                 if point:
                     print(*point, sep="\t", file=samples)
@@ -193,7 +221,10 @@ for _ in range(args.runs):
              for m in [line.split()[1:]]}
     counters = re.findall(r"^COUNTS ([0-9 ]+)$", log, re.M)
     output = (out/"stdout").read_text(errors="replace")
-    valid = proc.returncode == 0
+    valid = proc.returncode == 0 or (stopped_at_fonts and proc.returncode == -signal.SIGTERM)
+    if args.pause_at_arm:
+        paused = f"FONTCONTROL {args.pause_font_nth} {round(args.pause_font_wait * 1000)}" in log
+        valid = valid and paused
     if args.program == "echo":
         valid = valid and output == "hi\n"
     if args.program == "sw_vers":
@@ -201,9 +232,11 @@ for _ in range(args.runs):
     if args.program == "genatsdb":
         valid = valid and "FontObjects generated =" in log
     if args.program == "textedit":
-        frame = "first document window after" in log if args.through_idle else "document" in marks
+        frame = "first document window after" in log if args.through_idle or args.stop_after_fonts else "document" in marks
         valid = valid and frame and (out/"screen.png").is_file()
-    result = dict(valid=valid, cell=cell, trial_round=os.getenv("CHAMPAGNE_TRIAL_ROUND","primary"), host_pause=args.pause_font_wait if paused else 0, pause_target=args.pause_font_nth if paused else None, node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0], start=start, wall=wall,
+        if args.stop_after_fonts:
+            valid = valid and "FontObjects generated =" in log
+    result = dict(valid=valid, stopped_at_fonts=stopped_at_fonts, cell=cell, trial_round=os.getenv("CHAMPAGNE_TRIAL_ROUND","primary"), host_pause=args.pause_font_wait if paused else 0, pause_target=args.pause_font_nth if paused else None, node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0], start=start, wall=wall,
                   user=ru.ru_utime, sys=ru.ru_stime, rss=ru.ru_maxrss, status=proc.returncode,
                   major_faults=ru.ru_majflt,minor_faults=ru.ru_minflt,voluntary_switches=ru.ru_nvcsw,
                   involuntary_switches=ru.ru_nivcsw,
