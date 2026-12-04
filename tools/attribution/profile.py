@@ -3,6 +3,7 @@
 import argparse
 import bisect
 import collections
+import gzip
 import json
 from pathlib import Path
 import re
@@ -76,7 +77,9 @@ def analyze(out, origins):
             name = nodes[key]["callFrame"]["functionName"]
             source = origins.get(name, "")
             if prefix in source:
-                unit = source.split(prefix, 1)[1].split("/", 1)[0]
+                relative = source.split(prefix, 1)[1]
+                relative = re.sub(r"^CMakeFiles/[^/]+\.dir/", "", relative)
+                unit = relative.split("/", 1)[0]
                 return f"{group}/{unit if '.' not in unit else 'common'}"
             key = parent.get(key)
         return f"{group}/unresolved"
@@ -146,11 +149,17 @@ def analyze(out, origins):
 
 if __name__=="__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--build",type=Path,required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--build", type=Path)
+    source.add_argument("--symbols", type=Path, help="archived compressed function-to-object map")
     p.add_argument("--nm",default="llvm-nm")
     p.add_argument("trials",type=Path,nargs="+")
     args=p.parse_args()
-    origins=symbols(args.build,args.nm)
+    if args.symbols:
+        with gzip.open(args.symbols, "rt") as f:
+            origins = json.load(f)
+    else:
+        origins = symbols(args.build,args.nm)
     for out in args.trials:
         result=analyze(out,origins)
         (out/"cpu.json").write_text(json.dumps(result,indent=2)+"\n")

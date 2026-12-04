@@ -4,10 +4,7 @@
 #ifdef CHAMPAGNE_ATTRIBUTION
 #include <cstdio>
 #include <cstdlib>
-#ifndef __EMSCRIPTEN__
-#include <chrono>
-#include <thread>
-#endif
+#include "core/attribution.h"
 #include "kernel/kernel.h"
 #endif
 
@@ -73,7 +70,6 @@ void Scheduler::block(Thread& t, Wait w) {
         auto seconds = (double(w.deadline) - double(start)) / 1e9;
         if (seconds >= 2.5 && seconds <= 3.5) {
             std::fprintf(stderr, "FONTWAIT begin %llu %s %.3f\n", (unsigned long long)t.tid(), w.desc.c_str(), seconds);
-#ifndef __EMSCRIPTEN__
             // Pause synchronously after the guest has set its absolute
             // deadline. A parent reacting to stderr can miss a fast worker.
             static const unsigned pause_nth = [] {
@@ -85,9 +81,8 @@ void Scheduler::block(Thread& t, Wait w) {
                 const char* value = std::getenv("CHAMPAGNE_FONT_PAUSE_MS");
                 long ms = value ? std::strtol(value, nullptr, 10) : 0;
                 std::fprintf(stderr, "FONTCONTROL %u %ld\n", waits, ms);
-                std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+                attribution::pause_host(ms);
             }
-#endif
             w.cont = [start, cont = std::move(w.cont)](Thread& th, WakeReason reason) {
                 auto result = cont(th, reason);
                 std::fprintf(stderr, "FONTWAIT wake %llu %s %.3f\n", (unsigned long long)th.tid(),

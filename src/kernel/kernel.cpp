@@ -46,7 +46,12 @@ Kernel::~Kernel() {
     dead_threads_.clear();
 }
 
-uint64_t Kernel::now() const { return host::monotonic_ns(); }
+uint64_t Kernel::now() const {
+#if defined(CHAMPAGNE_ATTRIBUTION) && defined(__EMSCRIPTEN__)
+    if (attribution::progress_clock_enabled()) return attribution::progress_clock_ns();
+#endif
+    return host::monotonic_ns();
+}
 
 Task* Kernel::find_task(int pid) {
     for (auto& t : tasks_)
@@ -306,6 +311,14 @@ void Kernel::poll_idle(int64_t timeout_ns) {
 int Kernel::run() {
     std::lock_guard g(lock_);
     start_ns_ = now();
+#if defined(CHAMPAGNE_ATTRIBUTION) && defined(__EMSCRIPTEN__)
+    const bool progress_clock = attribution::progress_clock_enabled();
+    if (progress_clock) std::fprintf(stderr, "CLOCK isolate-cpu-plus-idle\n");
+    const uint64_t watchdog_start = progress_clock ? host::monotonic_ns() : start_ns_;
+#else
+    constexpr bool progress_clock = false;
+    const uint64_t watchdog_start = start_ns_;
+#endif
     uint64_t last_poll = 0;
     std::deque<std::pair<uint64_t, uint64_t>> busy;    // (end, duration) of recent slices
     const uint64_t idle_window = uint64_t(cfg_.idle_exit_s * 1e9);
@@ -318,7 +331,7 @@ int Kernel::run() {
         uint64_t t = now();
         uint64_t next_deadline = sched_.expire(t);
 
-        if (watchdog && t - start_ns_ > watchdog) {
+        if (watchdog && (progress_clock ? host::monotonic_ns() : t) - watchdog_start > watchdog) {
             dump_threads(std::format("watchdog after {:g}s", cfg_.watchdog_s));
             return 124;
         }

@@ -124,7 +124,11 @@ bool slow_path(Thread& t, uint32_t n) {
         return true;
     }
     case kNanotime:
+#if defined(CHAMPAGNE_ATTRIBUTION) && defined(__EMSCRIPTEN__)
+        g.rax = t.task().kernel().now();
+#else
         g.rax = host::monotonic_ns();
+#endif
         return true;
     case kGettimeofday: {
         auto now = host::realtime();

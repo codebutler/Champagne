@@ -31,10 +31,13 @@ p.add_argument("--watchdog", type=int, default=1800)
 p.add_argument("--pause-font-wait", type=float, default=0,
                help="positive control: suspend this generator process during a selected three-second wait")
 p.add_argument("--pause-font-nth", type=int, default=1, help="ordinal of the generator wait to suspend")
-p.add_argument("--pause-at-arm", action="store_true", help="delay inside the native scheduler when the guest arms the selected wait")
+p.add_argument("--pause-at-arm", action="store_true", help="delay inside the scheduler when the guest arms the selected wait")
+p.add_argument("--progress-clock", action="store_true", help="use isolate CPU plus actual idle waits for the guest monotonic clock")
 args = p.parse_args()
-if args.pause_at_arm and (not args.pause_font_wait or args.engine != "native"):
-    p.error("--pause-at-arm requires a native generator and --pause-font-wait")
+if args.progress_clock and args.engine != "wasm":
+    p.error("--progress-clock requires the Node attribution build")
+if args.pause_at_arm and not args.pause_font_wait:
+    p.error("--pause-at-arm requires --pause-font-wait")
 if args.stop_after_fonts and (args.program != "textedit" or args.counts or args.profile or args.through_idle):
     p.error("the font-result endpoint requires a raw TextEdit process")
 if args.pause_font_nth < 1 or (args.pause_font_nth != 1 and not args.pause_font_wait):
@@ -118,10 +121,22 @@ def sample_workers(pid, main_tid, output, previous):
             role = info.raw[48:].split(b"\0",1)[0].decode(errors="replace") or "(unnamed worker)"
             print(stamp,tid,role,elapsed-old,sep="\t",file=output)
 
+def trial_mode():
+    if args.pause_at_arm:
+        return f"arm{args.pause_font_nth}" + ("progress" if args.progress_clock else "")
+    if args.pause_font_wait:
+        return "pause" if args.pause_font_nth == 1 else f"pause{args.pause_font_nth}"
+    if os.getenv("CHAMPAGNE_LOG"):
+        return "trace"
+    if args.stop_after_fonts:
+        return "fonts"
+    if args.through_idle:
+        return "idle"
+    return "profile" if args.profile else "time"
+
+overlay_state = "warm" if args.seed else "cold"
+cell = "-".join((args.engine, args.program, args.budget, args.counts or "raw", overlay_state, trial_mode()))
 for _ in range(args.runs):
-    overlay_state = "warm" if args.seed else "cold"
-    cell = "-".join((args.engine, args.program, args.budget, args.counts or "raw", overlay_state,
-                     (f"arm{args.pause_font_nth}" if args.pause_at_arm else "pause" if args.pause_font_nth == 1 else f"pause{args.pause_font_nth}") if args.pause_font_wait else "trace" if os.getenv("CHAMPAGNE_LOG") else ("fonts" if args.stop_after_fonts else "idle" if args.through_idle else ("profile" if args.profile else "time"))))
     out = args.out.resolve() / (cell + "-" + str(time.time_ns()))
     out.mkdir(parents=True)
     overlay = out/"overlay"
@@ -134,6 +149,9 @@ for _ in range(args.runs):
                CHAMPAGNE_FONT_TRACE="1", CHAMPAGNE_BUDGET=args.budget, CHAMPAGNE_ROOT=str(args.root.resolve()),
                CHAMPAGNE_OVERLAY=str(overlay), CHAMPAGNE_OUTPUT=str(out))
     env.pop("CHAMPAGNE_COUNTS", None)
+    env.pop("CHAMPAGNE_PROGRESS_CLOCK", None)
+    if args.progress_clock:
+        env["CHAMPAGNE_PROGRESS_CLOCK"] = "1"
     env.pop("CHAMPAGNE_FONT_PAUSE_NTH", None)
     env.pop("CHAMPAGNE_FONT_PAUSE_MS", None)
     if args.pause_at_arm:
@@ -203,7 +221,10 @@ for _ in range(args.runs):
                     if saw_document and saw_fonts:
                         # All observations for this cohort have arrived. This
                         # isolated child may keep repainting after the document.
-                        os.kill(proc.pid, signal.SIGTERM)
+                        try:
+                            os.kill(proc.pid, signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass  # Its normal exit has already reached wait4.
                         _, status, ru = os.wait4(proc.pid, 0)
                         stopped_at_fonts = True
                         break
@@ -222,6 +243,8 @@ for _ in range(args.runs):
     counters = re.findall(r"^COUNTS ([0-9 ]+)$", log, re.M)
     output = (out/"stdout").read_text(errors="replace")
     valid = proc.returncode == 0 or (stopped_at_fonts and proc.returncode == -signal.SIGTERM)
+    if args.progress_clock:
+        valid = valid and "CLOCK isolate-cpu-plus-idle" in log
     if args.pause_at_arm:
         paused = f"FONTCONTROL {args.pause_font_nth} {round(args.pause_font_wait * 1000)}" in log
         valid = valid and paused
@@ -236,13 +259,21 @@ for _ in range(args.runs):
         valid = valid and frame and (out/"screen.png").is_file()
         if args.stop_after_fonts:
             valid = valid and "FontObjects generated =" in log
-    result = dict(valid=valid, stopped_at_fonts=stopped_at_fonts, cell=cell, trial_round=os.getenv("CHAMPAGNE_TRIAL_ROUND","primary"), host_pause=args.pause_font_wait if paused else 0, pause_target=args.pause_font_nth if paused else None, node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0], start=start, wall=wall,
-                  user=ru.ru_utime, sys=ru.ru_stime, rss=ru.ru_maxrss, status=proc.returncode,
-                  major_faults=ru.ru_majflt,minor_faults=ru.ru_minflt,voluntary_switches=ru.ru_nvcsw,
-                  involuntary_switches=ru.ru_nivcsw,
-                  marks=marks, counters=list(map(int,counters[-1].split())) if counters else None,
-                  fonts=re.findall(r"FontObjects generated = (\d+)",log),
-                  ats_timeouts=log.count("ATSFindFolder timeout"), iterations=args.iterations,rep_check=args.rep_check)
+    result = dict(
+        valid=valid, stopped_at_fonts=stopped_at_fonts, cell=cell,
+        trial_round=os.getenv("CHAMPAGNE_TRIAL_ROUND", "primary"),
+        progress_clock=args.progress_clock, host_pause=args.pause_font_wait if paused else 0,
+        pause_target=args.pause_font_nth if paused else None,
+        node_to_v8_offset=offset, load=load, end_load=os.getloadavg()[0],
+        start=start, wall=wall, user=ru.ru_utime, sys=ru.ru_stime,
+        rss=ru.ru_maxrss, status=proc.returncode,
+        major_faults=ru.ru_majflt, minor_faults=ru.ru_minflt,
+        voluntary_switches=ru.ru_nvcsw, involuntary_switches=ru.ru_nivcsw,
+        marks=marks, counters=list(map(int, counters[-1].split())) if counters else None,
+        fonts=re.findall(r"FontObjects generated = (\d+)", log),
+        ats_timeouts=log.count("ATSFindFolder timeout"),
+        iterations=args.iterations, rep_check=args.rep_check,
+    )
     (out/"result.json").write_text(json.dumps(result)+"\n")
     print(json.dumps(result),flush=True)
     if not valid:
