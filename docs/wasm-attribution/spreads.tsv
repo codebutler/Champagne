@@ -1,0 +1,61 @@
+build	cell	loop_iterations	rep_fixture	first_three_cpu_s	first_three_loads	first_three_spread_pct	later_cpu_s	later_loads	successful_runs
+baseline	native-genatsdb-off-raw-cold-pause		False	1.1576,1.1479,1.1354	38.4097,40.1304,42.1216	1.933			3
+baseline	native-genatsdb-off-raw-cold-time		False	1.1032,0.8639,0.9467	40.7632,28.2295,28.2295	25.281	1.4355	101.8657	4
+baseline	native-textedit-off-exact-cold-time		False	89.0338,90.2805,82.0209	27.9312,21.9766,29.4062	9.277			3
+baseline	native-textedit-off-exact-warm-time		False	43.0938,43.0475,41.7914	28.4727,83.0342,18.9346	3.025			3
+baseline	native-textedit-off-raw-cold-fonts		False	11.0461,10.4367,10.6428	57.5010,7.0605,42.3091	5.726			3
+baseline	native-textedit-off-raw-cold-idle		False	12.6137,12.4944,13.6034	52.6084,47.2227,42.5410	8.792			3
+baseline	native-textedit-off-raw-cold-time		False	10.7995,9.7828,9.5619	43.3535,103.0864,21.9233	12.651			3
+baseline	native-textedit-off-raw-warm-time		False	6.7538,5.4474,5.6431	38.0679,47.7974,19.1030	23.150			3
+baseline	wasm-echo-block-exact-cold-time		False	0.6624,0.6616,0.6720	69.0947,55.6201,42.8403	1.578			3
+baseline	wasm-echo-block-raw-cold-time		False	0.5964,0.5972,0.6108	66.0996,55.8057,43.7324	2.399			3
+baseline	wasm-echo-instruction-exact-cold-time		False	0.6690,0.7164,0.6521	69.0947,55.6201,42.8403	9.606			3
+baseline	wasm-echo-instruction-raw-cold-time		False	0.6151,0.6552,0.6520	61.2090,61.2134,40.8325	6.147			3
+baseline	wasm-echo-off-exact-cold-time		False	0.6662,0.6914,0.6693	68.4937,53.1680,42.8403	3.774			3
+baseline	wasm-echo-off-raw-cold-time		False	0.5289,0.5881,0.5764	63.6650,57.5024,42.4722	10.278			3
+baseline	wasm-genatsdb-block-raw-cold-time		False	7.1071,6.7143,6.7927	42.2520,45.6338,41.7969	5.784			3
+baseline	wasm-genatsdb-instruction-raw-cold-time		False	14.9320,15.6612,16.5849	51.1021,56.3379,50.3428	10.554			3
+baseline	wasm-loop-block-exact-cold-time	1000	False	0.6648,0.6745,0.5654	63.6650,7.0605,7.0605	16.410			3
+baseline	wasm-loop-block-exact-cold-time	10000000	False	4.1045,4.0179,4.2555	65.2681,46.7920,42.9331	5.789			3
+baseline	wasm-loop-block-exact-cold-time	1024	True	0.6435,0.5956,0.6140	103.0864,103.0864,103.0864	7.809			3
+baseline	wasm-loop-block-raw-cold-time	10000000	False	1.3856,1.4761,1.4532	68.4937,55.8057,42.4722	6.228			3
+baseline	wasm-loop-instruction-exact-cold-time	1000	False	0.6674,0.6596,0.6368	64.1582,21.3735,21.3735	4.635			3
+baseline	wasm-loop-instruction-exact-cold-time	10000000	False	4.2071,4.3294,4.2418	67.8159,51.2324,42.0176	2.882			3
+baseline	wasm-loop-instruction-exact-cold-time	1024	True	0.6391,0.6577,0.6710	38.4097,38.4097,38.4097	4.863			3
+baseline	wasm-loop-instruction-raw-cold-time	10000000	False	3.4702,3.5974,3.6288	61.2090,58.3135,41.0859	4.408			3
+baseline	wasm-loop-off-exact-cold-time	1000	False	0.6585,0.6313,0.6486	64.1582,57.5010,57.5010	4.185			3
+baseline	wasm-loop-off-exact-cold-time	10000000	False	3.9115,4.1411,3.9918	71.2158,45.0469,42.6289	5.752			3
+baseline	wasm-loop-off-exact-cold-time	1024	True	0.6227,0.6724,0.6381	28.4727,28.4727,28.4727	7.795			3
+baseline	wasm-loop-off-raw-cold-time	10000000	False	1.1360,1.2317,1.2638	61.2090,55.6201,40.8325	10.382			3
+baseline	wasm-sw_vers-block-exact-cold-time		False	1.8684,1.9290,1.9190	71.4092,53.1680,42.8403	3.156			3
+baseline	wasm-sw_vers-block-raw-cold-time		False	1.0885,1.1859,1.1393	68.4937,55.8057,43.7324	8.544			3
+baseline	wasm-sw_vers-instruction-exact-cold-time		False	2.0527,2.0020,2.0120	71.4092,53.1680,42.9331	2.519			3
+baseline	wasm-sw_vers-instruction-raw-cold-profile		False	1.8475,1.8450,1.9559	43.7324,42.5142,49.6147	6.002			3
+baseline	wasm-sw_vers-instruction-raw-cold-time		False	1.6431,1.7532,1.8179	61.2090,61.2134,40.8325	9.967			3
+baseline	wasm-sw_vers-off-exact-cold-time		False	1.8882,1.9249,1.9618	69.0947,51.2324,42.8403	3.825			3
+baseline	wasm-sw_vers-off-raw-cold-time		False	1.0330,1.0986,1.1246	63.6650,57.5024,42.4722	8.335			3
+baseline	wasm-textedit-block-exact-warm-time		False	201.6081,165.4211,160.2846	110.7085,24.2993,11.0112	24.981			3
+baseline	wasm-textedit-block-raw-cold-fonts		False	142.4846,103.8652,100.5277	44.6289,27.8477,37.5986	40.396	96.6821	31.0386	4
+baseline	wasm-textedit-block-raw-warm-profile		False	74.6210,69.9954,61.1038	49.8228,103.8047,48.1025	19.312			3
+baseline	wasm-textedit-block-raw-warm-time		False	59.7085,57.9693,58.4362	16.4932,13.7749,10.0537	2.976			3
+baseline	wasm-textedit-instruction-exact-cold-time		False	164.3974,201.8487,178.8131	7.7202,98.6992,19.9399	20.944			3
+baseline	wasm-textedit-instruction-exact-warm-time		False	224.8927,204.4714,192.9749	25.3545,38.0107,19.3433	15.610			3
+baseline	wasm-textedit-instruction-raw-cold-fonts		False	147.9051,141.6752,179.5537	21.3735,9.8350,116.2925	25.610	173.6132	123.0000	4
+baseline	wasm-textedit-instruction-raw-cold-profile		False	137.0068,167.2559,188.8111	12.1318,6.7603,25.4360	30.973	167.2585	33.6074	4
+baseline	wasm-textedit-instruction-raw-cold-time		False	175.4982,218.9113,137.4332	83.9106,43.2920,5.5347	46.427	152.6087	27.1348	4
+baseline	wasm-textedit-instruction-raw-warm-profile		False	204.7286,195.1209,173.2827	40.0610,27.7280,17.8516	16.116			3
+baseline	wasm-textedit-instruction-raw-warm-time		False	212.1152,183.7995,147.4144	37.5112,110.7227,52.4971	35.202	157.8784	63.4590	4
+native-font-control	native-genatsdb-off-raw-cold-arm1		False	1.2546,0.8662,1.1601	28.1616,27.7969,27.6528	33.484	1.2522	21.4395	4
+native-font-control	native-genatsdb-off-raw-cold-arm2		False	0.9201,0.7929,0.8325	122.3633,121.9336,122.7393	15.288			3
+native-font-control	native-genatsdb-off-raw-cold-arm3		False	0.9704,0.8781,0.6870	11.8115,11.3457,10.5171	32.268	0.8271	43.1196	4
+native-font-control	native-genatsdb-off-raw-cold-arm4		False	0.3410,0.3318,0.3339	7.7671,7.9458,7.7896	2.745			3
+native-font-control	native-genatsdb-off-raw-cold-arm5		False	1.0768,0.8407,1.0816	115.6719,115.6978,115.1865	22.370			3
+node-stat	wasm-textedit-instruction-raw-warm-time		False	129.2742,138.9776,173.1540	8.4648,40.4878,99.6504	31.573	140.8055	27.8403	4
+node-stat-final	wasm-textedit-block-exact-warm-time		False	227.8086,163.8859,170.6822	24.9692,22.4453,28.4951	37.451	161.1871	19.1885	4
+node-stat-final	wasm-textedit-block-raw-warm-profile		False	65.3521,62.3939,63.5637	59.8940,21.4038,15.2075	4.654			3
+wasm-clock-control	wasm-genatsdb-block-raw-cold-arm4		False	1.7503,2.0098,1.8514	18.6616,38.6089,37.0225	14.019			3
+wasm-clock-control	wasm-genatsdb-block-raw-cold-arm4progress		False	6.2102,7.1921,6.8816	13.0171,37.6724,37.5010	14.268			3
+wasm-clock-control	wasm-genatsdb-block-raw-cold-time		False	5.8255,5.9767,5.8977	18.6104,17.2798,16.5366	2.564			3
+wasm-clock-control	wasm-genatsdb-instruction-raw-cold-arm4		False	3.3859,3.4003,3.2277	11.5527,39.6460,36.2798	5.098			3
+wasm-clock-control	wasm-genatsdb-instruction-raw-cold-arm4progress		False	13.4325,14.5253,13.3045	11.3936,12.7314,31.6240	9.088			3
+wasm-clock-control	wasm-genatsdb-instruction-raw-cold-time		False	12.7725,13.6307,13.8029	11.6304,10.7153,10.8022	7.559			3
