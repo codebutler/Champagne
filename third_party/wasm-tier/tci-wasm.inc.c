@@ -1452,6 +1452,7 @@ static bool tw_share_put(const TwShared *k)
 
 static uint8_t tw_body[512 * 1024];      /* the largest blocks reach a few hundred KiB */
 static bool tw_function(Tw *body, TranslationBlock *tb, CPUArchState *env);
+static void tw_module_build(Tw *mod, const Tw *code, unsigned n, const TwImports *imp);
 
 /* ---- the store: packs of functions that outlive the process ---- */
 
@@ -1667,7 +1668,10 @@ static void tw_out_write(void)
     mod.pos = 0;
     mod.ok = true;
     tw_module_build(&mod, &tw_out.code, tw_out.n, &tw_out.imp);
-    index.cap = tw_out.index.pos + 16 + tw_out.imp.n * 64;
+    index.cap = tw_out.index.pos + 16;
+    for (i = 0; i < tw_out.imp.n; i++) {
+        index.cap += strlen(tw_out.imp.name[i]) + 2;
+    }
     index.buf = g_malloc(index.cap);
     index.pos = 0;
     index.ok = true;
