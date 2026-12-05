@@ -387,6 +387,17 @@ std::optional<KMsg> vm_allocate(Ctx& c) {
     // searches from the bottom of the map; callers pass uninitialised values
     // (CoreImage does), which as a hint ran past the top: KERN_NO_SPACE.
     if (flags & 1) a = 0;
+    // dyld reserving the range for the image whose header it just read: put
+    // it at the image's fixed address (vm/library_placement.h).
+    auto& pending = c.task.pending_image;
+    if ((flags & 1) && pending && vm::round_page(s) == pending->span) {
+        if (auto pinned = vm::pinned_address(c.task.vm(), pending->path, pending->span)) {
+            CHP_LOG(Vm, "{}: {} pinned at {:#x}", c.task.name(), pending->path, *pinned);
+            a = *pinned;
+            flags &= ~1;
+        }
+        pending.reset();
+    }
     uint64_t out;
     if (auto err = vm_allocate_impl(c, a, s, flags, vm::kPageSize, &out)) return err;
     Writer w;

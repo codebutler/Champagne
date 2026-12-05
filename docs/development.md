@@ -118,6 +118,8 @@ breakdown). From an empty overlay, the Node build drew it after about 107 s.
 | `CHAMPAGNE_SLICE`, `CHAMPAGNE_STALL` | time slice (20 ms) and stall-breaker threshold (200 ms) |
 | `CHAMPAGNE_BUDGET` | how a run of guest code that never traps is bounded: `off` (the stall-breaker thread interrupts it; the default where there are threads), `block` (charge each translated block's instruction count on entry, stop after 100,000; the default under WebAssembly), `instruction` (Unicorn's per-instruction count; for comparison only, about 3x slower than `block` under the wasm32 interpreter) |
 | `CHAMPAGNE_CLOCK` | guest monotonic time: `wall` (the host's clock; the native default) or `progress` (the kernel thread's CPU time while guest threads run plus elapsed time while none can, so a host stall can't expire a guest timeout; the WebAssembly default). The watchdog, `CHAMPAGNE_INPUT` waits and guest wall-clock time stay on host time |
+| `CHAMPAGNE_PIN` | `off`: place dylibs and bundles first-fit instead of at their fixed addresses ([decision 0010](decisions/0010-pinned-libraries.md)) |
+| `CHAMPAGNE_TCG_BUFFER_MAX` | WebAssembly: the size in MiB a process's translation buffer may grow to when it fills (default 128; it starts at 32; 32 disables growth) |
 | `CHAMPAGNE_HLE` | guest-function overrides: `off`, or `-name,...` to disable some (see [architecture.md](architecture.md#guest-function-overrides-hle)) |
 | `CHAMPAGNE_BREAK` | debugging: `_symbol,_symbol+0x2a,...` prints registers and a backtrace when guest code gets there |
 

@@ -1,0 +1,109 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index c3132dcc..8d78b8fd 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -422,6 +422,7 @@ struct uc_struct {
+     FlatView *empty_view; // Static function variable moved from flatviews_init
+ 
+     uint32_t tcg_buffer_size; // The buffer size we are going to use
++    uint32_t tcg_buffer_max;  // Champagne: grow the buffer up to this on a flush
+ #ifdef WIN32
+     PVOID seh_handle;
+     void *seh_closure;
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index b4ffc6bc..87ba4770 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -777,6 +777,15 @@ uc_err uc_query(uc_engine *uc, uc_query_type type, size_t *result);
+ UNICORN_EXPORT
+ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...);
+ 
++/*
++ Champagne: when the translation buffer fills, every translation is flushed
++ anyway; then allocate a buffer four times as large, up to @size bytes,
++ instead of refilling the same one. 0 (the default) keeps the size fixed.
++ Set before the engine initialises.
++*/
++UNICORN_EXPORT
++uc_err uc_champagne_set_tcg_buffer_max(uc_engine *uc, uint32_t size);
++
+ /*
+  Report the last error number when some API function fails.
+  Like glibc's errno, uc_errno might not retain its old value once accessed.
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 71b6b2b1..7384d2d4 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -1344,6 +1344,46 @@ static gboolean tb_host_size_iter(gpointer key, gpointer value, gpointer data)
+ #endif
+ 
+ /* flush all the translation blocks */
++/*
++ * Champagne: right after a flush because the buffer was full, with no
++ * translation left, replace the buffer with a larger one
++ * (uc_champagne_set_tcg_buffer_max). Returns whether it did; the new buffer
++ * has its own prologue and regions. Other flushes (uc_close, the API) keep
++ * the size.
++ */
++static bool grow_code_gen_buffer(struct uc_struct *uc)
++{
++    TCGContext *tcg_ctx = uc->tcg_ctx;
++    size_t size = (size_t)tcg_ctx->initial_buffer_size * 4;
++
++#ifdef USE_STATIC_CODE_GEN_BUFFER
++    return false;
++#endif
++    if (tcg_ctx->initial_buffer_size >= uc->tcg_buffer_max) {
++        return false;
++    }
++    if (size > uc->tcg_buffer_max) {
++        size = uc->tcg_buffer_max;
++    }
++    free_code_gen_buffer(uc);
++    g_tree_destroy(tcg_ctx->tree);
++    tcg_ctx->code_gen_buffer_size = size;
++    tcg_ctx->code_gen_buffer = alloc_code_gen_buffer(uc);
++    if (tcg_ctx->code_gen_buffer == NULL) {
++        fprintf(stderr, "Could not grow the dynamic translator buffer\n");
++        exit(1);
++    }
++    tcg_ctx->initial_buffer = tcg_ctx->code_gen_buffer;
++    tcg_ctx->initial_buffer_size = size;
++    uc->tcg_buffer_size = size;
++    tb_exec_unlock(uc);
++    tcg_prologue_init(tcg_ctx);
++    tcg_ctx->region.current = 0;        /* tcg_region_init allocates the first region */
++    tcg_ctx->region.agg_size_full = 0;
++    tcg_region_init(tcg_ctx);
++    return true;
++}
++
+ static void do_tb_flush(CPUState *cpu, run_on_cpu_data tb_flush_count)
+ {
+     mmap_lock();
+@@ -1735,6 +1775,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     if (unlikely(!tb)) {
+         /* flush must be done */
+         tb_flush(cpu);
++        grow_code_gen_buffer(cpu->uc);
+         mmap_unlock();
+         /* Make the execution loop process the flush as soon as possible.  */
+         cpu->exception_index = EXCP_INTERRUPT;
+diff --git a/uc.c b/uc.c
+index 75b89a01..7ba1c47e 100644
+--- a/uc.c
++++ b/uc.c
+@@ -2619,6 +2619,13 @@ static inline gboolean uc_read_exit_iter(gpointer key, gpointer val,
+     return false;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_champagne_set_tcg_buffer_max(uc_engine *uc, uint32_t size)
++{
++    uc->tcg_buffer_max = size;
++    return UC_ERR_OK;
++}
++
+ UNICORN_EXPORT
+ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
+ {

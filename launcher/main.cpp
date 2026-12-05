@@ -36,7 +36,8 @@ void usage() {
                  "environment: CHAMPAGNE_LOG=cat,... (sys msg mig asl boot task thread ws wsall file vm attr\n"
                  "             sock sysctl securityd sched cpu mach all), CHAMPAGNE_TRACE=1,\n"
                  "             CHAMPAGNE_SLICE=ms, CHAMPAGNE_STALL=ms, CHAMPAGNE_HLE=off|-name,...,\n"
-                 "             CHAMPAGNE_BUDGET=off|block|instruction, CHAMPAGNE_CLOCK=wall|progress\n");
+                 "             CHAMPAGNE_BUDGET=off|block|instruction, CHAMPAGNE_CLOCK=wall|progress,\n"
+                 "             CHAMPAGNE_PIN=off\n");
 }
 
 // Gives the guest the host's time zone, and a login user: passwd/group
@@ -155,6 +156,7 @@ int main(int argc, char** argv) {
     // machines (ATS's 3 s font-folder wait). Natively the guest runs near
     // hardware speed and its time must track the user's: live input, caret
     // blinks, animations, timeouts against real servers.
+    cfg.pin_libraries = host::getenv("CHAMPAGNE_PIN") != "off";
     std::string clock = host::getenv("CHAMPAGNE_CLOCK");
 #ifdef __EMSCRIPTEN__
     cfg.progress_clock = clock != "wall";

@@ -17,10 +17,11 @@ for name in ("root", "native", "wasm", "out"):
     p.add_argument("--" + name, type=Path, required=True)
 p.add_argument("--seed", type=Path, help="copy this pre-warmed native overlay for each run")
 p.add_argument("--engine", choices=["native", "wasm"], required=True)
-p.add_argument("--program", choices=["echo", "sw_vers", "loop", "textedit","genatsdb"], required=True)
+p.add_argument("--program", choices=["echo", "sw_vers", "loop", "textedit", "app", "genatsdb"], required=True)
 p.add_argument("--budget", choices=["off", "instruction", "block"], required=True)
 p.add_argument("--counts", choices=["block", "exact"])
 p.add_argument("--profile", action="store_true")
+p.add_argument("--app", help="with --program app: the guest executable to launch to its first document")
 p.add_argument("--through-idle", action="store_true",help="continue after the first document to observe background font generation")
 p.add_argument("--stop-after-fonts", action="store_true",
                help="stop after both the document and the font-generation result appear in the guest log")
@@ -35,6 +36,8 @@ p.add_argument("--pause-at-arm", action="store_true", help="delay inside the sch
 p.add_argument("--clock", choices=["wall", "progress"],
                help="guest monotonic clock (CHAMPAGNE_CLOCK); default: the build's (progress under wasm, wall natively)")
 args = p.parse_args()
+if (args.program == "app") != bool(args.app):
+    p.error("--program app needs --app, and only it")
 if args.pause_at_arm and not args.pause_font_wait:
     p.error("--pause-at-arm requires --pause-font-wait")
 if args.stop_after_fonts and (args.program != "textedit" or args.counts or args.profile or args.through_idle):
@@ -134,7 +137,7 @@ def trial_mode():
     return "profile" if args.profile else "time"
 
 overlay_state = "warm" if args.seed else "cold"
-cell = "-".join((args.engine, args.program, args.budget, args.counts or "raw", overlay_state, trial_mode()))
+cell = "-".join((args.engine, os.path.basename(args.app) if args.app else args.program, args.budget, args.counts or "raw", overlay_state, trial_mode()))
 for _ in range(args.runs):
     out = args.out.resolve() / (cell + "-" + str(time.time_ns()))
     out.mkdir(parents=True)
@@ -176,6 +179,7 @@ for _ in range(args.runs):
                 "textedit":["--idle-exit","3","--watchdog",str(args.watchdog),
                             "--screenshot",("/out/screen.png" if wasm else str(out/"screen.png")),
                             "/Applications/TextEdit.app/Contents/MacOS/TextEdit"]}
+    programs["app"] = programs["textedit"][:-1] + [args.app or ""]
     cmd += programs[args.program]
     load = os.getloadavg()[0]
     # V8 profiles use mach_absolute_time. libuv hrtime uses MONOTONIC_RAW.
@@ -208,7 +212,7 @@ for _ in range(args.runs):
             saw_document = saw_fonts = False
             tid = 0
             previous = {}
-            while args.profile or args.program == "textedit":
+            while args.profile or args.program in ("textedit", "app"):
                 pid, status, ru = os.wait4(proc.pid, os.WNOHANG)
                 if pid:
                     break
@@ -251,7 +255,7 @@ for _ in range(args.runs):
         valid = valid and "10.6.7" in output and "10J4139" in output
     if args.program == "genatsdb":
         valid = valid and "FontObjects generated =" in log
-    if args.program == "textedit":
+    if args.program in ("textedit", "app"):
         frame = "first document window after" in log if args.through_idle or args.stop_after_fonts else "document" in marks
         valid = valid and frame and (out/"screen.png").is_file()
         if args.stop_after_fonts:
