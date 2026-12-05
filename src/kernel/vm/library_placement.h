@@ -9,8 +9,8 @@
 // Instead, an image's reservation goes to an address derived from its
 // canonical guest path: the same in every process, app and run, for any
 // root, with no table to build. The kernel recognises the reservation by
-// what dyld does just before it: it preads the image's Mach-O header (see
-// note_header), then asks for exactly the image's span.
+// what dyld does just before it: it preads the image's Mach-O header (sys_pread
+// records it), then asks for exactly the image's span.
 #pragma once
 
 #include <cstdint>
