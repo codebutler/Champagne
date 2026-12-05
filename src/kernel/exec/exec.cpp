@@ -84,6 +84,7 @@ void Task::replace_address_space() {
     cpu_ = k_.backend().create_cpu();
     vm_ = std::make_unique<vm::AddressSpace>(*cpu_);
     images_.clear();
+    pending_image.reset();
 }
 
 void Task::drop_retired() {

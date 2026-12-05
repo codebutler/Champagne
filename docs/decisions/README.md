@@ -15,3 +15,4 @@ owner's confirmation.
 | [0007](0007-commpage.md) | The commpage as assembly laid out with `.org` | accepted |
 | [0008](0008-root-image.md) | The 10.6 system as a root image (needed on Windows) | provisional |
 | [0009](0009-licence.md) | LGPL-2.1-or-later | accepted |
+| [0010](0010-pinned-libraries.md) | Dylibs and bundles at fixed addresses | provisional |

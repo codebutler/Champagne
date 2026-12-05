@@ -4,6 +4,7 @@ champagne_layer(kernel SOURCES
     thread.cpp
     sched/scheduler.cpp
     vm/address_space.cpp
+    vm/library_placement.cpp
     trap/gateway.cpp
     exec/exec.cpp
     commpage/commpage.cpp

@@ -6,6 +6,7 @@ Darwin x86-64 programs expect these fixed ranges:
 |---|---|
 | `0` – `0x100000000` | `__PAGEZERO` (4 GB, no access), from the executable's first segment |
 | `0x100000000` + | the executable (non-PIE in 10.6), then allocations "anywhere" |
+| `0x100000000000` – `0x500000000000` | dylibs and bundles, each at a fixed address ([decision 0010](decisions/0010-pinned-libraries.md)) |
 | `0x7FFF5F400000` – `0x7FFF5FC00000` | the main thread's stack (8 MB), below dyld |
 | `0x7FFF5FC00000` | dyld (its `__TEXT` vmaddr) |
 | `0x7FFFFFE00000` – `0x7FFFFFE02000` | the commpage (2 MB reserved, two pages used) |

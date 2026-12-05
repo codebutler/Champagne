@@ -213,6 +213,16 @@ int64_t sys_pread(Sys& s) {
     if (f->kind != FileDescription::Kind::File) throw Errno{f->kind == FileDescription::Kind::Dir ? kEISDIR : kESPIPE};
     int64_t r = check64(file_pread(*f, tmp.data(), tmp.size(), int64_t(s.a[3])));
     s.mem.write(s.a[1], tmp.data(), size_t(r));
+    // dyld reads an image's Mach-O header just before reserving its range.
+    if (s.k.config().pin_libraries) {
+        if (auto span = vm::image_span(std::span(tmp.data(), size_t(r)))) {
+            try {
+                s.task.pending_image = vm::PendingImage{s.resolve(f->path), *span};
+            } catch (const Errno&) {
+                s.task.pending_image.reset();       // no canonical path: first-fit
+            }
+        }
+    }
     return r;
 }
 

@@ -48,6 +48,9 @@ struct Config {
     // elapsed time while none can, so a host stall doesn't expire guest
     // deadlines. Guest wall-clock time (gettimeofday) is the host's either way.
     bool progress_clock = false;
+    // Place dylibs and bundles at fixed addresses (vm/library_placement.h)
+    // instead of first-fit.
+    bool pin_libraries = true;
 };
 
 struct SpawnOptions {

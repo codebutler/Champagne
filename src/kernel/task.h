@@ -15,6 +15,7 @@
 #include "kernel/bsd/proc/process.h"
 #include "kernel/mach/ipc_space.h"
 #include "kernel/vm/address_space.h"
+#include "kernel/vm/library_placement.h"
 
 namespace champagne::kernel {
 
@@ -45,6 +46,8 @@ public:
     uint32_t uid, gid;
     std::vector<std::string> argv, env;
     std::string exe_path;           // guest path
+    // The dylib or bundle dyld just read the header of (vm/library_placement.h).
+    std::optional<vm::PendingImage> pending_image;
 
     cpu::Cpu& cpu() { return *cpu_; }
     vm::AddressSpace& vm() { return *vm_; }

@@ -72,6 +72,15 @@ void hook_block(uc_engine* uc, uint64_t, uint32_t instructions, void* user) {
     static_cast<UnicornCpu*>(user)->on_block(instructions);
 }
 
+#ifdef __EMSCRIPTEN__
+// The largest translation buffer a CPU may grow to (CHAMPAGNE_TCG_BUFFER_MAX,
+// MiB; 32 keeps Unicorn's fixed 32 MiB).
+uint32_t tcg_buffer_max_mib() {
+    const std::string v = host::getenv("CHAMPAGNE_TCG_BUFFER_MAX");
+    return v.empty() ? 128 : uint32_t(std::stoul(v));
+}
+#endif
+
 // Guest instructions per run() under a budget.
 constexpr int64_t kBudget = 100000;
 
@@ -94,6 +103,14 @@ UnicornCpu::Budget budget_mode() {
 
 UnicornCpu::UnicornCpu() {
     check(uc_open(UC_ARCH_X86, UC_MODE_64, &uc_), "uc_open");
+#ifdef __EMSCRIPTEN__
+    // Translated code goes in a buffer per CPU, 32 MiB on a 32-bit host and
+    // allocated up front in linear memory. When it fills, everything is
+    // flushed and translated again: TextEdit needs about 80 MiB. Unicorn
+    // patch 0005 replaces a full buffer with one four times larger, so only
+    // the processes that need more memory get it.
+    check(uc_champagne_set_tcg_buffer_max(uc_, tcg_buffer_max_mib() << 20), "tcg buffer");
+#endif
     check(uc_ctl_set_cpu_model(uc_, UC_CPU_X86_PENRYN), "cpu model");
     // Enable SSE as an OS would: CR0.MP on, CR0.EM off, CR4.OSFXSR and OSXMMEXCPT on.
     uint64_t cr0 = 0, cr4 = 0;

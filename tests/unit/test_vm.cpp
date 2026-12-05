@@ -1,7 +1,11 @@
+#include <cstring>
 #include <map>
+#include <string>
+#include <vector>
 
 #include "cpu/backend.h"
 #include "kernel/vm/address_space.h"
+#include "kernel/vm/library_placement.h"
 #include "test.h"
 
 using namespace champagne;
@@ -88,4 +92,43 @@ TEST(vm_shared_objects_alias) {
     b.map_object(0x300000000, 0x1000, 3, obj, 0x1000, true);
     a.w64(0x200001008, 0x1122334455667788ull);
     CHECK_EQ(b.r64(0x300000008), 0x1122334455667788ull);
+}
+
+// A dylib's reservation goes to the same address in every address space; a
+// taken range moves on to the next free slot.
+TEST(vm_pinned_library_addresses) {
+    FakeCpu c1, c2;
+    AddressSpace a(c1), b(c2);
+    const std::string path = "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit";
+    auto pa = pinned_address(a, path, 0x9f7000), pb = pinned_address(b, path, 0x9f7000);
+    CHECK(pa && pb && *pa == *pb);
+    CHECK(*pa >= kPinnedBase && *pa + 0x9f7000 <= kPinnedTop && *pa % kPinnedSlot == 0);
+    CHECK(pinned_address(a, "/usr/lib/libSystem.B.dylib", 0x1c2000) != pa);
+    b.map_anonymous(*pb, 0x1000, 3);
+    auto moved = pinned_address(b, path, 0x9f7000);
+    CHECK(moved && *moved == *pb + kPinnedSlot);
+}
+
+// Only 64-bit dylib and bundle headers describe a reservation.
+TEST(vm_image_span_from_header) {
+    std::vector<uint8_t> h(4096, 0);
+    auto put32 = [&](size_t o, uint32_t v) { std::memcpy(&h[o], &v, 4); };
+    auto put64 = [&](size_t o, uint64_t v) { std::memcpy(&h[o], &v, 8); };
+    put32(0, 0xfeedfacf);
+    put32(4, 0x1000007);
+    put32(12, 6);                           // MH_DYLIB
+    put32(16, 2);                           // two LC_SEGMENT_64
+    put32(20, 2 * 72);
+    for (int i = 0; i < 2; i++) {
+        size_t o = 32 + 72 * size_t(i);
+        put32(o, 0x19);
+        put32(o + 4, 72);
+        std::memcpy(&h[o + 8], i ? "__DATA" : "__TEXT", 7);
+        put64(o + 24, i ? 0x5000 : 0);      // vmaddr
+        put64(o + 32, i ? 0x1800 : 0x5000); // vmsize
+    }
+    auto span = image_span(h);
+    CHECK(span && *span == 0x7000);
+    put32(12, 2);                           // MH_EXECUTE
+    CHECK(!image_span(h));
 }
