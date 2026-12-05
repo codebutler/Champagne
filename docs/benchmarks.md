@@ -1,0 +1,157 @@
+# Steady-state benchmarks
+
+Launch time is measured elsewhere ([wasm-attribution.md](wasm-attribution.md)).
+These benchmarks measure what happens after launch: typing, editing,
+scrolling, resizing, a calculator session and plain computation. Native and
+WebAssembly are compared, by CPU time, wall time and, for interactive work,
+input latency.
+
+**Headline** (`main` at `9b1269c`, with the wasm tier shared across engines):
+
+* Busy CPU under WebAssembly is **1.2–5.2× native** for the interactive
+  workloads and **2.1–2.6×** for the command-line ones.
+* Input latency medians stay below 32 ms in every workload but Font Book,
+  where WebAssembly falls about 2 s behind while scrolling.
+* While waiting for input, the wasm build **spins**: an idle guest costs a
+  full core (raw against busy CPU below).
+* Natively, **typing in TextEdit costs about 50 ms of CPU per keystroke**.
+  Almost all of it is spent looking up translated blocks, not running guest
+  code (see Findings).
+
+## Running
+
+```sh
+tools/make-warm-overlay.sh build/launcher/champagne "$ROOT" warm      # once
+nice -n 10 tools/bench/run.py --root "$ROOT" --seed warm \
+    --native build/launcher/champagne --wasm build-wasm/launcher/champagne.js \
+    --out bench --runs 3                    # --workloads a,b  --engines native
+```
+
+* Runs are interleaved: each round runs every workload on every engine.
+* Every run starts from a fresh copy of the warm overlay.
+* `bench/results.jsonl` gets one line per run, and `bench/summary.md` the
+  medians; `--summary-only` rebuilds the summary.
+
+The interactive workloads drive the application with `CHAMPAGNE_INPUT` and
+set `CHAMPAGNE_BENCH`. For them the WindowServer prints:
+
+| Line | Meaning |
+| --- | --- |
+| `[bench] input start\|end WALL CPU IDLE` | the first step of the input script and the end of its last |
+| `[bench] mark NAME WALL CPU IDLE` | a phase boundary (the script's `mark NAME` step) |
+| `[bench] latency MS` | an injected key down, mouse down or drag, or scroll, to the next flush by the application that received it |
+
+`CPU` is the kernel thread's CPU time, which runs all guest code. `IDLE` is
+the part of it spent while no guest thread could run. **Busy CPU** is
+`CPU − IDLE`.
+
+Latency counts only inside the measured phases, after the first mark. Setup
+typing before it is excluded. If an event changes nothing on screen, its
+"answer" is the next unrelated flush, such as a caret blink.
+
+The script language gained three things for this: `pace MS`, which types
+one character every MS milliseconds; `key N,cmd` and `chord cmd+z`, for
+modifiers; and `mark NAME` ([development.md](development.md#environment)).
+
+## Workloads
+
+| Workload | What | Measured phase |
+| --- | --- | --- |
+| `textedit-typing` | type 2,040 characters (60-character lines) at 20 a second; select all, cut, paste three times, undo twice; scroll 25 steps down and 25 up | typing, editing, scrolling |
+| `textedit-resize` | type 4,000 characters at once (setup), then grow and shrink the window 10 times | resizing |
+| `calculator` | 30 multiplications typed on the keyboard at 25 keys a second, cleared after each | computing |
+| `fontbook-scroll` | scroll Font Book's font list 15 steps down and 15 up (it draws a sample per font) | scrolling |
+| `cli-bc` | `bc -l` computing π to 700 digits | whole process |
+| `cli-python` | Python 2.6 summing `i² mod 7` for i up to 600,000 | whole process |
+
+10.6's `perl` exits during startup under Champagne, so Python stands in for
+it. That is a compatibility gap to look at.
+
+## Results
+
+* **Setup:** M1 Pro, macOS 27; Node 26, Emscripten 7; warm overlay; three
+  interleaved runs per cell; one-minute load 3–8.
+* **Status:** all 36 runs completed and validated: the script finished, the
+  output was correct, and there was no guest fault.
+* **Columns:** medians. Raw CPU is the kernel thread's; process CPU also
+  includes Node's own threads. Wasm CPU includes the tier's compilation.
+* **Interactive rows:** the steady state, from the script's first step to
+  the end of its last; launch is excluded.
+
+| Workload | Engine | Busy CPU, s | Raw CPU, s | Wall, s | Busy vs native | Latency median, ms | Latency p95, ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| textedit-typing | native | 109.91 | 113.46 | 142.40 | 1.0× | 14.3 | 37.2 |
+| textedit-typing | wasm | 135.62 | 142.19 | 142.94 | **1.2×** | 31.7 | 78.7 |
+| textedit-resize | native | 0.75 | 0.84 | 19.47 | 1.0× | 251.5 | 540.5 |
+| textedit-resize | wasm | 2.75 | 19.30 | 19.34 | **3.7×** | 254.1 | 519.0 |
+| calculator | native | 11.81 | 13.80 | 34.36 | 1.0× | 13.9 | 39.1 |
+| calculator | wasm | 31.55 | 33.13 | 33.24 | **2.7×** | 28.7 | 99.0 |
+| fontbook-scroll | native | 2.13 | 2.23 | 11.19 | 1.0× | 19.9 | 458.3 |
+| fontbook-scroll | wasm | 11.16 | 11.17 | 11.21 | **5.2×** | 1,971.2 | 3,471.3 |
+
+| Command line | Engine | Process CPU, s | Wall, s | vs native |
+| --- | --- | --- | --- | --- |
+| cli-bc | native | 0.97 | 0.98 | 1.0× |
+| cli-bc | wasm | 2.49 | 2.04 | **2.6×** |
+| cli-python | native | 1.55 | 1.57 | 1.0× |
+| cli-python | wasm | 3.18 | 2.66 | **2.1×** |
+
+Per phase, busy / raw CPU and wall, in seconds (medians):
+
+| Phase | Native busy / raw / wall | Wasm busy / raw / wall |
+| --- | --- | --- |
+| TextEdit typing | 105.41 / 108.84 / 118.80 | 118.93 / 118.93 / 119.52 |
+| TextEdit editing (cut, paste, undo) | 3.16 / 3.25 / 6.19 | 6.14 / 6.14 / 6.18 |
+| TextEdit scrolling | 0.70 / 0.74 / 17.35 | 10.53 / 17.12 / 17.23 |
+| TextEdit resizing | 0.38 / 0.41 / 14.15 | 0.67 / 13.99 / 14.03 |
+| Calculator | 11.81 / 13.80 / 34.34 | 31.54 / 33.12 / 33.23 |
+| Font Book scrolling | 2.13 / 2.23 / 11.19 | 11.16 / 11.17 / 11.21 |
+
+Per-run data: [benchmarks/results.jsonl](benchmarks/results.jsonl).
+Process CPU includes launch: about 5 CPU s natively and about 20 under wasm.
+
+On the earlier `main` (`737d14c`, before the tier was shared across engines),
+the same suite gave busy ratios of 1.3× (typing), 3.3× (resize), 1.7×
+(Calculator) and 3.7× (Font Book). Run-to-run variation is large for
+Calculator natively (busy 11.8–17.7 s across the two sessions), so ratios
+differing by less than about 30 % are within noise.
+
+## Findings
+
+**The wasm build burns a core while idle.**
+* In idle phases its raw CPU equals the wall clock: scrolling 17.1 s over
+  17.2 s, resizing 14.0 s over 14.0 s. Natively the same phases use
+  0.4–0.7 s.
+* Cause: under Emscripten `poll` cannot block, so the scheduler's idle loop
+  (`Kernel::idle_wait`) returns at once and runs again.
+* In a browser that is battery, heat and a starved desktop. It is fixed
+  separately; see the follow-up PR.
+
+**Native typing is dominated by translated-block lookups.**
+* A native TextEdit typing run spends about 50 ms of CPU per keystroke, all
+  on TextEdit's main thread, and it grows with the document. Typing 400
+  rather than 100 characters adds only about 11 M guest instructions, so the
+  time is not guest work.
+* `sample` shows where it goes: `helper_lookup_tb_ptr`,
+  `helper_check_exit_request`, `qemu_ram_addr_from_host` and
+  `qht_lookup_custom` lead the profile.
+* The chain: indirect branches, notably `objc_msgSend` jumping to method
+  implementations, miss the per-CPU jump cache and go to `tb_htable_lookup`.
+  That calls `get_page_addr_code`, which calls `qemu_ram_addr_from_host`.
+* `qemu_ram_addr_from_host` walks every RAM block linearly. Champagne
+  creates one per mapping. Its most-recently-used cache is never updated.
+* Making that lookup constant-time is the clearest native win in sight.
+  So is keeping the jump cache warm across unrelated `uc_mem_map`/`unmap`
+  calls: unmapping calls `tlb_flush`, which in QEMU also clears the jump
+  cache. Both probably help wasm too, which enters blocks through the same
+  lookup code (not measured separately).
+* It also explains why wasm typing is only 1.2× native: both are bound by
+  the same lookup overhead rather than by guest code.
+
+**Font Book falls behind under wasm.** Scrolling is busy for its whole wall
+time (11.16 of 11.21 s), and its latency median is 2.0 s against 20 ms
+natively. Drawing a sample per font is the heaviest drawing measured here.
+
+**Other interactive work keeps up.** Calculator and TextEdit typing and
+editing keep their latency medians at 29–32 ms. Calculator costs 2.7× native
+CPU, with a p95 of 99 ms against 39 ms natively.

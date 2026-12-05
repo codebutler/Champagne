@@ -60,6 +60,9 @@ struct Conn {
     // The process serial number LaunchServices gave the app (CPS calls name
     // processes by it); 0 until the app tells us.
     uint64_t psn = 0;
+    // CHAMPAGNE_BENCH: when input events were posted that no flush of this
+    // client's windows has answered yet (host monotonic ns).
+    std::vector<uint64_t> unanswered;
 };
 
 // A rectangle of a CGS region (window-local, top-left origin).
@@ -147,6 +150,7 @@ public:
     void mouse_input(int etype, double gx, double gy, int clicks = 1, uint32_t flags = 0x100);
     void key_input(int keycode, uint32_t ch, bool down, uint32_t flags = 0x100);
     void key(int keycode, uint32_t ch, bool shift);
+    void key_with_flags(int keycode, uint32_t ch, uint32_t flags);     // CGEventFlags
     void click(double gx, double gy, int clicks = 1);
     // The pointer moved to (gx, gy) with no button down.
     void move(double gx, double gy);
@@ -218,6 +222,9 @@ private:
     std::map<std::pair<int32_t, std::string>, int> seen_;
     uint64_t started_;
     bool first_document_ = false;
+    // CHAMPAGNE_BENCH: report input-to-flush latency and mark the input
+    // script's start and end (tools/bench).
+    bool bench_ = false;
     int updates_disabled_ = 0;
     uint64_t disabled_since_ = 0;
     std::map<uint32_t, unsigned> deferred_;     // wid -> Change bits held while disabled

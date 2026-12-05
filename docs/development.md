@@ -118,7 +118,8 @@ breakdown). From an empty overlay, the Node build drew it after about 107 s.
 |---|---|
 | `CHAMPAGNE_LOG` | comma-separated categories: `sys` (with `CHAMPAGNE_TRACE=1`: every syscall), `msg`, `mig`, `asl`, `boot`, `task`, `thread`, `ws`, `wsall`, `file`, `vm`, `attr`, `sock`, `sysctl`, `securityd`, `sched`, `hle`, `iokit`, `all` |
 | `CHAMPAGNE_DAEMONS` | launchd jobs allowed to start (default: coreservicesd, fontd, FontWorker) |
-| `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2` (coordinates in the largest window; `dclick` double-clicks; `gclick`, `gdclick`, `gdrag`, `gmove` take screen coordinates); starts 2 s after a document-sized window draws, or 6 s after any window does |
+| `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2` (coordinates in the largest window; `dclick` double-clicks; `gclick`, `gdclick`, `gdrag`, `gmove` take screen coordinates; `wheel X,Y,LINES` scrolls; `key 6,cmd` and `chord cmd+z` add modifiers (`cmd`, `shift`, `opt`, `ctrl`); `pace MS` makes later `type` steps send one character every MS ms; `mark NAME` labels a benchmark phase); starts 2 s after a document-sized window draws, or 6 s after any window does |
+| `CHAMPAGNE_BENCH` | set: the WindowServer prints `[bench]` lines for `tools/bench`: the input script's start and end and its marks (wall and kernel-thread CPU), and each injected key down, mouse down, drag or scroll's latency to the next flush by the app that received it ([benchmarks.md](benchmarks.md)) |
 | `CHAMPAGNE_SLICE`, `CHAMPAGNE_STALL` | time slice (20 ms) and stall-breaker threshold (200 ms) |
 | `CHAMPAGNE_BUDGET` | how a run of guest code that never traps is bounded: `off` (the stall-breaker thread interrupts it; the default where there are threads), `block` (charge each translated block's instruction count on entry, stop after 100,000; the default under WebAssembly), `instruction` (Unicorn's per-instruction count; for comparison only, about 3x slower than `block` under the wasm32 interpreter) |
 | `CHAMPAGNE_CLOCK` | guest monotonic time: `wall` (the host's clock; the native default) or `progress` (the kernel thread's CPU time while guest threads run plus elapsed time while none can, so a host stall can't expire a guest timeout; the WebAssembly default). The watchdog, `CHAMPAGNE_INPUT` waits and guest wall-clock time stay on host time |
@@ -155,5 +156,6 @@ Every test but `unit` and `layers` is skipped without `CHAMPAGNE_ROOT`.
 * [decisions/](decisions/): one short record per decision
 * [layer-backed-views.md](layer-backed-views.md): why Calculator's content is grey, and what fixing it needs
 * [protocols/cgs-protocol-10.6.md](protocols/cgs-protocol-10.6.md): the 10.6 WindowServer protocol
+* [benchmarks.md](benchmarks.md): steady-state throughput and input latency, native and WebAssembly (`tools/bench`)
 * [wasm-spike.md](wasm-spike.md), [wasm-attribution.md](wasm-attribution.md): the WebAssembly build, its CPU costs and the fixes that came out of them
 * [handoff-2026-10-20.md](handoff-2026-10-20.md): the hand-off this project started from, with everything the Python prototype established
