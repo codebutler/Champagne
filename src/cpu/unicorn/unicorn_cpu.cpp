@@ -114,6 +114,13 @@ void uc_tci_wasm_report(void);
 }
 
 namespace {
+// Runs in progress on any CPU; they would nest if a trap handler ran another CPU.
+int runs_in_progress = 0;
+struct RunScope {
+    RunScope() { runs_in_progress++; }
+    ~RunScope() { runs_in_progress--; }
+};
+
 // CHAMPAGNE_WASM_TIER=N[:OPTIONS]: compile a block to wasm once it has been entered N times
 // (default 50; 0 leaves every block to the interpreter). OPTIONS is a bit mask for
 // measurements: 1 chaining, 2 inline exit and budget checks, 4 inline TLB, 8 one function per
@@ -308,14 +315,10 @@ RunResult UnicornCpu::run(ThreadState& ts, TrapHandler& handler) {
 #endif
 #ifdef __EMSCRIPTEN__
     // The tier may drop its compiled code here when no run is in progress on any CPU.
-    static int running = 0;
-    uc_tci_wasm_safepoint(uc_, running == 0);
-    running++;
+    uc_tci_wasm_safepoint(uc_, runs_in_progress == 0);
+    RunScope in_run;
 #endif
     uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, budget_ == Budget::Instruction ? size_t(kBudget) : 0);
-#ifdef __EMSCRIPTEN__
-    running--;
-#endif
     cur_ = nullptr;
     handler_ = nullptr;
 
