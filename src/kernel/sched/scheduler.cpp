@@ -1,6 +1,13 @@
 #include "kernel/sched/scheduler.h"
 
 #include <algorithm>
+#ifdef CHAMPAGNE_ATTRIBUTION
+#include <cstdio>
+#include <cstdlib>
+
+#include "host/host.h"
+#include "kernel/kernel.h"
+#endif
 
 #include "core/log.h"
 #include "kernel/task.h"
@@ -57,6 +64,39 @@ void Scheduler::park(Thread& t) {
 
 void Scheduler::block(Thread& t, Wait w) {
     unlink(t);
+#ifdef CHAMPAGNE_ATTRIBUTION
+    // CHAMPAGNE_FONT_TRACE: log genatsdb's three-second waits (ATS's
+    // font-folder lookup) and how they end; CHAMPAGNE_FONT_PAUSE_NTH/_MS:
+    // stall the host on purpose right after the guest arms the Nth one.
+    static const bool trace_fonts = std::getenv("CHAMPAGNE_FONT_TRACE") != nullptr;
+    if (trace_fonts && w.deadline && w.cont && t.task().name().ends_with("genatsdb")) {
+        auto start = t.task().kernel().now();
+        auto seconds = (double(w.deadline) - double(start)) / 1e9;
+        if (seconds >= 2.5 && seconds <= 3.5) {
+            std::fprintf(stderr, "FONTWAIT begin %llu %s %.3f\n", (unsigned long long)t.tid(), w.desc.c_str(), seconds);
+            // Pause synchronously after the guest has set its absolute
+            // deadline. A parent reacting to stderr can miss a fast worker.
+            static const unsigned pause_nth = [] {
+                const char* value = std::getenv("CHAMPAGNE_FONT_PAUSE_NTH");
+                return value ? unsigned(std::strtoul(value, nullptr, 10)) : 0u;
+            }();
+            static unsigned waits = 0;
+            if (pause_nth && ++waits == pause_nth) {
+                const char* value = std::getenv("CHAMPAGNE_FONT_PAUSE_MS");
+                long ms = value ? std::strtol(value, nullptr, 10) : 0;
+                std::fprintf(stderr, "FONTCONTROL %u %ld\n", waits, ms);
+                host::attribution::pause(ms);
+            }
+            w.cont = [start, cont = std::move(w.cont)](Thread& th, WakeReason reason) {
+                auto result = cont(th, reason);
+                std::fprintf(stderr, "FONTWAIT wake %llu %s %.3f\n", (unsigned long long)th.tid(),
+                             reason == WakeReason::TimedOut ? "timeout" : "wake",
+                             double(th.task().kernel().now() - start) / 1e9);
+                return result;
+            };
+        }
+    }
+#endif
     t.wait = std::move(w);
     t.run = Thread::State::Blocked;
     t.woken = false;

@@ -55,6 +55,10 @@ enum Prot : int { kProtNone = 0, kProtRead = 1, kProtWrite = 2, kProtExec = 4 };
 class Cpu {
 public:
     virtual ~Cpu() = default;
+#ifdef CHAMPAGNE_ATTRIBUTION
+    // Attribution probes: where objc_msgSend lives, to classify retirement.
+    virtual void set_objc_range(uint64_t, uint64_t) {}
+#endif
 
     // Mappings: `host` stays valid until the range is unmapped. Protections
     // are Darwin's PROT_* bits.

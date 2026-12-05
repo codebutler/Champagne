@@ -4,7 +4,6 @@
 #include <cstring>
 
 #include "core/util/bytes.h"
-#include "host/host.h"
 
 namespace champagne::services::ws {
 
@@ -23,9 +22,9 @@ void field(Writer& w, uint32_t id, const std::vector<uint32_t>& vals, bool flt =
 
 }  // namespace
 
-std::vector<uint8_t> cg_event(uint32_t type, uint32_t wid, float gx, float gy, float lx, float ly, uint32_t flags,
+std::vector<uint8_t> cg_event(uint64_t time, uint32_t type, uint32_t wid, float gx, float gy, float lx, float ly, uint32_t flags,
                               const std::vector<Field>& fields) {
-    uint64_t ns = host::monotonic_ns();
+    uint64_t ns = time;
     Writer w;
     w.be32(2);
     field(w, F_TYPE, {type});
@@ -49,9 +48,9 @@ std::vector<uint8_t> cg_event(uint32_t type, uint32_t wid, float gx, float gy, f
     return w.buf;
 }
 
-std::vector<uint8_t> cg_event(uint32_t type, uint32_t wid, float gx, float gy, float lx, float ly, uint32_t flags,
+std::vector<uint8_t> cg_event(uint64_t time, uint32_t type, uint32_t wid, float gx, float gy, float lx, float ly, uint32_t flags,
                               std::initializer_list<Field> fields) {
-    return cg_event(type, wid, gx, gy, lx, ly, flags, std::vector<Field>(fields));
+    return cg_event(time, type, wid, gx, gy, lx, ly, flags, std::vector<Field>(fields));
 }
 
 bool us_keycode(char c, int* code, bool* shift) {

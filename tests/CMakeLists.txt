@@ -11,6 +11,10 @@ add_executable(champagne_unit_tests
     unit/test_host_fs.cpp
 )
 target_link_libraries(champagne_unit_tests PRIVATE champagne_kernel champagne_cpu champagne_host champagne_core)
+if(CHAMPAGNE_SYSTEM_UNICORN)
+    # Without patch 0004 the block budget is charged in bytes.
+    target_compile_definitions(champagne_unit_tests PRIVATE CHAMPAGNE_SYSTEM_UNICORN)
+endif()
 add_test(NAME unit COMMAND champagne_unit_tests)
 if(NOT Python3_FOUND)
     message(STATUS "no Python 3: only the unit tests are registered")

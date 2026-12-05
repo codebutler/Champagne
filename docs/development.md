@@ -46,6 +46,49 @@ ssh runs in Windows' non-interactive session, where its windows don't show
 and it runs about 3.5 times slower. From ssh, a scheduled task created with
 `/it` runs in the desktop session.
 
+## WebAssembly under Node
+
+A single-threaded wasm32 build runs headless under Node (tested with
+Node 26 and Emscripten 7). Guest code runs on TCG's bytecode interpreter,
+which the build script restores in a separate copy of the Unicorn tree;
+see the script's header and [wasm-spike.md](wasm-spike.md).
+
+```bash
+tools/build-node-wasm.sh build-wasm        # needs emcmake, and network the first time
+export CHAMPAGNE_ROOT=/path/to/snowleopard-root
+node build-wasm/launcher/champagne.js --root /guest --overlay /overlay /usr/bin/sw_vers
+CHAMPAGNE_OUTPUT=/tmp/shots node build-wasm/launcher/champagne.js --root /guest --overlay /overlay \
+    --screenshot /out/screen.png --idle-exit 3 /Applications/TextEdit.app/Contents/MacOS/TextEdit
+```
+
+The root must be a directory. It is mounted at `/guest`; the overlay is in
+memory unless `CHAMPAGNE_OVERLAY` names a host directory, which is then
+mounted at `/overlay`; `CHAMPAGNE_OUTPUT` is mounted at `/out`. Other
+`CHAMPAGNE_*` variables reach the program as usual. By default this build
+bounds guest runs per block (`CHAMPAGNE_BUDGET=block`) and uses the
+progress clock (`CHAMPAGNE_CLOCK=progress`).
+
+A first launch spends most of its time building the font and
+LaunchServices caches. `tools/make-warm-overlay.sh` builds them once with a
+native run, and each later run, native or wasm, starts from a copy:
+
+```bash
+tools/make-warm-overlay.sh build/launcher/champagne "$ROOT" warm
+cp -cR warm/. run1                         # a copy per run; keep the times
+CHAMPAGNE_OVERLAY=$PWD/run1 node build-wasm/launcher/champagne.js --root /guest --overlay /overlay ...
+```
+
+`-DCHAMPAGNE_ATTRIBUTION=ON` (or `CHAMPAGNE_ATTRIBUTION=ON` for the script)
+builds the CPU attribution probes that `tools/attribution/run.py` drives:
+document and completion marks, block and instruction counts, the font-wait
+trace and a deliberate host stall. Off (the default) none of it is
+compiled. See [wasm-attribution.md](wasm-attribution.md#reproduce).
+
+TextEdit's first document from a warm overlay takes about 5 CPU seconds
+natively and about 53 under Node on an M1 Pro (median of three each,
+December 2026; [wasm-attribution.md](wasm-attribution.md) has the full
+breakdown). From an empty overlay, the Node build drew it after about 107 s.
+
 ## Options
 
 | Option | Meaning |
@@ -67,6 +110,8 @@ and it runs about 3.5 times slower. From ssh, a scheduled task created with
 | `CHAMPAGNE_DAEMONS` | launchd jobs allowed to start (default: coreservicesd, fontd, FontWorker) |
 | `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2` (coordinates in the largest window; `dclick` double-clicks; `gclick`, `gdclick`, `gdrag`, `gmove` take screen coordinates); starts 2 s after a document-sized window draws, or 6 s after any window does |
 | `CHAMPAGNE_SLICE`, `CHAMPAGNE_STALL` | time slice (20 ms) and stall-breaker threshold (200 ms) |
+| `CHAMPAGNE_BUDGET` | how a run of guest code that never traps is bounded: `off` (the stall-breaker thread interrupts it; the default where there are threads), `block` (charge each translated block's instruction count on entry, stop after 100,000; the default under WebAssembly), `instruction` (Unicorn's per-instruction count; for comparison only, about 3x slower than `block` under the wasm32 interpreter) |
+| `CHAMPAGNE_CLOCK` | guest monotonic time: `wall` (the host's clock; the native default) or `progress` (the kernel thread's CPU time while guest threads run plus elapsed time while none can, so a host stall can't expire a guest timeout; the WebAssembly default). The watchdog, `CHAMPAGNE_INPUT` waits and guest wall-clock time stay on host time |
 | `CHAMPAGNE_HLE` | guest-function overrides: `off`, or `-name,...` to disable some (see [architecture.md](architecture.md#guest-function-overrides-hle)) |
 | `CHAMPAGNE_BREAK` | debugging: `_symbol,_symbol+0x2a,...` prints registers and a backtrace when guest code gets there |
 
@@ -98,4 +143,5 @@ Every test but `unit` and `layers` is skipped without `CHAMPAGNE_ROOT`.
 * [decisions/](decisions/): one short record per decision
 * [layer-backed-views.md](layer-backed-views.md): why Calculator's content is grey, and what fixing it needs
 * [protocols/cgs-protocol-10.6.md](protocols/cgs-protocol-10.6.md): the 10.6 WindowServer protocol
+* [wasm-spike.md](wasm-spike.md), [wasm-attribution.md](wasm-attribution.md): the WebAssembly build, its CPU costs and the fixes that came out of them
 * [handoff-2026-10-20.md](handoff-2026-10-20.md): the hand-off this project started from, with everything the Python prototype established

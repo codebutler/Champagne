@@ -668,6 +668,13 @@ uint64_t monotonic_ns() {
     return t / freq * 1000000000 + t % freq * 1000000000 / freq;
 }
 
+uint64_t thread_cpu_ns() {
+    FILETIME created, exited, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return 0;
+    auto ticks = [](const FILETIME& f) { return uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime; };
+    return (ticks(kernel) + ticks(user)) * 100;
+}
+
 RealTime realtime() {
     FILETIME f;
     GetSystemTimePreciseAsFileTime(&f);

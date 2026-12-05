@@ -10,6 +10,7 @@ namespace champagne::kernel::vm {
 
 std::shared_ptr<MemObject> MemObject::anonymous(uint64_t size) {
     std::shared_ptr<MemObject> o(new MemObject());
+    if (size > SIZE_MAX - kPageMask) throw std::bad_alloc();
     o->size_ = round_page(size);
     o->data_ = host::allocate(o->size_);
     if (!o->data_) throw std::bad_alloc();
@@ -18,6 +19,7 @@ std::shared_ptr<MemObject> MemObject::anonymous(uint64_t size) {
 
 std::shared_ptr<MemObject> MemObject::shared(uint64_t size) {
     std::shared_ptr<MemObject> o(new MemObject());
+    if (size > SIZE_MAX - kPageMask) throw std::bad_alloc();
     o->size_ = round_page(size);
     o->shm_ = host::SharedMemory::create(o->size_);
     if (!o->shm_) throw std::bad_alloc();

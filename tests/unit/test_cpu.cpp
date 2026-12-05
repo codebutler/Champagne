@@ -1,4 +1,5 @@
 // The Unicorn backend on its own: traps, registers, protections.
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -73,4 +74,82 @@ TEST(cpu_protection_faults) {
     CHECK(r.reason == cpu::Stop::Fault);
     CHECK(r.fault_write);
     CHECK_EQ(r.fault_addr, data + 8);
+}
+
+namespace {
+
+// CHAMPAGNE_BUDGET for the CPUs created while it lives.
+struct BudgetEnv {
+    explicit BudgetEnv(const char* mode) { set(mode); }
+    ~BudgetEnv() { set(""); }
+    static void set(const char* mode) {
+#ifdef _WIN32
+        _putenv_s("CHAMPAGNE_BUDGET", mode);
+#else
+        if (*mode) setenv("CHAMPAGNE_BUDGET", mode, 1);
+        else unsetenv("CHAMPAGNE_BUDGET");
+#endif
+    }
+};
+
+}  // namespace
+
+// The per-block budget gives the scheduler back a thread that never traps:
+// a two-instruction loop above 4 GiB stops after exactly 100,000 charged
+// instructions per run, before the block that would overrun.
+TEST(cpu_block_budget_bounds_a_loop) {
+#ifdef CHAMPAGNE_SYSTEM_UNICORN
+    throw test::Skip{};     // an unpatched Unicorn charges bytes, not instructions
+#endif
+    BudgetEnv env("block");
+    auto c = cpu::create_backend()->create_cpu();
+    const uint64_t code = 0x100000000;
+    uint8_t* mem = host::allocate(0x1000);
+    const uint8_t prog[] = {0x48, 0xff, 0xc0, 0xeb, 0xfb};     // 1: inc rax; jmp 1b
+    std::memcpy(mem, prog, sizeof prog);
+    c->map(code, 0x1000, mem, cpu::kProtRead | cpu::kProtExec);
+    cpu::ThreadState ts;
+    ts.gpr.rip = code;
+    Recorder h;
+    for (uint64_t i = 1; i <= 3; i++) {
+        auto r = c->run(ts, h);
+        CHECK(r.reason == cpu::Stop::Interrupted);
+        CHECK_EQ(ts.gpr.rax, 50000 * i);
+        CHECK_EQ(ts.gpr.rip, code);
+    }
+    CHECK_EQ(h.traps, 0);
+}
+
+// A REP string runs one block per iteration: the budget stops it partway
+// and the next run resumes it.
+TEST(cpu_block_budget_resumes_rep_stos) {
+    BudgetEnv env("block");
+    auto c = cpu::create_backend()->create_cpu();
+    const uint64_t code = 0x100000000, data = 0x200000000;
+    const uint64_t n = 250000;
+    uint8_t* code_mem = host::allocate(0x1000);
+    uint8_t* data_mem = host::allocate(0x40000);
+    const uint8_t prog[] = {0xf3, 0xaa, 0x0f, 0x05};           // rep stosb; syscall
+    std::memcpy(code_mem, prog, sizeof prog);
+    c->map(code, 0x1000, code_mem, cpu::kProtRead | cpu::kProtExec);
+    c->map(data, 0x40000, data_mem, cpu::kProtRead | cpu::kProtWrite);
+    cpu::ThreadState ts;
+    ts.gpr.rip = code;
+    ts.gpr.rdi = data;
+    ts.gpr.rcx = n;
+    ts.gpr.rax = 0x5a;
+    Recorder h;
+    int runs = 0;
+    cpu::RunResult r;
+    do {
+        r = c->run(ts, h);
+        runs++;
+    } while (r.reason == cpu::Stop::Interrupted && runs < 100);
+    CHECK(r.reason == cpu::Stop::Trap);
+    CHECK(runs > 1);
+    CHECK_EQ(ts.gpr.rcx, 0ull);
+    CHECK_EQ(ts.gpr.rdi, data + n);
+    bool filled = true;
+    for (uint64_t i = 0; i < n; i++) filled &= data_mem[i] == 0x5a;
+    CHECK(filled && data_mem[n] == 0);
 }

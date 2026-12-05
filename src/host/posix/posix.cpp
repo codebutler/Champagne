@@ -9,10 +9,18 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#ifndef __EMSCRIPTEN__
 #include <sys/xattr.h>
+#endif
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+#include <optional>
+#endif
 
 #include <cerrno>
 #include <climits>
@@ -57,6 +65,70 @@ int darwin_errno(int e) {
 }
 
 int fail() { return -darwin_errno(errno); }
+
+#ifdef __EMSCRIPTEN__
+// NODEFS normally returns millisecond Dates and the POSIX stat ABI has no
+// creation timestamp. Read a single Node snapshot for a NODEFS object.
+EM_JS(int, read_node_stat, (const char* path, int fd, int follow, int64_t* values), {
+    try {
+        if (typeof NODEFS === 'undefined' || typeof require !== 'function' ||
+            typeof process === 'undefined' || !process.versions?.node) return 0;
+        let node, stat;
+        const fs = require('fs');
+        if (path) {
+            const name = UTF8ToString(path);
+            if (!name) return 0;
+            node = FS.lookupPath(name, {follow: !!follow}).node;
+            if (!node || node.mount.type !== NODEFS) return 0;
+            stat = NODEFS.tryFSOperation(() => fs.lstatSync(NODEFS.realPath(node), {bigint: true}));
+        } else {
+            const stream = FS.getStream(fd);
+            if (!stream || stream.node.mount.type !== NODEFS || stream.nfd == null) return 0;
+            node = stream.node;
+            stat = NODEFS.tryFSOperation(() => fs.fstatSync(stream.nfd, {bigint: true}));
+        }
+        let mode = stat.mode;
+        let blocks = stat.blocks, blockSize = stat.blksize;
+        if (NODEFS.isWindows) {
+            // Match NODEFS permission and block-count defaults on Windows.
+            mode |= (mode & BigInt(292)) >> BigInt(2);
+            if (!blockSize) blockSize = BigInt(4096);
+            if (!blocks) blocks = (stat.size + blockSize - BigInt(1)) / blockSize;
+        }
+        const fields = [stat.dev, BigInt(node.id), mode, stat.nlink, stat.uid, stat.gid,
+                        stat.rdev, stat.size, blocks, blockSize, stat.atimeNs,
+                        stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs];
+        HEAP64.set(fields, values >>> 3);
+        return 1;
+    } catch (error) {
+        if (error instanceof FS.ErrnoError) return -error.errno;
+        throw error;
+    }
+});
+
+std::optional<int> node_stat(const char* path, int fd, bool follow, FileStat* out) {
+    int64_t v[14];
+    int result = read_node_stat(path, fd, follow, v);
+    if (!result) return std::nullopt;
+    if (result < 0) return -darwin_errno(-result);
+    out->dev = v[0];
+    out->ino = v[1];
+    out->mode = uint32_t(v[2]);
+    out->nlink = uint32_t(v[3]);
+    out->uid = uint32_t(v[4]);
+    out->gid = uint32_t(v[5]);
+    out->rdev = v[6];
+    out->size = v[7];
+    out->blocks = v[8];
+    out->blksize = int32_t(v[9]);
+    out->flags = 0;
+    out->atime_ns = v[10];
+    out->mtime_ns = v[11];
+    out->ctime_ns = v[12];
+    out->birthtime_ns = v[13];
+    return 0;
+}
+#endif
 
 int host_open_flags(uint32_t f) {
     int h = 0;
@@ -158,6 +230,24 @@ uint64_t monotonic_ns() {
     return uint64_t(ns_of(t));
 }
 
+#ifdef __EMSCRIPTEN__
+EM_JS(double, js_thread_cpu_us, (), {
+    if (typeof process !== 'undefined') {
+        const u = process.threadCpuUsage ? process.threadCpuUsage() : process.cpuUsage();
+        return u.user + u.system;
+    }
+    return performance.now() * 1000;
+});
+
+uint64_t thread_cpu_ns() { return uint64_t(js_thread_cpu_us()) * 1000; }
+#else
+uint64_t thread_cpu_ns() {
+    struct timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return uint64_t(ns_of(t));
+}
+#endif
+
 RealTime realtime() {
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
@@ -204,6 +294,9 @@ int ftruncate(int fd, int64_t len) { return ::ftruncate(fd, off_t(len)) < 0 ? fa
 int fsync(int fd) { return ::fsync(fd) < 0 ? fail() : 0; }
 
 int fstat(int fd, FileStat* st) {
+#ifdef __EMSCRIPTEN__
+    if (auto result = node_stat(nullptr, fd, true, st)) return *result;
+#endif
     struct stat s;
     if (::fstat(fd, &s) < 0) return fail();
     convert(s, st);
@@ -211,6 +304,9 @@ int fstat(int fd, FileStat* st) {
 }
 
 int stat(const std::string& path, FileStat* st) {
+#ifdef __EMSCRIPTEN__
+    if (auto result = node_stat(path.c_str(), -1, true, st)) return *result;
+#endif
     struct stat s;
     if (::stat(path.c_str(), &s) < 0) return fail();
     convert(s, st);
@@ -218,6 +314,9 @@ int stat(const std::string& path, FileStat* st) {
 }
 
 int lstat(const std::string& path, FileStat* st) {
+#ifdef __EMSCRIPTEN__
+    if (auto result = node_stat(path.c_str(), -1, false, st)) return *result;
+#endif
     struct stat s;
     if (::lstat(path.c_str(), &s) < 0) return fail();
     convert(s, st);
@@ -383,6 +482,12 @@ int listxattr(const std::string& path, std::vector<std::string>* names) {
     }
     return 0;
 }
+#elif defined(__EMSCRIPTEN__)
+// NODEFS and MEMFS have no extended attribute interface.
+int64_t getxattr(const std::string&, const std::string&, std::vector<uint8_t>*) { return -abi::kENOATTR; }
+int setxattr(const std::string&, const std::string&, std::span<const uint8_t>) { return -abi::kENOTSUP; }
+int removexattr(const std::string&, const std::string&) { return -abi::kENOATTR; }
+int listxattr(const std::string&, std::vector<std::string>*) { return 0; }
 #else
 int64_t getxattr(const std::string& path, const std::string& name, std::vector<uint8_t>* value) {
     ssize_t n = ::lgetxattr(path.c_str(), ("user." + name).c_str(), nullptr, 0);

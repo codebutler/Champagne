@@ -102,10 +102,10 @@ void WindowServer::mouse_input(int etype, double gx, double gy, int clicks, uint
                                  {F_UNDER2, {w->wid}},
                                  {F_WIN_H, {uint32_t(w->height())}},
                                  {F_DISP_H, {uint32_t(display_h_)}}};
-    post_event(*w->conn, cg_event(uint32_t(etype), w->wid, float(gx), float(gy), lx, ly, flags, fields));
+    post_event(*w->conn, cg_event(k_.now(), uint32_t(etype), w->wid, float(gx), float(gy), lx, ly, flags, fields));
     if (etype == 2 || etype == 4 || etype == 26) grab_ = nullptr;
     if (moved && moved->conn)
-        post_event(*moved->conn, cg_event(13, moved->wid, float(moved->x0), float(moved->y0), 0, 0, 0x100,
+        post_event(*moved->conn, cg_event(k_.now(), 13, moved->wid, float(moved->x0), float(moved->y0), 0, 0, 0x100,
                                           {{F_SUBTYPE, {4}}}));
 }
 
@@ -133,7 +133,7 @@ void WindowServer::update_tracking(double gx, double gy) {
                 {F_DISP_H, {uint32_t(display_h_)}},
             };
             CHP_LOG(Ws, "window {}: tracking area {:#x} {}", w->wid, a.id, in ? "entered" : "exited");
-            post_event(*w->conn, cg_event(in ? 8 : 9, w->wid, float(gx), float(gy), float(lx), float(ly), 0x100, fields));
+            post_event(*w->conn, cg_event(k_.now(), in ? 8 : 9, w->wid, float(gx), float(gy), float(lx), float(ly), 0x100, fields));
         }
     }
 }
@@ -159,7 +159,7 @@ void WindowServer::scroll_wheel(double gx, double gy, double dy, double dx, doub
         {F_UNDER, {w->wid}},                {F_UNDER2, {w->wid}},
         {F_WIN_H, {uint32_t(w->height())}}, {F_DISP_H, {uint32_t(display_h_)}},
     };
-    post_event(*w->conn, cg_event(22, w->wid, float(gx), float(gy), float(gx - w->x0), float(gy - w->y0), 0x100, fields));
+    post_event(*w->conn, cg_event(k_.now(), 22, w->wid, float(gx), float(gy), float(gx - w->x0), float(gy - w->y0), 0x100, fields));
 }
 
 void WindowServer::key_input(int keycode, uint32_t ch, bool down, uint32_t flags) {
@@ -167,7 +167,7 @@ void WindowServer::key_input(int keycode, uint32_t ch, bool down, uint32_t flags
     if (!w || !w->conn) return;
     std::vector<Field> fields = {{F_KEYCODE, {uint32_t(keycode)}}, {F_AUTOREPEAT, {0}}, {F_KBDTYPE, {40}},
                                  {F_CHARSET, {0}},                 {F_CHARCODE, {ch & 0xFF}}, {F_UNICODE, {ch}}};
-    post_event(*w->conn, cg_event(down ? 10 : 11, w->wid, 0, 0, 0, 0, flags, fields));
+    post_event(*w->conn, cg_event(k_.now(), down ? 10 : 11, w->wid, 0, 0, 0, 0, flags, fields));
 }
 
 void WindowServer::key(int keycode, uint32_t ch, bool shift) {

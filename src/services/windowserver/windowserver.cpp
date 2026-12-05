@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <regex>
@@ -201,7 +202,7 @@ WindowServer::WindowServer(kernel::Kernel& k, int width, int height)
     // Like the real server, updates disabled for over a second come back on
     // their own (a client that dies mid-resize mustn't freeze the screen).
     k.add_poller([this] {
-        if (updates_disabled_ > 0 && host::monotonic_ns() - disabled_since_ > 1'000'000'000) release_updates();
+        if (updates_disabled_ > 0 && k_.now() - disabled_since_ > 1'000'000'000) release_updates();
         return false;
     });
     std::string script = host::getenv("CHAMPAGNE_INPUT");
@@ -346,11 +347,11 @@ void WindowServer::activate(Conn& c, bool all_windows) {
     if (old && old != &c && old->activated) {
         old->activated = false;
         CHP_LOG(Ws, "deactivating {}", old->name);
-        post_event(*old, cg_event(13, 0, 0, 0, 0, 0, 0x100, {{F_SUBTYPE, {2}}}));
+        post_event(*old, cg_event(k_.now(), 13, 0, 0, 0, 0, 0, 0x100, {{F_SUBTYPE, {2}}}));
     }
     c.activated = true;
     CHP_LOG(Ws, "activating {}", c.name);
-    post_event(c, cg_event(13, 0, 0, 0, 0, 0, 0x100, {{F_SUBTYPE, {1}}}));
+    post_event(c, cg_event(k_.now(), 13, 0, 0, 0, 0, 0, 0x100, {{F_SUBTYPE, {1}}}));
 }
 
 Conn* WindowServer::conn_for_psn(uint64_t psn) {
@@ -552,6 +553,12 @@ void WindowServer::flush(Window* w) {
     w->flushes++;
     if (!first_document_ && w->ordered && std::min(w->width(), w->height()) > 100) {
         first_document_ = true;
+#ifdef CHAMPAGNE_ATTRIBUTION
+        if (std::getenv("CHAMPAGNE_FIRST_DOCUMENT")) {
+            host::attribution::mark("document");
+            k_.request_stop();
+        }
+#endif
         std::fprintf(stderr, "[champagne] first document window after %.2fs\n",
                      double(host::monotonic_ns() - started_) / 1e9);
     }
@@ -867,7 +874,7 @@ std::optional<KMsg> WindowServer::handle(KMsg& m) {
         return std::nullopt;                        // simpleroutine
     }
     case 29243:                                     // DisableUpdateForConnections(n, cids[n])
-        if (updates_disabled_++ == 0) disabled_since_ = host::monotonic_ns();
+        if (updates_disabled_++ == 0) disabled_since_ = k_.now();
         return ok(m);
     case 29244:                                     // ReenableUpdateForConnections(n, cids[n])
         if (updates_disabled_ > 0 && --updates_disabled_ == 0) release_updates();

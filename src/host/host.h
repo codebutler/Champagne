@@ -52,6 +52,10 @@ private:
 // ---- time -----------------------------------------------------------------
 
 uint64_t monotonic_ns();
+// CPU time used by the calling thread, ns (user + system). Under Node: the
+// main thread's (the process's on Node versions without threadCpuUsage);
+// in a browser, elapsed time.
+uint64_t thread_cpu_ns();
 struct RealTime {
     int64_t sec;
     int64_t nsec;
@@ -217,5 +221,27 @@ std::string home_dir();
 // A directory for temporary files, without a trailing slash.
 std::string temp_dir();
 std::string executable_path();
+
+#ifdef CHAMPAGNE_ATTRIBUTION
+// ---- attribution probes (-DCHAMPAGNE_ATTRIBUTION=ON; tools/attribution) ----
+
+namespace attribution {
+// With CHAMPAGNE_METRICS set, prints "METRIC label cpu clock idle_cpu
+// idle_wall": process CPU, a profiler-aligned clock, and the CPU and
+// elapsed time spent so far in the scheduler's idle wait (seconds).
+void mark(const char* label);
+// Holds the calling thread for `milliseconds` (a host stall on purpose).
+void pause(long milliseconds);
+// Times the scheduler's idle wait for mark() while it lives.
+class IdleSample {
+public:
+    IdleSample();
+    ~IdleSample();
+
+private:
+    double cpu_ = 0, wall_ = 0;
+};
+}  // namespace attribution
+#endif
 
 }  // namespace champagne::host

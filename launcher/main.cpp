@@ -35,7 +35,8 @@ void usage() {
                  "\n"
                  "environment: CHAMPAGNE_LOG=cat,... (sys msg mig asl boot task thread ws wsall file vm attr\n"
                  "             sock sysctl securityd sched cpu mach all), CHAMPAGNE_TRACE=1,\n"
-                 "             CHAMPAGNE_SLICE=ms, CHAMPAGNE_STALL=ms, CHAMPAGNE_HLE=off|-name,...\n");
+                 "             CHAMPAGNE_SLICE=ms, CHAMPAGNE_STALL=ms, CHAMPAGNE_HLE=off|-name,...,\n"
+                 "             CHAMPAGNE_BUDGET=off|block|instruction, CHAMPAGNE_CLOCK=wall|progress\n");
 }
 
 // Gives the guest the host's time zone, and a login user: passwd/group
@@ -100,6 +101,9 @@ double env_double(const char* name, double def) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    host::attribution::mark("main");
+#endif
     kernel::Config cfg;
     std::string screenshot;
     bool window = false;
@@ -144,6 +148,23 @@ int main(int argc, char** argv) {
     if (!cfg.watchdog_s) cfg.watchdog_s = env_double("CHAMPAGNE_WATCHDOG", 0);
     cfg.slice_ns = uint64_t(env_double("CHAMPAGNE_SLICE", 20) * 1e6);
     cfg.stall_ns = uint64_t(env_double("CHAMPAGNE_STALL", 200) * 1e6);
+    // Guest time follows emulated progress by default only under
+    // WebAssembly: there the interpreter runs the guest 10-30 times slower
+    // than hardware on one thread the host often deschedules, so wall time
+    // overstates progress and expires guest timeouts written for real
+    // machines (ATS's 3 s font-folder wait). Natively the guest runs near
+    // hardware speed and its time must track the user's: live input, caret
+    // blinks, animations, timeouts against real servers.
+    std::string clock = host::getenv("CHAMPAGNE_CLOCK");
+#ifdef __EMSCRIPTEN__
+    cfg.progress_clock = clock != "wall";
+#else
+    cfg.progress_clock = clock == "progress";
+#endif
+    if (!clock.empty() && clock != "wall" && clock != "progress") {
+        std::fprintf(stderr, "champagne: CHAMPAGNE_CLOCK=%s: expected wall or progress\n", clock.c_str());
+        return 2;
+    }
     if (!cfg.uid) {
         cfg.user = "root";
         cfg.home = "/var/root";
@@ -180,6 +201,9 @@ int main(int argc, char** argv) {
             o.uid = cfg.uid;
             k.spawn(program, args, env, o);
             int c = k.run();
+#ifdef CHAMPAGNE_ATTRIBUTION
+            host::attribution::mark("completed");
+#endif
             svc.finish();
             return c;
         } catch (const std::exception& e) {

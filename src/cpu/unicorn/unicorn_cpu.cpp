@@ -1,4 +1,7 @@
 #include "cpu/unicorn/unicorn_cpu.h"
+#ifdef CHAMPAGNE_ATTRIBUTION
+#include "cpu/unicorn/attribution.h"
+#endif
 
 #if defined(_MSC_VER)
 #pragma warning(push)
@@ -11,9 +14,11 @@
 
 #include <cstring>
 #include <format>
+#include <string>
 #include <stdexcept>
 
 #include "core/log.h"
+#include "host/host.h"
 
 namespace champagne::cpu::unicorn {
 namespace {
@@ -56,6 +61,35 @@ uint64_t* gpr_slot(abi::x86_thread_state64& g, int i) { return &g.rax + i; }
 
 void hook_code(uc_engine*, uint64_t addr, uint32_t, void* user) { static_cast<UnicornCpu*>(user)->on_breakpoint(addr); }
 
+// With patch 0004 the block hook's size argument is the block's instruction
+// count. (An unpatched Unicorn passes bytes: the budget then runs out sooner.)
+void hook_block(uc_engine* uc, uint64_t, uint32_t instructions, void* user) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    instructions = probe::instructions(uc, instructions);
+#else
+    (void)uc;
+#endif
+    static_cast<UnicornCpu*>(user)->on_block(instructions);
+}
+
+// Guest instructions per run() under a budget.
+constexpr int64_t kBudget = 100000;
+
+UnicornCpu::Budget budget_mode() {
+    const std::string v = host::getenv("CHAMPAGNE_BUDGET");
+    if (v.empty()) {
+#ifdef __EMSCRIPTEN__
+        return UnicornCpu::Budget::Block;   // no stall-breaker thread
+#else
+        return UnicornCpu::Budget::Off;
+#endif
+    }
+    if (v == "off") return UnicornCpu::Budget::Off;
+    if (v == "block") return UnicornCpu::Budget::Block;
+    if (v == "instruction") return UnicornCpu::Budget::Instruction;
+    throw std::runtime_error(std::format("CHAMPAGNE_BUDGET={}: expected off, block or instruction", v));
+}
+
 }  // namespace
 
 UnicornCpu::UnicornCpu() {
@@ -81,9 +115,22 @@ UnicornCpu::UnicornCpu() {
     check(uc_hook_add(uc_, &h, UC_HOOK_INTR, reinterpret_cast<void*>(hook_interrupt), this, 1, 0),
           "interrupt hook");
     hooks_[2] = h;
+    budget_ = budget_mode();
+    if (budget_ == Budget::Block)
+        check(uc_hook_add(uc_, &h, UC_HOOK_BLOCK, reinterpret_cast<void*>(hook_block), this, 1, 0), "block hook");
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::attach(uc_, this);
+#endif
 }
 
+#ifdef CHAMPAGNE_ATTRIBUTION
+void UnicornCpu::set_objc_range(uint64_t start, uint64_t end) { probe::objc(uc_, start, end); }
+#endif
+
 UnicornCpu::~UnicornCpu() {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::detach(uc_);
+#endif
     if (uc_) uc_close(uc_);
 }
 
@@ -160,6 +207,9 @@ void UnicornCpu::float_changed(ThreadState& ts) {
 }
 
 void UnicornCpu::forget(ThreadState& ts) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::forget(uc_, &ts);
+#endif
     if (float_owner_ == &ts) float_owner_ = nullptr;
 }
 
@@ -186,7 +236,11 @@ RunResult UnicornCpu::run(ThreadState& ts, TrapHandler& handler) {
     have_fault_ = false;
     interrupted_.store(false, std::memory_order_relaxed);
 
-    uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, 0);
+    budget_left_ = kBudget;
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::begin(uc_, &ts);
+#endif
+    uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, budget_ == Budget::Instruction ? size_t(kBudget) : 0);
     cur_ = nullptr;
     handler_ = nullptr;
 
@@ -243,6 +297,9 @@ void UnicornCpu::on_syscall() {
 }
 
 bool UnicornCpu::on_bad_memory(int type, uint64_t addr, int size) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::fault(uc_, static_cast<uc_mem_type>(type));
+#endif
     have_fault_ = true;
     fault_ = RunResult{Stop::Fault};
     fault_.fault_addr = addr;
@@ -275,6 +332,16 @@ void UnicornCpu::on_breakpoint(uint64_t addr) {
     read_gprs(ts);
     uc_reg_read(uc_, UC_X86_REG_GS_BASE, &ts.gs_base);
     it->second(ts);
+}
+
+// Called on entry to every translated block, before it runs. Stopping here
+// leaves rip at the block's start, so the block runs in the next slice.
+void UnicornCpu::on_block(uint32_t instructions) {
+    if (budget_left_ <= 0) {
+        uc_emu_stop(uc_);
+        return;
+    }
+    budget_left_ -= instructions;
 }
 
 void UnicornCpu::on_interrupt(uint32_t intno) {

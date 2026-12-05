@@ -124,7 +124,7 @@ bool slow_path(Thread& t, uint32_t n) {
         return true;
     }
     case kNanotime:
-        g.rax = host::monotonic_ns();
+        g.rax = t.task().kernel().now();
         return true;
     case kGettimeofday: {
         auto now = host::realtime();

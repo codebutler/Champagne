@@ -42,6 +42,12 @@ struct Config {
     uint64_t stall_ns = 200'000'000;
     double idle_exit_s = 0;         // exit after this long under 5 % CPU (0: never)
     double watchdog_s = 0;          // dump threads and exit after this long (0: never)
+    // Guest monotonic time (Mach absolute time, the commpage, timeouts and
+    // deadlines). false: the host's monotonic clock. true: emulated
+    // progress: the kernel thread's CPU time while guest threads run, plus
+    // elapsed time while none can, so a host stall doesn't expire guest
+    // deadlines. Guest wall-clock time (gettimeofday) is the host's either way.
+    bool progress_clock = false;
 };
 
 struct SpawnOptions {
@@ -77,6 +83,10 @@ public:
     Task* fork_task(Task& parent, Thread& caller);
     void thread_exit(Thread& t);        // may be the current thread
     bool slice_over() const;            // the running thread should yield at this trap
+#ifdef CHAMPAGNE_ATTRIBUTION
+    // Ends run() at the next trap (the attribution runner's document mark).
+    void request_stop() { stop_requested_ = true; }
+#endif
     void task_exit(Task& task, int status);
     uint64_t next_tid() { return next_tid_++; }
     struct Zombie {
@@ -95,7 +105,7 @@ public:
     mach::PortRef clock_port() const { return clock_port_; }
 
     // ---- time -----------------------------------------------------------------
-    uint64_t now() const;               // monotonic ns
+    uint64_t now() const;               // guest monotonic ns (Config::progress_clock)
     uint64_t boot_time_sec() const { return boot_sec_; }
     // Runs `fn` at `deadline` (monotonic ns). Returns an id for cancel().
     uint64_t callout(uint64_t deadline, std::function<void()> fn);
@@ -186,10 +196,26 @@ private:
     std::vector<ImageObserver> image_observers_;
     std::vector<ExitObserver> exit_observers_;
     bool session_over() const;
+#ifdef CHAMPAGNE_ATTRIBUTION
+    bool stop_requested_ = false;
+#endif
 
     uint64_t boot_sec_ = 0;
     uint64_t start_ns_ = 0;
-    std::atomic<uint64_t> last_trap_ns_{0};
+    std::atomic<uint64_t> last_trap_ns_{0};         // host monotonic, for the stall breaker
+    // The progress clock (Config::progress_clock), anchored by run() on the
+    // kernel thread. It reads the thread's CPU time at most once a
+    // millisecond (a system call; about 1 us under Node) and runs at the
+    // host's rate in between; every reading re-anchors it.
+    void start_clock();
+    void idle_wait(int64_t timeout_ns);
+    std::thread::id clock_thread_;
+    mutable uint64_t clock_wall_ = 0;               // host monotonic at the last reading
+    mutable uint64_t clock_at_wall_ = 0;            // guest time then
+    uint64_t clock_base_ = 0;                       // guest time at the anchor
+    uint64_t clock_cpu0_ = 0;                       // kernel thread CPU at the anchor
+    uint64_t clock_idle_ = 0;                       // off-CPU time while no guest thread could run
+    mutable std::atomic<uint64_t> clock_last_{0};   // the latest guest time handed out
     std::atomic<Task*> running_{nullptr};
     bool stop_breaker_ = false;
     std::mutex breaker_mutex_;
