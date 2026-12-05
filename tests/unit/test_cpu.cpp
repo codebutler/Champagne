@@ -231,6 +231,68 @@ TEST(cpu_fault_mid_block_resumes_exactly) {
     CHECK_EQ(ts.gpr.rcx, 0ull);
 }
 
+// A write fault in the middle of a looping block: the run stops at the
+// faulting store, with every earlier store (in this block and in earlier
+// iterations) done and nothing after it; once the page is writable the same
+// store runs again. Both a read-only page and a hole are covered.
+static void write_fault_resumes(bool hole) {
+    auto c = cpu::create_backend()->create_cpu();
+    const uint64_t code = 0x300000000, data = 0x400000000, n = 1000;
+    uint8_t* code_mem = host::allocate(0x1000);
+    uint8_t* data_mem = host::allocate(0x4000);
+    // 1: add rax,1; mov [rdi],rax; add rdi,8; add r8,3; mov [rsi],r8; sub rcx,1; jnz 1b; syscall
+    // rdi walks into the second page; rsi (a scratch slot) stays writable.
+    const uint8_t prog[] = {0x48, 0x83, 0xc0, 0x01, 0x48, 0x89, 0x07, 0x48, 0x83, 0xc7, 0x08, 0x49, 0x83,
+                            0xc0, 0x03, 0x4c, 0x89, 0x06, 0x48, 0x83, 0xe9, 0x01, 0x75, 0xe8, 0x0f, 0x05};
+    std::memcpy(code_mem, prog, sizeof prog);
+    c->map(code, 0x1000, code_mem, cpu::kProtRead | cpu::kProtExec);
+    c->map(data, 0x1000, data_mem, cpu::kProtRead | cpu::kProtWrite);
+    if (!hole) c->map(data + 0x1000, 0x1000, data_mem + 0x1000, cpu::kProtRead);
+    c->map(data + 0x2000, 0x1000, data_mem + 0x2000, cpu::kProtRead | cpu::kProtWrite);
+    cpu::ThreadState ts;
+    ts.gpr.rip = code;
+    ts.gpr.rdi = data;
+    ts.gpr.rsi = data + 0x2000;
+    ts.gpr.rcx = n;
+    Recorder h;
+    auto r = c->run(ts, h);
+    // Iteration 513 stores into the second page.
+    CHECK(r.reason == cpu::Stop::Fault);
+    CHECK(r.fault_write);
+    CHECK_EQ(r.fault_addr, data + 0x1000);
+    CHECK_EQ(ts.gpr.rip, code + 4);                 // at the store, not past the block
+    CHECK_EQ(ts.gpr.rax, 513ull);
+    CHECK_EQ(ts.gpr.rdi, data + 0x1000);
+    CHECK_EQ(ts.gpr.r8, 3ull * 512);
+    CHECK_EQ(ts.gpr.rcx, n - 512);
+    uint64_t v;
+    std::memcpy(&v, data_mem + 0xff8, 8);
+    CHECK_EQ(v, 512ull);                            // the last store before the fault landed
+    std::memcpy(&v, data_mem + 0x2000, 8);
+    CHECK_EQ(v, 3ull * 512);                        // and the earlier store in the previous iteration
+    std::memcpy(&v, data_mem + 0x1000, 8);
+    CHECK_EQ(v, 0ull);
+
+    if (hole) c->map(data + 0x1000, 0x1000, data_mem + 0x1000, cpu::kProtRead | cpu::kProtWrite);
+    else c->protect(data + 0x1000, 0x1000, cpu::kProtRead | cpu::kProtWrite);
+    r = c->run(ts, h);
+    CHECK(r.reason == cpu::Stop::Trap);
+    CHECK_EQ(ts.gpr.rip, code + sizeof prog);
+    CHECK_EQ(ts.gpr.rcx, 0ull);
+    CHECK_EQ(ts.gpr.r8, 3 * n);
+    bool all = true;
+    for (uint64_t i = 0; i < n; i++) {
+        std::memcpy(&v, data_mem + 8 * i, 8);
+        all &= v == i + 1;
+    }
+    CHECK(all);                                     // including the store that faulted
+    std::memcpy(&v, data_mem + 0x2000, 8);
+    CHECK_EQ(v, 3 * n);
+}
+
+TEST(cpu_write_fault_on_read_only_page_resumes_exactly) { write_fault_resumes(false); }
+TEST(cpu_write_fault_on_unmapped_page_resumes_exactly) { write_fault_resumes(true); }
+
 #ifdef __EMSCRIPTEN__
 // The same tests with the tier on, so each fault, trap and budget stop above is
 // raised from compiled code. A test fails if a block it ran was not compiled.
@@ -245,4 +307,6 @@ TIER_TEST(cpu_protection_faults)
 TIER_TEST(cpu_block_budget_bounds_a_loop)
 TIER_TEST(cpu_block_budget_resumes_rep_stos)
 TIER_TEST(cpu_fault_mid_block_resumes_exactly)
+TIER_TEST(cpu_write_fault_on_read_only_page_resumes_exactly)
+TIER_TEST(cpu_write_fault_on_unmapped_page_resumes_exactly)
 #endif
