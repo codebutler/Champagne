@@ -98,6 +98,9 @@ struct BudgetEnv {
 // a two-instruction loop above 4 GiB stops after exactly 100,000 charged
 // instructions per run, before the block that would overrun.
 TEST(cpu_block_budget_bounds_a_loop) {
+#ifdef CHAMPAGNE_SYSTEM_UNICORN
+    throw test::Skip{};     // an unpatched Unicorn charges bytes, not instructions
+#endif
     BudgetEnv env("block");
     auto c = cpu::create_backend()->create_cpu();
     const uint64_t code = 0x100000000;

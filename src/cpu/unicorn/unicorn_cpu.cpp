@@ -12,12 +12,13 @@
 #pragma warning(pop)
 #endif
 
-#include <cstdlib>
 #include <cstring>
 #include <format>
+#include <string>
 #include <stdexcept>
 
 #include "core/log.h"
+#include "host/host.h"
 
 namespace champagne::cpu::unicorn {
 namespace {
@@ -75,17 +76,17 @@ void hook_block(uc_engine* uc, uint64_t, uint32_t instructions, void* user) {
 constexpr int64_t kBudget = 100000;
 
 UnicornCpu::Budget budget_mode() {
-    const char* v = std::getenv("CHAMPAGNE_BUDGET");
-    if (!v || !*v) {
+    const std::string v = host::getenv("CHAMPAGNE_BUDGET");
+    if (v.empty()) {
 #ifdef __EMSCRIPTEN__
         return UnicornCpu::Budget::Block;   // no stall-breaker thread
 #else
         return UnicornCpu::Budget::Off;
 #endif
     }
-    if (!std::strcmp(v, "off")) return UnicornCpu::Budget::Off;
-    if (!std::strcmp(v, "block")) return UnicornCpu::Budget::Block;
-    if (!std::strcmp(v, "instruction")) return UnicornCpu::Budget::Instruction;
+    if (v == "off") return UnicornCpu::Budget::Off;
+    if (v == "block") return UnicornCpu::Budget::Block;
+    if (v == "instruction") return UnicornCpu::Budget::Instruction;
     throw std::runtime_error(std::format("CHAMPAGNE_BUDGET={}: expected off, block or instruction", v));
 }
 
