@@ -46,6 +46,41 @@ ssh runs in Windows' non-interactive session, where its windows don't show
 and it runs about 3.5 times slower. From ssh, a scheduled task created with
 `/it` runs in the desktop session.
 
+## WebAssembly under Node
+
+A single-threaded wasm32 build runs headless under Node (tested with
+Node 26 and Emscripten 7). Guest code runs on TCG's bytecode interpreter,
+which the build script restores in a separate copy of the Unicorn tree;
+see the script's header and [wasm-spike.md](wasm-spike.md).
+
+```bash
+tools/build-node-wasm.sh build-wasm        # needs emcmake, and network the first time
+export CHAMPAGNE_ROOT=/path/to/snowleopard-root
+node build-wasm/launcher/champagne.js --root /guest --overlay /overlay /usr/bin/sw_vers
+CHAMPAGNE_OUTPUT=/tmp/shots node build-wasm/launcher/champagne.js --root /guest --overlay /overlay \
+    --screenshot /out/screen.png --idle-exit 3 /Applications/TextEdit.app/Contents/MacOS/TextEdit
+```
+
+The root must be a directory. It is mounted at `/guest`; the overlay is in
+memory unless `CHAMPAGNE_OVERLAY` names a host directory, which is then
+mounted at `/overlay`; `CHAMPAGNE_OUTPUT` is mounted at `/out`. Other
+`CHAMPAGNE_*` variables reach the program as usual. By default this build
+bounds guest runs per block (`CHAMPAGNE_BUDGET=block`) and uses the
+progress clock (`CHAMPAGNE_CLOCK=progress`).
+
+A first launch spends most of its time building the font and
+LaunchServices caches. `tools/make-warm-overlay.sh` builds them once with a
+native run, and each later run, native or wasm, starts from a copy:
+
+```bash
+tools/make-warm-overlay.sh build/launcher/champagne "$ROOT" warm
+cp -cR warm/. run1                         # a copy per run; keep the times
+CHAMPAGNE_OVERLAY=$PWD/run1 node build-wasm/launcher/champagne.js --root /guest --overlay /overlay ...
+```
+
+TextEdit's first document from a warm overlay took about 5.6 CPU seconds
+natively and 60-70 under Node on an M1 Pro ([wasm-attribution.md](wasm-attribution.md)).
+
 ## Options
 
 | Option | Meaning |
