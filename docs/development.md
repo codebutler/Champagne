@@ -72,6 +72,9 @@ The interpreter uses 64-bit TCG registers, also on wasm32. Above it, blocks
 that have been entered 50 times are compiled to WebAssembly
 ([wasm-emitter.md](wasm-emitter.md)); `CHAMPAGNE_WASM_TIER=N` changes the
 threshold and `CHAMPAGNE_WASM_TIER=0` leaves everything to the interpreter.
+With `CHAMPAGNE_WASM_TIER_STORE=DIR` the compiled code is kept in `DIR` and
+later launches start from it; `tools/build-tier-packs.sh` fills such a
+directory ahead of time.
 
 `CHAMPAGNE_TESTS=ON tools/build-node-wasm.sh build-wasm` also builds the
 unit tests; run them with `node build-wasm/tests/champagne_unit_tests.js

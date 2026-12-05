@@ -25,11 +25,13 @@
  * of it (TW_OPT_CHAIN), found through that block's TranslationBlock, which
  * sits at a fixed distance before its bytecode.
  *
- * Helpers are called through the main module's table with the adapters'
- * uniform signature. Before such a call the code stores the op's bytecode
- * address in tci_tb_ptr (GETPC()); a softmmu helper gets the address after
- * its op as its return-address argument: the interpreter's values in both
- * cases. Guest state is written to env by the same stores in the same
+ * Helpers are the module's imports, by name, with the adapters' uniform
+ * signature; the address of tci_tb_ptr is an imported constant. So a module
+ * holds nothing of the build that made it, and the same bytes serve another
+ * process or another link of the same sources (the store, below). Before a
+ * helper call the code stores the op's bytecode address in tci_tb_ptr
+ * (GETPC()); a softmmu helper gets the address after its op as its
+ * return-address argument: the interpreter's values in both cases. Guest state is written to env by the same stores in the same
  * order as when interpreted, so a helper that leaves by longjmp (a wasm
  * exception here) unwinds through the function and cpu_restore_state()
  * finds the guest instruction exactly as it does for interpreted code.
@@ -73,6 +75,7 @@ static unsigned tw_shared_n, tw_share_hits, tw_share_probes;   /* the shared-fun
 #define TCI_WASM_BUILD "dev"
 #endif
 static int tw_store = -1;       /* -1: not looked for yet, 0: none, 1: open */
+unsigned tci_wasm_pack_size = 1u << 20;         /* a pack is written once its code is this large */
 
 /* What the store is keyed on, for an embedder that prepares the store's modules before the first run. */
 EMSCRIPTEN_KEEPALIVE const char *uc_tci_wasm_build(void)
@@ -93,6 +96,7 @@ static TCGOpDef *tw_names;
 unsigned uc_tci_wasm_tier(unsigned threshold);
 void uc_tci_wasm_options(unsigned options);
 void uc_tci_wasm_batch(unsigned blocks);
+void uc_tci_wasm_pack(unsigned bytes);
 unsigned uc_tci_wasm_memory(unsigned bytes);
 void uc_tci_wasm_safepoint(void *uc, int idle);
 void uc_tci_wasm_store_restart(void);
@@ -114,6 +118,12 @@ unsigned uc_tci_wasm_tier(unsigned threshold)
 void uc_tci_wasm_options(unsigned options)
 {
     tci_wasm_options = options;
+}
+
+/* The size of the store's packs, from 64 KiB to 64 MiB; set it before the first block is compiled. */
+void uc_tci_wasm_pack(unsigned bytes)
+{
+    tci_wasm_pack_size = bytes < (64u << 10) ? 64u << 10 : bytes > (64u << 20) ? 64u << 20 : bytes;
 }
 
 /* Blocks per module, up to 512. */
@@ -1477,8 +1487,7 @@ static void tw_module_build(Tw *mod, const Tw *code, unsigned n, const TwImports
  * Functions compiled in this process are also written to new packs.
  */
 #define TW_PACK_MAGIC 0x324b5754u       /* the index format */
-#define TW_PACK_BYTES (1u << 20)        /* a pack is written once its code is this large */
-#define TW_PACK_MAX 4096                /* functions in a pack: one chunk of slots */
+#define TW_PACK_MAX 32768               /* functions in a pack */
 #define TW_RECORD 56                    /* bytes of an index record before the guest code */
 
 typedef struct {
@@ -1494,6 +1503,7 @@ static struct {
     Tw code, index;
     TwImports imp;
     unsigned n;
+    unsigned limit;             /* tci_wasm_pack_size when the buffers were made */
 } tw_out;
 
 EM_JS(int, tci_wasm_store_open, (const char *build), {
@@ -1681,7 +1691,7 @@ static void tw_out_write(void)
     if (!tw_out.n) {
         return;
     }
-    mod.cap = tw_out.code.pos + 96 * 1024;
+    mod.cap = tw_out.code.pos + 320 * 1024;
     mod.buf = g_malloc(mod.cap);
     mod.pos = 0;
     mod.ok = true;
@@ -1721,9 +1731,10 @@ static void tw_out_add(TranslationBlock *tb, CPUArchState *env, const TwShared *
     Tw body = { tw_body, 0, sizeof(tw_body), true };
 
     if (!tw_out.code.buf) {
-        tw_out.code.cap = TW_PACK_BYTES + sizeof(tw_body) + 16;
+        tw_out.limit = tci_wasm_pack_size;
+        tw_out.code.cap = tw_out.limit + sizeof(tw_body) + 16;
         tw_out.code.buf = g_malloc(tw_out.code.cap);
-        tw_out.index.cap = 1u << 20;
+        tw_out.index.cap = tw_out.limit / 4 + (1u << 20);
         tw_out.index.buf = g_malloc(tw_out.index.cap);
     }
     tw_out.code.ok = tw_out.index.ok = true;
@@ -1744,7 +1755,7 @@ static void tw_out_add(TranslationBlock *tb, CPUArchState *env, const TwShared *
     tw_wr64(&tw_out.index, 0);
     tw_bytes(&tw_out.index, k->bytes, k->size);
     tw_out.n++;
-    if (tw_out.n == TW_PACK_MAX || tw_out.code.pos >= TW_PACK_BYTES ||
+    if (tw_out.n == TW_PACK_MAX || tw_out.code.pos >= tw_out.limit ||
         tw_out.index.pos + TW_RECORD + sizeof(tw_guest) > tw_out.index.cap) {
         tw_out_write();
     }
@@ -1930,7 +1941,7 @@ static void tw_module_build(Tw *mod, const Tw *code, unsigned n, const TwImports
         0x60, 0x05, W_i32, W_i64, W_i32, W_i32, W_i32, 0x00,                     /* TY_ST32 */
         0x60, 0x05, W_i32, W_i64, W_i64, W_i32, W_i32, 0x00,                     /* TY_ST64 */
     };
-    static uint8_t scratch[64 * 1024];
+    static uint8_t scratch[256 * 1024];         /* the largest section but the code: a pack's elements */
     Tw sec = { scratch, 0, sizeof(scratch), true };
     unsigned i;
 
