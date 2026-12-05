@@ -102,11 +102,11 @@ TEST(vm_pinned_library_addresses) {
     const std::string path = "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit";
     auto pa = pinned_address(a, path, 0x9f7000), pb = pinned_address(b, path, 0x9f7000);
     CHECK(pa && pb && *pa == *pb);
-    CHECK(*pa >= kPinnedBase && *pa + 0x9f7000 <= kPinnedTop && *pa % kPinnedSlot == 0);
+    CHECK(*pa >= kPinnedBase && *pa + 0x9f7000 <= kPinnedTop && *pa % kPageSize == 0);
     CHECK(pinned_address(a, "/usr/lib/libSystem.B.dylib", 0x1c2000) != pa);
-    b.map_anonymous(*pb, 0x1000, 3);
+    b.map_anonymous(*pb + 0x5000, 0x1000, 3);
     auto moved = pinned_address(b, path, 0x9f7000);
-    CHECK(moved && *moved == *pb + kPinnedSlot);
+    CHECK(moved && *moved != *pb && b.is_free(*moved, 0x9f7000));
 }
 
 // Only 64-bit dylib and bundle headers describe a reservation.

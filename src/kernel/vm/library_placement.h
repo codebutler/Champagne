@@ -25,10 +25,13 @@ class AddressSpace;
 
 // The region pinned images live in: 16 TiB to 80 TiB, far above anything
 // first-fit allocation reaches (it starts at 4 GiB) and below the stacks and
-// dyld (0x7fff5f400000). Images start on 64 MiB slots.
+// dyld (0x7fff5f400000). Images start on any page, so that their low address
+// bits, which index Unicorn's TLB and jump cache, stay as varied as with
+// first-fit placement.
 constexpr uint64_t kPinnedBase = 0x100000000000;
 constexpr uint64_t kPinnedTop = 0x500000000000;
-constexpr uint64_t kPinnedSlot = 0x4000000;
+// A taken range moves on by this much: 64 MiB and a page.
+constexpr uint64_t kPinnedProbe = 0x4001000;
 
 // The image dyld is about to reserve space for.
 struct PendingImage {
@@ -40,8 +43,8 @@ struct PendingImage {
 // its span; else nothing.
 std::optional<uint64_t> image_span(std::span<const uint8_t> header);
 
-// The image's slot address: a hash of its path picks a slot, and a taken
-// range moves to the next free slot. Nothing if the region is full.
+// The image's address: a hash of its path picks a page, and a taken range
+// moves on by kPinnedProbe until one is free. Nothing if none is.
 std::optional<uint64_t> pinned_address(const AddressSpace& vm, std::string_view path, uint64_t span);
 
 }  // namespace champagne::kernel::vm

@@ -28,12 +28,14 @@ How:
   stale record only ever matches an allocation of the same size.
 * **The address.** A 64-bit FNV-1a hash of the canonical path (symlinks
   resolved, so `AppKit.framework/AppKit` and `Versions/C/AppKit` agree)
-  picks a 64 MiB slot in 16–80 TiB: far above first-fit allocation (from
-  4 GiB) and below the stacks and dyld. 1,048,576 slots for the 1,761
-  dylibs and bundles in 10.6.7.
-* **Collisions and fallbacks.** A range already taken moves to the next
-  free slot, so two images that hash together in one process still load,
-  deterministically for a given load order. Headers that don't parse from
+  picks a page in 16–80 TiB: far above first-fit allocation (from 4 GiB)
+  and below the stacks and dyld. Any page, not an aligned slot: the low
+  address bits index Unicorn's TLB and jump cache, and images that all
+  started on the same alignment would compete for the same entries. The
+  1,761 dylibs and bundles in 10.6.7 span 542 MiB of the 64 TiB.
+* **Collisions and fallbacks.** A range already taken moves on by 64 MiB
+  and a page until one is free, so two images that overlap in one process
+  still load, deterministically for a given load order. Headers that don't parse from
   what was read, or a full region, fall back to first-fit.
 * **What doesn't change.** dyld still rebases `__DATA` for the slide; code
   is position-independent. The executable (non-PIE, 0x100000000), dyld

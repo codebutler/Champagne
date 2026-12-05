@@ -41,10 +41,11 @@ std::optional<uint64_t> image_span(std::span<const uint8_t> header) {
 }
 
 std::optional<uint64_t> pinned_address(const AddressSpace& vm, std::string_view path, uint64_t span) {
-    const uint64_t slots = (kPinnedTop - kPinnedBase) / kPinnedSlot;
-    const uint64_t first = fnv1a(path) % slots;
-    for (uint64_t i = 0; i < slots; i++) {
-        uint64_t a = kPinnedBase + (first + i) % slots * kPinnedSlot;
+    const uint64_t size = kPinnedTop - kPinnedBase;
+    if (span >= size) return std::nullopt;
+    uint64_t off = fnv1a(path) % (size / kPageSize) * kPageSize;
+    for (int i = 0; i < 4096; i++, off = (off + kPinnedProbe) % size) {
+        uint64_t a = kPinnedBase + off;
         if (a + span <= kPinnedTop && vm.is_free(a, span)) return a;
     }
     return std::nullopt;
