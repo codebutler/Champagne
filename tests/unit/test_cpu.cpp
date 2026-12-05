@@ -153,3 +153,53 @@ TEST(cpu_block_budget_resumes_rep_stos) {
     for (uint64_t i = 0; i < n; i++) filled &= data_mem[i] == 0x5a;
     CHECK(filled && data_mem[n] == 0);
 }
+
+// A read fault in the middle of a block that runs as a loop: the run stops
+// at the faulting instruction with the registers of that point (the
+// instructions before it in the block done, those after it not), and after
+// the page becomes readable the same instruction resumes.
+TEST(cpu_fault_mid_block_resumes_exactly) {
+    auto c = cpu::create_backend()->create_cpu();
+    const uint64_t code = 0x300000000, data = 0x400000000, n = 1000;
+    uint8_t* code_mem = host::allocate(0x1000);
+    uint8_t* data_mem = host::allocate(0x2000);
+    // 1: add rax,1; add rsi,8; mov rdx,[rsi-8]; add rbx,rdx; add r8,3; sub rcx,1; jnz 1b; syscall
+    const uint8_t prog[] = {0x48, 0x83, 0xc0, 0x01, 0x48, 0x83, 0xc6, 0x08, 0x48, 0x8b, 0x56, 0xf8, 0x48, 0x01,
+                            0xd3, 0x49, 0x83, 0xc0, 0x03, 0x48, 0x83, 0xe9, 0x01, 0x75, 0xe7, 0x0f, 0x05};
+    std::memcpy(code_mem, prog, sizeof prog);
+    for (uint64_t i = 0; i < 1024; i++) {
+        const uint64_t v = i + 1;
+        std::memcpy(data_mem + 8 * i, &v, 8);
+    }
+    c->map(code, 0x1000, code_mem, cpu::kProtRead | cpu::kProtExec);
+    c->map(data, 0x1000, data_mem, cpu::kProtRead);
+    c->map(data + 0x1000, 0x1000, data_mem + 0x1000, cpu::kProtNone);
+    cpu::ThreadState ts;
+    ts.gpr.rip = code;
+    ts.gpr.rsi = data;
+    ts.gpr.rcx = n;
+    Recorder h;
+    auto r = c->run(ts, h);
+    // Iteration 513 loads from the unreadable page.
+    CHECK(r.reason == cpu::Stop::Fault);
+    CHECK(!r.fault_write);
+    CHECK_EQ(r.fault_addr, data + 0x1000);
+    CHECK_EQ(ts.gpr.rip, code + 8);
+    CHECK_EQ(ts.gpr.rax, 513ull);
+    CHECK_EQ(ts.gpr.rsi, data + 8 * 513);
+    CHECK_EQ(ts.gpr.rdx, 512ull);
+    CHECK_EQ(ts.gpr.rbx, 512ull * 513 / 2);
+    CHECK_EQ(ts.gpr.r8, 3ull * 512);
+    CHECK_EQ(ts.gpr.rcx, n - 512);
+
+    c->protect(data + 0x1000, 0x1000, cpu::kProtRead);
+    r = c->run(ts, h);
+    CHECK(r.reason == cpu::Stop::Trap);
+    CHECK_EQ(h.traps, 1);
+    CHECK_EQ(ts.gpr.rip, code + sizeof prog);
+    CHECK_EQ(ts.gpr.rsi, data + 8 * n);
+    CHECK_EQ(ts.gpr.rdx, n);
+    CHECK_EQ(ts.gpr.rbx, n * (n + 1) / 2);
+    CHECK_EQ(ts.gpr.r8, 3 * n);
+    CHECK_EQ(ts.gpr.rcx, 0ull);
+}
