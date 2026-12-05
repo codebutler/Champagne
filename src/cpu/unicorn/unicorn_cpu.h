@@ -13,6 +13,18 @@ namespace champagne::cpu::unicorn {
 
 class UnicornCpu final : public Cpu {
 public:
+    // How run() bounds guest code that never traps (CHAMPAGNE_BUDGET):
+    //   Off          unbounded; the kernel's stall-breaker thread interrupts it
+    //                (the default where there are threads)
+    //   Block        charge each translated block's instruction count when it
+    //                is entered and stop before the next block once 100,000
+    //                are spent: one hook call per block (the default under
+    //                Emscripten, which has no stall-breaker thread)
+    //   Instruction  Unicorn's own count of 100,000: a hook call before every
+    //                instruction, about 3x the CPU of Block under the wasm32
+    //                interpreter. Kept for comparison only.
+    enum class Budget { Off, Block, Instruction };
+
     UnicornCpu();
     ~UnicornCpu() override;
 
@@ -32,6 +44,7 @@ public:
     bool on_bad_memory(int type, uint64_t addr, int size);
     void on_interrupt(uint32_t intno);
     void on_breakpoint(uint64_t addr);
+    void on_block(uint32_t instructions);
 
 private:
     void write_gprs(const ThreadState& ts);
@@ -40,6 +53,8 @@ private:
     void save_float(ThreadState& ts);
 
     uc_struct* uc_ = nullptr;
+    Budget budget_ = Budget::Off;
+    int64_t budget_left_ = 0;
     size_t hooks_[3] = {};
     ThreadState* float_owner_ = nullptr;    // whose float state is in the CPU
     bool float_dirty_ = false;              // float_owner_'s copy in ts.fpu is stale

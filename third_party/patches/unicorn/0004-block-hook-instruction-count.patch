@@ -1,0 +1,14 @@
+diff --git a/qemu/accel/tcg/translator.c b/qemu/accel/tcg/translator.c
+index 72f21c41..60f00cee 100644
+--- a/qemu/accel/tcg/translator.c
++++ b/qemu/accel/tcg/translator.c
+@@ -166,6 +166,8 @@ _end_loop:
+             tcg_op = QTAILQ_FIRST(&tcg_ctx->ops);
+         }
+ 
+-        tcg_op->args[1] = db->tb->size;
++        // Champagne: pass the block's instruction count instead of its
++        // size in bytes. The CPU backend charges its run budget per block.
++        tcg_op->args[1] = db->tb->icount;
+     }
+ }

@@ -9,6 +9,7 @@
 #pragma warning(pop)
 #endif
 
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <stdexcept>
@@ -56,6 +57,30 @@ uint64_t* gpr_slot(abi::x86_thread_state64& g, int i) { return &g.rax + i; }
 
 void hook_code(uc_engine*, uint64_t addr, uint32_t, void* user) { static_cast<UnicornCpu*>(user)->on_breakpoint(addr); }
 
+// With patch 0004 the block hook's size argument is the block's instruction
+// count. (An unpatched Unicorn passes bytes: the budget then runs out sooner.)
+void hook_block(uc_engine*, uint64_t, uint32_t instructions, void* user) {
+    static_cast<UnicornCpu*>(user)->on_block(instructions);
+}
+
+// Guest instructions per run() under a budget.
+constexpr int64_t kBudget = 100000;
+
+UnicornCpu::Budget budget_mode() {
+    const char* v = std::getenv("CHAMPAGNE_BUDGET");
+    if (!v || !*v) {
+#ifdef __EMSCRIPTEN__
+        return UnicornCpu::Budget::Block;   // no stall-breaker thread
+#else
+        return UnicornCpu::Budget::Off;
+#endif
+    }
+    if (!std::strcmp(v, "off")) return UnicornCpu::Budget::Off;
+    if (!std::strcmp(v, "block")) return UnicornCpu::Budget::Block;
+    if (!std::strcmp(v, "instruction")) return UnicornCpu::Budget::Instruction;
+    throw std::runtime_error(std::format("CHAMPAGNE_BUDGET={}: expected off, block or instruction", v));
+}
+
 }  // namespace
 
 UnicornCpu::UnicornCpu() {
@@ -81,6 +106,9 @@ UnicornCpu::UnicornCpu() {
     check(uc_hook_add(uc_, &h, UC_HOOK_INTR, reinterpret_cast<void*>(hook_interrupt), this, 1, 0),
           "interrupt hook");
     hooks_[2] = h;
+    budget_ = budget_mode();
+    if (budget_ == Budget::Block)
+        check(uc_hook_add(uc_, &h, UC_HOOK_BLOCK, reinterpret_cast<void*>(hook_block), this, 1, 0), "block hook");
 }
 
 UnicornCpu::~UnicornCpu() {
@@ -186,13 +214,8 @@ RunResult UnicornCpu::run(ThreadState& ts, TrapHandler& handler) {
     have_fault_ = false;
     interrupted_.store(false, std::memory_order_relaxed);
 
-#ifdef __EMSCRIPTEN__
-    // Bound a non-trapping guest on a host without a stall-breaker thread.
-    constexpr size_t instruction_budget = 100000;
-#else
-    constexpr size_t instruction_budget = 0;
-#endif
-    uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, instruction_budget);
+    budget_left_ = kBudget;
+    uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, budget_ == Budget::Instruction ? size_t(kBudget) : 0);
     cur_ = nullptr;
     handler_ = nullptr;
 
@@ -281,6 +304,16 @@ void UnicornCpu::on_breakpoint(uint64_t addr) {
     read_gprs(ts);
     uc_reg_read(uc_, UC_X86_REG_GS_BASE, &ts.gs_base);
     it->second(ts);
+}
+
+// Called on entry to every translated block, before it runs. Stopping here
+// leaves rip at the block's start, so the block runs in the next slice.
+void UnicornCpu::on_block(uint32_t instructions) {
+    if (budget_left_ <= 0) {
+        uc_emu_stop(uc_);
+        return;
+    }
+    budget_left_ -= instructions;
 }
 
 void UnicornCpu::on_interrupt(uint32_t intno) {
