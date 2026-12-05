@@ -1,0 +1,45 @@
+{"build":"main","test":"replay","tier":0,"load":6.90283203125,"cpu":0.677958,"wall":0.67828975}
+{"build":"head, tier off","test":"replay","tier":0,"load":6.90283203125,"cpu":0.677992,"wall":0.6785426250000001}
+{"build":"head, tier 50","test":"replay","tier":50,"options":7,"compiled":53,"rejected":0,"entries":1030251,"modules":11,"bytes":27816,"emitMs":0.53,"installMs":1.218,"load":6.75,"cpu":0.245294,"wall":0.24477041700000002}
+{"build":"main","test":"loop","tier":0,"load":6.75,"cpu":0.127872,"wall":0.12432591600000001}
+{"build":"head, tier off","test":"loop","tier":0,"load":6.75,"cpu":0.135055,"wall":0.10991712500000002}
+{"build":"head, tier 50","test":"loop","tier":50,"options":7,"compiled":1,"rejected":0,"entries":1,"modules":1,"bytes":477,"emitMs":0.179,"installMs":0.198,"load":6.75,"cpu":0.018311,"wall":0.012675582999999999}
+{"build":"main","test":"pingpong","tier":0,"load":6.75,"cpu":0.168553,"wall":0.164995417}
+{"build":"head, tier off","test":"pingpong","tier":0,"load":6.75,"cpu":0.190558,"wall":0.165577834}
+{"build":"head, tier 50","test":"pingpong","tier":50,"options":7,"compiled":2,"rejected":0,"entries":1,"modules":1,"bytes":701,"emitMs":0.164,"installMs":0.207,"load":6.75,"cpu":0.023454,"wall":0.015347458}
+{"build":"main","test":"replay","tier":0,"load":6.75,"cpu":0.680257,"wall":0.6806804169999999}
+{"build":"head, tier off","test":"replay","tier":0,"load":6.75,"cpu":0.674513,"wall":0.674953084}
+{"build":"head, tier 50","test":"replay","tier":50,"options":7,"compiled":53,"rejected":0,"entries":1030251,"modules":11,"bytes":27816,"emitMs":0.855,"installMs":1.248,"load":6.60986328125,"cpu":0.249072,"wall":0.24996362500000002}
+{"build":"main","test":"loop","tier":0,"load":6.60986328125,"cpu":0.12769,"wall":0.12411425000000001}
+{"build":"head, tier off","test":"loop","tier":0,"load":6.60986328125,"cpu":0.134839,"wall":0.10995887500000001}
+{"build":"head, tier 50","test":"loop","tier":50,"options":7,"compiled":1,"rejected":0,"entries":1,"modules":1,"bytes":477,"emitMs":0.124,"installMs":0.186,"load":6.60986328125,"cpu":0.018225,"wall":0.012574125000000002}
+{"build":"main","test":"pingpong","tier":0,"load":6.60986328125,"cpu":0.170315,"wall":0.1669565}
+{"build":"head, tier off","test":"pingpong","tier":0,"load":6.60986328125,"cpu":0.19225,"wall":0.16701475}
+{"build":"head, tier 50","test":"pingpong","tier":50,"options":7,"compiled":2,"rejected":0,"entries":1,"modules":1,"bytes":701,"emitMs":0.203,"installMs":0.185,"load":6.60986328125,"cpu":0.02361,"wall":0.015334417000000001}
+{"build":"main","test":"replay","tier":0,"load":6.60986328125,"cpu":0.675895,"wall":0.6762994999999999}
+{"build":"head, tier off","test":"replay","tier":0,"load":6.60986328125,"cpu":0.675176,"wall":0.675530792}
+{"build":"head, tier 50","test":"replay","tier":50,"options":7,"compiled":53,"rejected":0,"entries":1030251,"modules":11,"bytes":27816,"emitMs":0.55,"installMs":1.157,"load":6.48046875,"cpu":0.247031,"wall":0.24650287499999995}
+{"build":"main","test":"loop","tier":0,"load":6.48046875,"cpu":0.128314,"wall":0.12451400000000001}
+{"build":"head, tier off","test":"loop","tier":0,"load":6.48046875,"cpu":0.135677,"wall":0.11040029099999998}
+{"build":"head, tier 50","test":"loop","tier":50,"options":7,"compiled":1,"rejected":0,"entries":1,"modules":1,"bytes":477,"emitMs":0.169,"installMs":0.216,"load":6.48046875,"cpu":0.019035,"wall":0.013118958}
+{"build":"main","test":"pingpong","tier":0,"load":6.48046875,"cpu":0.168245,"wall":0.164584583}
+{"build":"head, tier off","test":"pingpong","tier":0,"load":6.48046875,"cpu":0.190918,"wall":0.165661}
+{"build":"head, tier 50","test":"pingpong","tier":50,"options":7,"compiled":2,"rejected":0,"entries":1,"modules":1,"bytes":701,"emitMs":0.167,"installMs":0.207,"load":6.48046875,"cpu":0.024066,"wall":0.015566333}
+{"build":"main","test":"replay","tier":0,"load":6.48046875,"cpu":0.684671,"wall":0.686281084}
+{"build":"head, tier off","test":"replay","tier":0,"load":6.48046875,"cpu":0.680533,"wall":0.6809082500000001}
+{"build":"head, tier 50","test":"replay","tier":50,"options":7,"compiled":53,"rejected":0,"entries":1030251,"modules":11,"bytes":27816,"emitMs":0.612,"installMs":2.304,"load":6.60205078125,"cpu":0.251218,"wall":0.25088262499999997}
+{"build":"main","test":"loop","tier":0,"load":6.60205078125,"cpu":0.129502,"wall":0.125673375}
+{"build":"head, tier off","test":"loop","tier":0,"load":6.60205078125,"cpu":0.137873,"wall":0.11134174999999999}
+{"build":"head, tier 50","test":"loop","tier":50,"options":7,"compiled":1,"rejected":0,"entries":1,"modules":1,"bytes":477,"emitMs":0.123,"installMs":0.204,"load":6.60205078125,"cpu":0.017962,"wall":0.013085290999999997}
+{"build":"main","test":"pingpong","tier":0,"load":6.60205078125,"cpu":0.171139,"wall":0.167232208}
+{"build":"head, tier off","test":"pingpong","tier":0,"load":6.60205078125,"cpu":0.19331,"wall":0.167564875}
+{"build":"head, tier 50","test":"pingpong","tier":50,"options":7,"compiled":2,"rejected":0,"entries":1,"modules":1,"bytes":701,"emitMs":0.124,"installMs":0.22,"load":6.60205078125,"cpu":0.024961,"wall":0.015966333000000003}
+{"build":"main","test":"replay","tier":0,"load":6.60205078125,"cpu":0.704463,"wall":0.7072077920000001}
+{"build":"head, tier off","test":"replay","tier":0,"load":6.7939453125,"cpu":0.675204,"wall":0.6753712499999999}
+{"build":"head, tier 50","test":"replay","tier":50,"options":7,"compiled":53,"rejected":0,"entries":1030251,"modules":11,"bytes":27816,"emitMs":0.529,"installMs":0.952,"load":6.7939453125,"cpu":0.253154,"wall":0.25269674999999997}
+{"build":"main","test":"loop","tier":0,"load":6.7939453125,"cpu":0.128851,"wall":0.125089709}
+{"build":"head, tier off","test":"loop","tier":0,"load":6.7939453125,"cpu":0.138328,"wall":0.11159708299999999}
+{"build":"head, tier 50","test":"loop","tier":50,"options":7,"compiled":1,"rejected":0,"entries":1,"modules":1,"bytes":477,"emitMs":0.183,"installMs":0.2,"load":6.7939453125,"cpu":0.018542,"wall":0.012817333000000002}
+{"build":"main","test":"pingpong","tier":0,"load":6.7939453125,"cpu":0.195476,"wall":0.19369595800000003}
+{"build":"head, tier off","test":"pingpong","tier":0,"load":6.7939453125,"cpu":0.192444,"wall":0.166868291}
+{"build":"head, tier 50","test":"pingpong","tier":50,"options":7,"compiled":2,"rejected":0,"entries":1,"modules":1,"bytes":701,"emitMs":0.215,"installMs":0.248,"load":6.7939453125,"cpu":0.02492,"wall":0.015838916999999997}
