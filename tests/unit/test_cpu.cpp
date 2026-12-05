@@ -159,14 +159,20 @@ TEST(cpu_block_budget_resumes_rep_stos) {
 // block at its first entry while a Tier lives.
 extern "C" {
 unsigned uc_tci_wasm_tier(unsigned threshold);  // returns the previous threshold
-unsigned uc_tci_wasm_stat(int which);           // 0 compiled, 1 rejected, 2 entries into compiled code
+unsigned uc_tci_wasm_stat(int which);           // 0 blocks given a function, 1 rejected, 2 entries into
+                                                // compiled code, 7 blocks that reused another's function
 }
 
 namespace {
 struct Tier {
     static inline Tier* active = nullptr;
     unsigned compiled = uc_tci_wasm_stat(0), rejected = uc_tci_wasm_stat(1), entries = uc_tci_wasm_stat(2);
-    unsigned before = uc_tci_wasm_tier(1);
+    unsigned before = enable();
+    // The first CPU sets the threshold from the environment: have that happen before.
+    static unsigned enable() {
+        cpu::create_backend()->create_cpu();
+        return uc_tci_wasm_tier(1);
+    }
     Tier() { active = this; }
     ~Tier() { uc_tci_wasm_tier(before); active = nullptr; }
     // Compiled code ran, and no block was left to the interpreter.
@@ -309,4 +315,23 @@ TIER_TEST(cpu_block_budget_resumes_rep_stos)
 TIER_TEST(cpu_fault_mid_block_resumes_exactly)
 TIER_TEST(cpu_write_fault_on_read_only_page_resumes_exactly)
 TIER_TEST(cpu_write_fault_on_unmapped_page_resumes_exactly)
+
+// A second CPU running the same guest code reuses the first one's functions,
+// after the first is gone and with its memory elsewhere: nothing is compiled
+// again, and faults from the reused code are as exact.
+#define TIER_SHARE_TEST(name)                                                   \
+    TEST(wasm_tier_shares_##name) {                                             \
+        Tier tier;                                                              \
+        test_##name();                                                          \
+        const unsigned given = uc_tci_wasm_stat(0), reused = uc_tci_wasm_stat(7); \
+        CHECK(given > tier.compiled);                                           \
+        test_##name();                                                          \
+        CHECK(uc_tci_wasm_stat(7) > reused);                                    \
+        CHECK_EQ(uc_tci_wasm_stat(0) - given, uc_tci_wasm_stat(7) - reused);    \
+        CHECK(tier.ran());                                                      \
+    }
+TIER_SHARE_TEST(cpu_fault_mid_block_resumes_exactly)
+TIER_SHARE_TEST(cpu_write_fault_on_read_only_page_resumes_exactly)
+TIER_SHARE_TEST(cpu_write_fault_on_unmapped_page_resumes_exactly)
+TIER_SHARE_TEST(cpu_block_budget_resumes_rep_stos)
 #endif

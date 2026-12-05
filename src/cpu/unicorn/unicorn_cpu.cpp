@@ -113,7 +113,9 @@ void uc_tci_wasm_report(void);
 namespace {
 // CHAMPAGNE_WASM_TIER=N[:OPTIONS]: compile a block to wasm once it has been entered N times
 // (default 50; 0 leaves every block to the interpreter). OPTIONS is a bit mask for
-// measurements: 1 chaining, 2 inline exit and budget checks, 4 inline TLB (default all).
+// measurements: 1 chaining, 2 inline exit and budget checks, 4 inline TLB, 8 one function per
+// piece of guest code, shared by every process (default all); 16 checks each reuse by
+// translating the block again.
 // With CHAMPAGNE_METRICS the tier reports what it compiled at exit.
 void configure_wasm_tier() {
     static bool done = false;
