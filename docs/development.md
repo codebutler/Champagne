@@ -84,8 +84,10 @@ document and completion marks, block and instruction counts, the font-wait
 trace and a deliberate host stall. Off (the default) none of it is
 compiled. See [wasm-attribution.md](wasm-attribution.md#reproduce).
 
-TextEdit's first document from a warm overlay took about 5.6 CPU seconds
-natively and 60-70 under Node on an M1 Pro ([wasm-attribution.md](wasm-attribution.md)).
+TextEdit's first document from a warm overlay takes about 5 CPU seconds
+natively and about 53 under Node on an M1 Pro (median of three each,
+December 2026; [wasm-attribution.md](wasm-attribution.md) has the full
+breakdown). From an empty overlay, the Node build drew it after about 107 s.
 
 ## Options
 
