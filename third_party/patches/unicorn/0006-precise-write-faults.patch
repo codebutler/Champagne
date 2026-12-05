@@ -1,0 +1,45 @@
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+index 3d0bebd3..846a6251 100644
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -2239,6 +2239,14 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
+             uc->invalid_addr = paddr;
+             uc->invalid_error = UC_ERR_WRITE_UNMAPPED;
+             // printf("***** Invalid memory write at " TARGET_FMT_lx "\n", addr);
++            // Champagne: stop at the faulting store, as loads do, with the
++            // stores before it done. Stock Unicorn skips the store and relies
++            // on an exit check after every memory access, which patch 0001
++            // removes; the block would run on and the store be lost.
++            if (uc->nested_level > 0 && !uc->cpu->stopped) {
++                cpu_exit(uc->cpu);
++                cpu_loop_exit_restore(uc->cpu, retaddr);
++            }
+             cpu_exit(uc->cpu);
+             return;
+         } else {
+@@ -2258,6 +2266,10 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
+             mr = uc->memory_mapping(uc, paddr);
+             if (mr == NULL) {
+                 uc->invalid_error = UC_ERR_MAP;
++                if (uc->nested_level > 0 && !uc->cpu->stopped) {
++                    cpu_exit(uc->cpu);
++                    cpu_loop_exit_restore(uc->cpu, retaddr);
++                }
+                 cpu_exit(uc->cpu);
+                 return;
+             }
+@@ -2304,6 +2316,14 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
+             uc->invalid_addr = paddr;
+             uc->invalid_error = UC_ERR_WRITE_PROT;
+             // printf("***** Invalid memory write (ro) at " TARGET_FMT_lx "\n", addr);
++            // Champagne: stop at the faulting store, as loads do, with the
++            // stores before it done. Stock Unicorn skips the store and relies
++            // on an exit check after every memory access, which patch 0001
++            // removes; the block would run on and the store be lost.
++            if (uc->nested_level > 0 && !uc->cpu->stopped) {
++                cpu_exit(uc->cpu);
++                cpu_loop_exit_restore(uc->cpu, retaddr);
++            }
+             cpu_exit(uc->cpu);
+             return;
+         }
