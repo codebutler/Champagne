@@ -62,3 +62,30 @@ shared functions against main 737d14c, warm Calculator	main 737d14c	20.89	21.23	
 shared functions against main 737d14c, warm Calculator	shared functions	17.75	18.07	16.2	3308	3.2
 shared functions against main 737d14c, cold TextEdit	main 737d14c	30.69	31.08	27.3	3723	3.2
 shared functions against main 737d14c, cold TextEdit	shared functions	25.66	25.95	23.4	3492	3.6
+memory budget against main 0993ed3, warm TextEdit	main 0993ed3	21.64	21.93	21.3	3351	13.6
+memory budget against main 0993ed3, warm TextEdit	memory budget, default	20.83	21.13	19.4	3351	13.1
+memory budget against main 0993ed3, warm TextEdit	main 0993ed3	20.31	20.59	18.6	3342	11.8
+memory budget against main 0993ed3, warm TextEdit	memory budget, default	20.56	20.86	18.7	3349	11.2
+memory budget against main 0993ed3, warm TextEdit	main 0993ed3	20.19	20.48	18.5	3342	11.5
+memory budget against main 0993ed3, warm TextEdit	memory budget, default	20.86	21.16	20.1	3340	10.7
+memory budget against main 0993ed3, warm Calculator	main 0993ed3	22.77	23.09	22.0	3321	12.4
+memory budget against main 0993ed3, warm Calculator	memory budget, default	21.49	21.83	19.2	3320	12.9
+memory budget against main 0993ed3, warm Calculator	main 0993ed3	22.25	22.59	20.3	3316	10.7
+memory budget against main 0993ed3, warm Calculator	memory budget, default	22.20	22.53	20.1	3311	10.6
+memory budget against main 0993ed3, warm Calculator	main 0993ed3	21.89	22.23	20.0	3319	10.4
+memory budget against main 0993ed3, warm Calculator	memory budget, default	20.14	20.46	18.2	3309	9.8
+memory budget against main 0993ed3, cold TextEdit	main 0993ed3	30.19	30.50	27.8	3491	8.5
+memory budget against main 0993ed3, cold TextEdit	memory budget, default	29.50	29.81	26.9	3492	7.4
+memory budget sweep, warm TextEdit	main 0993ed3	16.39	16.65	14.9	3356	3.9
+memory budget sweep, warm TextEdit	main 0993ed3	16.59	16.84	14.9	3361	3.4
+memory budget sweep, warm TextEdit	budget 32 MB	16.33	16.59	14.9	3362	3.5
+memory budget sweep, warm TextEdit	budget 32 MB	16.45	16.70	14.9	3359	3.4
+memory budget sweep, warm TextEdit	budget 16 MB	17.29	17.55	15.7	3363	3.1
+memory budget sweep, warm TextEdit	budget 16 MB	16.73	16.99	15.2	3365	3.3
+memory budget sweep, warm TextEdit	budget 8 MB	19.37	19.62	17.2	3311	3.1
+memory budget sweep, warm TextEdit	budget 8 MB	19.15	19.39	17.0	3309	4.1
+memory budget sweep, warm TextEdit	budget 4 MB	21.70	21.94	19.0	3338	3.4
+memory budget sweep, warm TextEdit	budget 4 MB	21.41	21.66	18.8	3320	4.8
+memory budget sweep, warm TextEdit	budget 2 MB	24.95	25.20	22.1	3410	3.4
+memory budget sweep, warm TextEdit	budget 2 MB	24.10	24.34	21.6	3396	4.0
+memory budget sweep, warm TextEdit	tier off	39.51	39.74	39.3	3105	3.3

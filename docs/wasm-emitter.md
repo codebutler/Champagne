@@ -51,6 +51,32 @@ Peak RSS falls from 3.46 to 3.28 GiB warm and from 3.64 to 3.41 GiB cold. With s
 
 
 
+## Memory
+
+The tier keeps at most 32 MB of generated wasm (`CHAMPAGNE_WASM_TIER_MB`, 0 for no limit). Past that it drops every function it has compiled: their table slots are emptied, so the modules become garbage, the share table is cleared, and blocks go back to the interpreter and count again. That happens only at a safe point, before a CPU runs and when no CPU is running, so no compiled function is on the stack; each engine forgets its blocks' functions when it next runs. TextEdit and Calculator stay under the default and never drop.
+
+**What a drop gives back.** Under Node's `--expose-gc` the tier collects right after a drop and prints the process RSS on both sides: 36–39 MiB per drop with an 8 MB budget, 17–20 MiB with 4 MB. That is 4.4 MiB of RSS per MiB of live wasm (V8's baseline and optimized code, its copy of the module, metadata), so the default bounds the code the tier keeps alive at about 140 MiB.
+
+**What it costs**, warm TextEdit, two interleaved runs each:
+
+| Budget | Drops | Functions compiled | Wasm compiled | CPU s | Wall s | Peak RSS |
+| --- | --- | --- | --- | --- | --- | --- |
+| `main` (no budget) | – | 28,100 | 17.5 MB | 16.49 [16.39–16.59] | 14.9 | 3,358 MiB |
+| 32 MB (default) | 0 | 28,100 | 17.5 MB | 16.39 [16.33–16.45] | 14.9 | 3,360 MiB |
+| 16 MB | 1 | 29,400 | 18.3 MB | 17.01 [16.73–17.29] | 15.5 | 3,364 MiB |
+| 8 MB | 4 | 56,800 | 35.4 MB | 19.26 [19.15–19.37] | 17.1 | 3,310 MiB |
+| 4 MB | 13 | 93,100 | 58.1 MB | 21.56 [21.41–21.70] | 18.9 | 3,329 MiB |
+| 2 MB | 50 | 171,100 | 106.7 MB | 24.52 [24.10–24.95] | 21.9 | 3,403 MiB |
+| Tier off (one run) | | | | 39.51 | 39.3 | 3,105 MiB |
+
+With the default budget against `main` at `0993ed3`, three interleaved runs each on a machine at load 11: TextEdit 20.83 [20.56–20.86] against 20.31 [20.19–21.64] CPU s (wall 19.4 against 18.6), Calculator 21.49 [20.14–22.20] against 22.25 [21.89–22.77], a cold TextEdit 29.50 against 30.19. The same pair at load 3 was 16.05 and 17.11 against 15.99 and 16.63: CPU seconds on this machine rise with its load, which is why trials are interleaved.
+
+A drop late in the launch costs about 0.6 CPU s; dropping while most of the code is still in use costs what it takes to compile it again. TextEdit is pixel-identical to native at every budget, 50 drops included.
+
+**Peak RSS is a poor measure of this.** The process's 3.1 GiB is guest memory, most of it touched in the last seconds of the launch, and the tier adds about 250 MiB at the peak. Capping live wasm at half (8 MB) lowered the peak by 40–65 MiB, and a 2 MB budget raised it: the garbage of 50 drops outran the collector. So about 75 MiB of the tier's 250 is live code that a drop returns, and the rest is not: by elimination the compilers' working memory and what the allocator keeps after them, which only compiling less would reduce. That part was not measured directly.
+
+**Module size** matters little. With 128 blocks to a module (`CHAMPAGNE_WASM_TIER_BATCH`, default 32) the launch has 458 modules instead of 1,150 and peaks 20 MiB lower; with 512, 220 modules and 36 MiB lower. CPU is unchanged within the noise (16.05–17.11 s at 32, 16.29–17.01 at 128, 16.27–16.53 at 512).
+
 ## What each part contributes
 
 Three interleaved trials each at load 4–5, on the build before direct calls were added:
@@ -147,9 +173,9 @@ The first two are the ground of the persistent cache studied on the `code-cache`
 
 ## Limits
 
-- **Memory.** Peak RSS of a warm TextEdit launch is 3.28 GiB against 3.00 GiB without the tier, of a cold one 3.41 GiB against 2.87 GiB. Nothing the tier compiles is ever freed.
+- **Memory.** Peak RSS of a warm TextEdit launch is 3.28 GiB against 3.03 GiB without the tier. The budget bounds the compiled code, about a third of that difference ([Memory](#memory)).
 - **Short programs.** Unchanged within the noise: `echo` 0.455 against 0.472 CPU s with the tier, `sw_vers` 0.819 against 0.795 (three interleaved runs each).
-- **Table slots are never reused.** Compiled code of a flushed code buffer stays in the function table until the instance dies.
+- **Dropping is all or nothing.** There is no eviction of cold functions: past the budget everything goes, and what is still hot compiles again.
 - **Tail calls.** Chaining needs the WebAssembly tail-call extension. Without it the first module should fail to compile and the tier continue without chaining; that fallback has not been exercised.
 - **Synchronous compilation.** `new WebAssembly.Module` on the calling thread; in a browser the emulator has to run in a worker.
 - **The tier's block queue is global**, not per engine; any engine's flush empties it.
@@ -182,6 +208,7 @@ CHAMPAGNE_ROOT=/path/to/root CHAMPAGNE_METRICS=1 node build-wasm/launcher/champa
     --root /guest --overlay /overlay /usr/bin/sw_vers       # prints a TIER report at exit
 CHAMPAGNE_WASM_TIER=0 ...                                   # interpreter only
 CHAMPAGNE_WASM_TIER=50:5 ...                                # threshold 50, options 1 + 4
+CHAMPAGNE_WASM_TIER_MB=8 ...                                # keep at most 8 MB of generated wasm
 
 mkdir fixtures && cd fixtures                               # macOS host
 ../docs/wasm-emitter/build-fixtures.sh ../build-wasm head tier

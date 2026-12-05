@@ -44,15 +44,16 @@ index 98df1447..ffa6dcd5 100644
      tb->cs_base = cs_base;
      tb->flags = flags;
 diff --git a/qemu/hw/core/cpu.c b/qemu/hw/core/cpu.c
-index 0bd16dc9..feff3a32 100644
+index 0bd16dc9..a9ea09c2 100644
 --- a/qemu/hw/core/cpu.c
 +++ b/qemu/hw/core/cpu.c
-@@ -126,6 +126,9 @@ void cpu_class_init(struct uc_struct *uc, CPUClass *k)
+@@ -126,6 +126,10 @@ void cpu_class_init(struct uc_struct *uc, CPUClass *k)
  
  void cpu_common_initfn(struct uc_struct *uc, CPUState *cs)
  {
 +#ifdef __EMSCRIPTEN__
 +    cs->wasm_budget = NULL;
++    cs->wasm_epoch = 0;
 +#endif
      CPUState *cpu = CPU(cs);
  
@@ -75,10 +76,10 @@ index e8dea745..af2801e7 100644
      target_ulong cs_base; /* CS base for this block */
      uint32_t flags; /* flags defining in which context the code was generated */
 diff --git a/qemu/include/hw/core/cpu.h b/qemu/include/hw/core/cpu.h
-index e01ff76c..491bcfa5 100644
+index e01ff76c..3096bf41 100644
 --- a/qemu/include/hw/core/cpu.h
 +++ b/qemu/include/hw/core/cpu.h
-@@ -245,6 +245,11 @@ struct qemu_work_item;
+@@ -245,6 +245,14 @@ struct qemu_work_item;
   * State of one CPU core or thread.
   */
  struct CPUState {
@@ -86,6 +87,9 @@ index e01ff76c..491bcfa5 100644
 +    /* The WebAssembly tier (tcg/tci-wasm.inc.c): the engine's block budget
 +     * counter, which compiled blocks decrement themselves; NULL if none. */
 +    int64_t *wasm_budget;
++    /* How many times the tier had dropped its functions when this engine's
++     * blocks last forgot theirs. */
++    uint32_t wasm_epoch;
 +#endif
      int nr_cores;
      int nr_threads;
