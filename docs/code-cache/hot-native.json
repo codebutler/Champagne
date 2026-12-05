@@ -1,0 +1,47 @@
+[
+ {
+  "min_entries": 1,
+  "distinct": 129205,
+  "distinct_pct": 100.0,
+  "executed_pct": 100.0,
+  "host_bytes": 50795680,
+  "host_pct": 100.0,
+  "guest_bytes": 2440383
+ },
+ {
+  "min_entries": 10,
+  "distinct": 52881,
+  "distinct_pct": 40.928,
+  "executed_pct": 99.904,
+  "host_bytes": 20786520,
+  "host_pct": 40.922,
+  "guest_bytes": 992660
+ },
+ {
+  "min_entries": 100,
+  "distinct": 22085,
+  "distinct_pct": 17.093,
+  "executed_pct": 99.431,
+  "host_bytes": 8349440,
+  "host_pct": 16.437,
+  "guest_bytes": 401796
+ },
+ {
+  "min_entries": 1000,
+  "distinct": 8138,
+  "distinct_pct": 6.299,
+  "executed_pct": 97.419,
+  "host_bytes": 3087176,
+  "host_pct": 6.078,
+  "guest_bytes": 156739
+ },
+ {
+  "min_entries": 10000,
+  "distinct": 2446,
+  "distinct_pct": 1.893,
+  "executed_pct": 88.968,
+  "host_bytes": 897120,
+  "host_pct": 1.766,
+  "guest_bytes": 44368
+ }
+]

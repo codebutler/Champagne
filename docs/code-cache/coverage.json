@@ -1,0 +1,72 @@
+{
+ "a": "TextEdit",
+ "b": "Calculator",
+ "absolute": {
+  "system": {
+   "distinct": 113883,
+   "distinct_in_a_all_tasks_pct": 0.0,
+   "executed_in_a_all_tasks_pct": 0.0,
+   "distinct_in_a_app_pct": 0.0,
+   "executed_in_a_app_pct": 0.0
+  },
+  "all": {
+   "distinct": 117447,
+   "distinct_in_a_all_tasks_pct": 1.871,
+   "executed_in_a_all_tasks_pct": 8.326,
+   "distinct_in_a_app_pct": 1.871,
+   "executed_in_a_app_pct": 8.326
+  }
+ },
+ "image-relative": {
+  "system": {
+   "distinct": 113883,
+   "distinct_in_a_all_tasks_pct": 76.976,
+   "executed_in_a_all_tasks_pct": 94.79,
+   "distinct_in_a_app_pct": 76.759,
+   "executed_in_a_app_pct": 94.779
+  },
+  "all": {
+   "distinct": 117447,
+   "distinct_in_a_all_tasks_pct": 76.511,
+   "executed_in_a_all_tasks_pct": 94.765,
+   "distinct_in_a_app_pct": 76.301,
+   "executed_in_a_app_pct": 94.756
+  }
+ }
+}
+{
+ "a": "TextEdit",
+ "b": "Stickies",
+ "absolute": {
+  "system": {
+   "distinct": 91131,
+   "distinct_in_a_all_tasks_pct": 2.741,
+   "executed_in_a_all_tasks_pct": 0.125,
+   "distinct_in_a_app_pct": 2.741,
+   "executed_in_a_app_pct": 0.125
+  },
+  "all": {
+   "distinct": 93912,
+   "distinct_in_a_all_tasks_pct": 5.007,
+   "executed_in_a_all_tasks_pct": 10.052,
+   "distinct_in_a_app_pct": 4.999,
+   "executed_in_a_app_pct": 10.052
+  }
+ },
+ "image-relative": {
+  "system": {
+   "distinct": 91131,
+   "distinct_in_a_all_tasks_pct": 80.339,
+   "executed_in_a_all_tasks_pct": 99.181,
+   "distinct_in_a_app_pct": 79.663,
+   "executed_in_a_app_pct": 99.159
+  },
+  "all": {
+   "distinct": 93912,
+   "distinct_in_a_all_tasks_pct": 80.307,
+   "executed_in_a_all_tasks_pct": 99.26,
+   "distinct_in_a_app_pct": 79.644,
+   "executed_in_a_app_pct": 99.241
+  }
+ }
+}

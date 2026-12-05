@@ -6,7 +6,10 @@
 //
 //   CHAMPAGNE_COUNTS=block   count block entries
 //   CHAMPAGNE_COUNTS=exact   also count retired instructions (a code hook)
-//   CHAMPAGNE_BLOCKS=FILE    with exact: one CSV row per translation
+//   CHAMPAGNE_BLOCKS=FILE    one CSV row per translation: counts, TB flags,
+//                            a hash of its guest bytes, host code size, TCG ops
+//   CHAMPAGNE_CODE_DUMP=FILE every translation's guest bytes and host code
+//                            (TCI bytecode under wasm32), for size studies
 #include "cpu/unicorn/attribution.h"
 
 #include <algorithm>
@@ -22,6 +25,8 @@
 
 extern "C" {
 extern uint32_t (*champagne_block_tag)(void*, uint64_t, uint32_t, uint32_t);
+extern void (*champagne_block_code)(void*, uint64_t, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                                    const void*, uint32_t, uint32_t);
 }
 
 namespace champagne::cpu::unicorn::probe {
@@ -31,6 +36,9 @@ struct Block {
     uint64_t address;
     uint32_t instructions;
     unsigned category;
+    // Filled in once the translation's host code exists (Unicorn patch 0004).
+    uint32_t bytes = 0, flags = 0, cflags = 0, host_bytes = 0, ops = 0;
+    uint64_t cs_base = 0, hash = 0;
 };
 struct Engine {
     uint32_t instance = 0;
@@ -64,6 +72,48 @@ unsigned category(const Engine& e, uint64_t a) {
         (a >= base + 0x1200 && a < base + 0x1210))
         return 1;
     return a >= e.objc_start && a < e.objc_end ? 2 : 0;
+}
+// FNV-1a over the guest bytes of a translation.
+uint64_t fnv1a(const uint8_t* p, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
+FILE* code_dump() {
+    static FILE* f = [] {
+        const char* path = std::getenv("CHAMPAGNE_CODE_DUMP");
+        return path ? std::fopen(path, "wb") : nullptr;
+    }();
+    return f;
+}
+// Called right after tag() for the same translation, once its host code is
+// generated. Dump record: engine u32, tag u32, guest address u64, guest
+// bytes u32, host bytes u32, then the guest bytes and the host code.
+void code(void* handle, uint64_t address, uint64_t cs_base, uint32_t flags, uint32_t cflags, uint32_t bytes,
+          uint32_t, const void* host, uint32_t host_bytes, uint32_t ops) {
+    auto it = engines.find(static_cast<uc_engine*>(handle));
+    if (it == engines.end()) return;
+    auto& e = it->second;
+    auto& b = e.blocks.back();
+    if (b.address != address) return;
+    std::vector<uint8_t> guest(bytes);
+    if (bytes && uc_mem_read(static_cast<uc_engine*>(handle), address, guest.data(), bytes) != UC_ERR_OK) guest.clear();
+    b.bytes = bytes;
+    b.hash = fnv1a(guest.data(), guest.size());
+    b.cs_base = cs_base;
+    b.flags = flags;
+    b.cflags = cflags;
+    b.host_bytes = host_bytes;
+    b.ops = ops;
+    if (FILE* f = code_dump()) {
+        uint32_t head[2] = {e.instance, uint32_t(e.blocks.size() - 1)};
+        uint32_t sizes[2] = {uint32_t(guest.size()), host_bytes};
+        std::fwrite(head, sizeof head, 1, f);
+        std::fwrite(&address, sizeof address, 1, f);
+        std::fwrite(sizes, sizeof sizes, 1, f);
+        std::fwrite(guest.data(), 1, guest.size(), f);
+        std::fwrite(host, 1, host_bytes, f);
+    }
 }
 uint32_t tag(void* handle, uint64_t address, uint32_t bytes, uint32_t instructions) {
     if (!collecting()) return instructions;
@@ -137,8 +187,9 @@ void attach(uc_engine* uc, void* owner) {
     static uint32_t instances;
     auto& e = engines[uc];
     e.instance = ++instances;
-    if (exact()) std::fprintf(stderr, "ENGINE %p %u\n", owner, e.instance);
+    std::fprintf(stderr, "ENGINE %p %u\n", owner, e.instance);
     champagne_block_tag = tag;
+    champagne_block_code = code;
     uc_hook h;
     if (uc_hook_add(uc, &h, UC_HOOK_BLOCK, reinterpret_cast<void*>(block), &e, 1, 0) != UC_ERR_OK ||
         (exact() && uc_hook_add(uc, &h, UC_HOOK_CODE, reinterpret_cast<void*>(instruction), &e, 1, 0) != UC_ERR_OK))
@@ -200,14 +251,17 @@ void detach(uc_engine* uc) {
         FILE* output = std::fopen(path, "w");
         if (!output)
             throw std::runtime_error("cannot open translation histogram");
-        std::fprintf(output, "engine,tag,address,instructions,entries,retired,category\n");
+        std::fprintf(output, "engine,tag,address,instructions,entries,retired,category,"
+                             "bytes,hash,cs_base,flags,cflags,host_bytes,ops\n");
         return output;
     }();
     for (const auto& b : e.blocks) {
         if (blocks && &b != e.blocks.data())
-            std::fprintf(blocks, "%u,%zu,%llx,%u,%llu,%llu,%u\n", e.instance, size_t(&b - e.blocks.data()),
-                         (unsigned long long)b.address, b.instructions, (unsigned long long)b.entries,
-                         (unsigned long long)b.retired, b.category);
+            std::fprintf(blocks, "%u,%zu,%llx,%u,%llu,%llu,%u,%u,%016llx,%llx,%x,%x,%u,%u\n", e.instance,
+                         size_t(&b - e.blocks.data()), (unsigned long long)b.address, b.instructions,
+                         (unsigned long long)b.entries, (unsigned long long)b.retired, b.category, b.bytes,
+                         (unsigned long long)b.hash, (unsigned long long)b.cs_base, b.flags, b.cflags,
+                         b.host_bytes, b.ops);
         if (!b.entries)
             continue;
         ++totals.entered;
@@ -225,6 +279,7 @@ void detach(uc_engine* uc) {
     }
     if (blocks)
         std::fflush(blocks);
+    if (FILE* f = code_dump()) std::fflush(f);
     engines.erase(it);
 }
 } // namespace champagne::cpu::unicorn::probe

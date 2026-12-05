@@ -1,0 +1,128 @@
+{
+ "app": {
+  "task": "Stickies",
+  "executed": 372388866,
+  "translations": 93912,
+  "distinct": 93912,
+  "regions": {
+   "system": {
+    "executed_pct": 90.059,
+    "distinct": 91131,
+    "distinct_pct": 97.039
+   },
+   "dyld": {
+    "executed_pct": 8.73,
+    "distinct": 2187,
+    "distinct_pct": 2.329
+   },
+   "commpage": {
+    "executed_pct": 1.209,
+    "distinct": 31,
+    "distinct_pct": 0.033
+   },
+   "app": {
+    "executed_pct": 0.002,
+    "distinct": 563,
+    "distinct_pct": 0.599
+   }
+  },
+  "top_system_images": [
+   [
+    "CoreFoundation",
+    37.036
+   ],
+   [
+    "libobjc.A.dylib",
+    25.411
+   ],
+   [
+    "libSystem.B.dylib",
+    13.049
+   ],
+   [
+    "CarbonCore",
+    7.264
+   ],
+   [
+    "LaunchServices",
+    2.021
+   ],
+   [
+    "CoreGraphics",
+    1.58
+   ],
+   [
+    "Foundation",
+    1.051
+   ],
+   [
+    "AppKit",
+    0.982
+   ]
+  ],
+  "runtime_examples": []
+ },
+ "all": {
+  "task": "all",
+  "executed": 1066343291,
+  "translations": 221980,
+  "distinct": 116488,
+  "regions": {
+   "system": {
+    "executed_pct": 91.644,
+    "distinct": 112952,
+    "distinct_pct": 96.964
+   },
+   "dyld": {
+    "executed_pct": 6.834,
+    "distinct": 2197,
+    "distinct_pct": 1.886
+   },
+   "commpage": {
+    "executed_pct": 1.512,
+    "distinct": 31,
+    "distinct_pct": 0.027
+   },
+   "app": {
+    "executed_pct": 0.01,
+    "distinct": 1308,
+    "distinct_pct": 1.123
+   }
+  },
+  "top_system_images": [
+   [
+    "CoreFoundation",
+    43.857
+   ],
+   [
+    "libSystem.B.dylib",
+    16.968
+   ],
+   [
+    "CarbonCore",
+    13.941
+   ],
+   [
+    "libobjc.A.dylib",
+    10.3
+   ],
+   [
+    "LaunchServices",
+    3.336
+   ],
+   [
+    "libsqlite3.dylib",
+    1.25
+   ],
+   [
+    "CoreGraphics",
+    0.552
+   ],
+   [
+    "Foundation",
+    0.368
+   ]
+  ],
+  "runtime_examples": []
+ }
+}

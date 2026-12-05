@@ -1,0 +1,44 @@
+{
+ "app": {
+  "programs": [
+   "TextEdit",
+   "Calculator"
+  ],
+  "scope": "app",
+  "distinct": 133989,
+  "by_region": {
+   "dyld": 2351,
+   "commpage": 32,
+   "system": 129916,
+   "app": 1664,
+   "runtime": 26
+  },
+  "guest_bytes": 2597067,
+  "guest_gzip": 1382449,
+  "host_bytes": 53105656,
+  "host_gzip": 10116768,
+  "tcg_ops": 4448373,
+  "guest_instructions": 655170
+ },
+ "all": {
+  "programs": [
+   "TextEdit",
+   "Calculator"
+  ],
+  "scope": "all",
+  "distinct": 156839,
+  "by_region": {
+   "system": 152004,
+   "dyld": 2368,
+   "commpage": 32,
+   "app": 2409,
+   "runtime": 26
+  },
+  "guest_bytes": 3009135,
+  "guest_gzip": 1609446,
+  "host_bytes": 61743712,
+  "host_gzip": 11966097,
+  "tcg_ops": 5197967,
+  "guest_instructions": 760009
+ }
+}

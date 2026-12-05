@@ -1,0 +1,121 @@
+{
+ "app": {
+  "pairs": [
+   {
+    "base": 0,
+    "other": 1,
+    "key": "absolute",
+    "distinct_found_pct": 99.763,
+    "executed_found_pct": 100.0,
+    "missing_executed_pct_by_region": {
+     "system": 0.0
+    }
+   },
+   {
+    "base": 0,
+    "other": 1,
+    "key": "image-relative",
+    "distinct_found_pct": 99.763,
+    "executed_found_pct": 100.0,
+    "missing_executed_pct_by_region": {
+     "system": 0.0
+    }
+   },
+   {
+    "base": 1,
+    "other": 0,
+    "key": "absolute",
+    "distinct_found_pct": 99.791,
+    "executed_found_pct": 100.0,
+    "missing_executed_pct_by_region": {
+     "system": 0.0
+    }
+   },
+   {
+    "base": 1,
+    "other": 0,
+    "key": "image-relative",
+    "distinct_found_pct": 99.791,
+    "executed_found_pct": 100.0,
+    "missing_executed_pct_by_region": {
+     "system": 0.0
+    }
+   }
+  ],
+  "mismatch_reasons_executed_pct": {
+   "not translated in run 0 (system)": 0.0
+  }
+ },
+ "all": {
+  "pairs": [
+   {
+    "base": 0,
+    "other": 1,
+    "key": "absolute",
+    "distinct_found_pct": 93.39,
+    "executed_found_pct": 96.777,
+    "missing_executed_pct_by_region": {
+     "system": 2.654,
+     "app": 0.57,
+     "dyld": 0.0,
+     "commpage": 0.0
+    }
+   },
+   {
+    "base": 0,
+    "other": 1,
+    "key": "image-relative",
+    "distinct_found_pct": 93.39,
+    "executed_found_pct": 96.777,
+    "missing_executed_pct_by_region": {
+     "system": 2.654,
+     "app": 0.57,
+     "dyld": 0.0,
+     "commpage": 0.0
+    }
+   },
+   {
+    "base": 1,
+    "other": 0,
+    "key": "absolute",
+    "distinct_found_pct": 99.336,
+    "executed_found_pct": 99.704,
+    "missing_executed_pct_by_region": {
+     "system": 0.296
+    }
+   },
+   {
+    "base": 1,
+    "other": 0,
+    "key": "image-relative",
+    "distinct_found_pct": 99.336,
+    "executed_found_pct": 99.704,
+    "missing_executed_pct_by_region": {
+     "system": 0.296
+    }
+   }
+  ],
+  "mismatch_reasons_executed_pct": {
+   "not translated in run 0 (system)": 2.654,
+   "not translated in run 0 (app)": 0.57,
+   "not translated in run 0 (dyld)": 0.0,
+   "not translated in run 0 (commpage)": 0.0
+  }
+ },
+ "images": {
+  "task_image_pairs": 276,
+  "placed_differently": 0,
+  "examples": []
+ },
+ "tb_flag_variants_run0": [
+  [
+   [
+    "0",
+    "40c2b0",
+    "ff000000"
+   ],
+   234465
+  ]
+ ],
+ "run0_addresses_with_several_byte_versions": 0
+}

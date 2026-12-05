@@ -53,6 +53,9 @@ void Task::add_image(LoadedImage img) {
     k_.image_loaded(*this, *it);
 #ifdef CHAMPAGNE_ATTRIBUTION
     if (std::getenv("CHAMPAGNE_COUNTS")) {
+        std::fprintf(stderr, "IMAGE %p %s %d %llx %llx %llx %s\n", static_cast<void*>(cpu_.get()), name().c_str(),
+                     pid(), (unsigned long long)it->lo, (unsigned long long)it->hi, (unsigned long long)it->slide,
+                     it->guest_path.c_str());
         auto range = [&](const char* name) {
             if (auto start = symbol_address(*it, name)) {
                 uint64_t end = it->hi;

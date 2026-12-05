@@ -1,3 +1,43 @@
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 71b6b2b1..7955f8c5 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -741,6 +741,15 @@ static void page_lock_pair(struct uc_struct *uc, PageDesc **ret_p1, tb_page_addr
+ 
+ /* Minimum size of the code gen buffer.  This number is randomly chosen,
+    but not so small that we can't have a fair number of TB's live.  */
++/* Champagne attribution builds (CHAMPAGNE_ATTRIBUTION): a probe can observe
++ * every translation once its host code exists: its guest range and TB
++ * flags, the host code (TCI bytecode in the wasm32 build) and the number
++ * of TCG ops that produced it. */
++#ifdef CHAMPAGNE_ATTRIBUTION
++void (*champagne_block_code)(void *, uint64_t, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t,
++                             const void *, uint32_t, uint32_t);
++#endif
++
+ #define MIN_CODE_GEN_BUFFER_SIZE     (1 * MiB)
+ 
+ /* Maximum size of the code gen buffer we'd like to use.  Unless otherwise
+@@ -1811,6 +1820,19 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+         goto buffer_overflow;
+     }
+     tb->tc.size = gen_code_size;
++#ifdef CHAMPAGNE_ATTRIBUTION
++    if (champagne_block_code) {
++        uint32_t ops = 0;
++        TCGOp *op;
++        QTAILQ_FOREACH(op, &tcg_ctx->ops, link) {
++            if (op->opc != INDEX_op_insn_start) {
++                ops++;
++            }
++        }
++        champagne_block_code(cpu->uc, tb->pc, tb->cs_base, tb->flags, tb->cflags, tb->size, tb->icount,
++                             tb->tc.ptr, (uint32_t)gen_code_size, ops);
++    }
++#endif
+ 
+     tcg_ctx->code_gen_ptr = (void *)
+         ROUND_UP((uintptr_t)gen_code_buf + gen_code_size + search_size,
 diff --git a/qemu/accel/tcg/translator.c b/qemu/accel/tcg/translator.c
 index 72f21c41..4b9a9212 100644
 --- a/qemu/accel/tcg/translator.c

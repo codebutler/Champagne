@@ -1,0 +1,156 @@
+{
+ "app": {
+  "task": "Calculator",
+  "executed": 516287864,
+  "translations": 117447,
+  "distinct": 117447,
+  "regions": {
+   "system": {
+    "executed_pct": 91.19,
+    "distinct": 113883,
+    "distinct_pct": 96.965
+   },
+   "dyld": {
+    "executed_pct": 7.278,
+    "distinct": 2351,
+    "distinct_pct": 2.002
+   },
+   "commpage": {
+    "executed_pct": 1.18,
+    "distinct": 32,
+    "distinct_pct": 0.027
+   },
+   "runtime": {
+    "executed_pct": 0.347,
+    "distinct": 26,
+    "distinct_pct": 0.022
+   },
+   "app": {
+    "executed_pct": 0.005,
+    "distinct": 1155,
+    "distinct_pct": 0.983
+   }
+  },
+  "top_system_images": [
+   [
+    "CoreFoundation",
+    38.48
+   ],
+   [
+    "libobjc.A.dylib",
+    22.83
+   ],
+   [
+    "libSystem.B.dylib",
+    12.792
+   ],
+   [
+    "CarbonCore",
+    5.277
+   ],
+   [
+    "QuartzCore",
+    3.313
+   ],
+   [
+    "CoreGraphics",
+    2.322
+   ],
+   [
+    "Foundation",
+    2.09
+   ],
+   [
+    "LaunchServices",
+    1.47
+   ]
+  ],
+  "runtime_examples": [
+   "0x1742cb000",
+   "0x1742cb060",
+   "0x1742cb075",
+   "0x1742cb090",
+   "0x1742cb123",
+   "0x1742cb140",
+   "0x1742cba13",
+   "0x1742cbc8e"
+  ]
+ },
+ "all": {
+  "task": "all",
+  "executed": 1212467081,
+  "translations": 245401,
+  "distinct": 140357,
+  "regions": {
+   "system": {
+    "executed_pct": 91.94,
+    "distinct": 136031,
+    "distinct_pct": 96.918
+   },
+   "dyld": {
+    "executed_pct": 6.429,
+    "distinct": 2368,
+    "distinct_pct": 1.687
+   },
+   "commpage": {
+    "executed_pct": 1.473,
+    "distinct": 32,
+    "distinct_pct": 0.023
+   },
+   "runtime": {
+    "executed_pct": 0.148,
+    "distinct": 26,
+    "distinct_pct": 0.019
+   },
+   "app": {
+    "executed_pct": 0.01,
+    "distinct": 1900,
+    "distinct_pct": 1.354
+   }
+  },
+  "top_system_images": [
+   [
+    "CoreFoundation",
+    43.481
+   ],
+   [
+    "libSystem.B.dylib",
+    16.515
+   ],
+   [
+    "CarbonCore",
+    12.471
+   ],
+   [
+    "libobjc.A.dylib",
+    10.975
+   ],
+   [
+    "LaunchServices",
+    2.943
+   ],
+   [
+    "QuartzCore",
+    1.411
+   ],
+   [
+    "libsqlite3.dylib",
+    1.049
+   ],
+   [
+    "CoreGraphics",
+    0.989
+   ]
+  ],
+  "runtime_examples": [
+   "0x1742cb000",
+   "0x1742cb060",
+   "0x1742cb075",
+   "0x1742cb090",
+   "0x1742cb123",
+   "0x1742cb140",
+   "0x1742cba13",
+   "0x1742cbc8e"
+  ]
+ }
+}

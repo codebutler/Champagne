@@ -1,0 +1,128 @@
+{
+ "app": {
+  "task": "TextEdit",
+  "executed": 396744447,
+  "translations": 106185,
+  "distinct": 106185,
+  "regions": {
+   "system": {
+    "executed_pct": 90.386,
+    "distinct": 103479,
+    "distinct_pct": 97.452
+   },
+   "dyld": {
+    "executed_pct": 8.351,
+    "distinct": 2166,
+    "distinct_pct": 2.04
+   },
+   "commpage": {
+    "executed_pct": 1.262,
+    "distinct": 31,
+    "distinct_pct": 0.029
+   },
+   "app": {
+    "executed_pct": 0.001,
+    "distinct": 509,
+    "distinct_pct": 0.479
+   }
+  },
+  "top_system_images": [
+   [
+    "CoreFoundation",
+    36.999
+   ],
+   [
+    "libobjc.A.dylib",
+    26.389
+   ],
+   [
+    "libSystem.B.dylib",
+    13.364
+   ],
+   [
+    "CarbonCore",
+    6.833
+   ],
+   [
+    "CoreGraphics",
+    2.293
+   ],
+   [
+    "LaunchServices",
+    1.929
+   ],
+   [
+    "Foundation",
+    1.1
+   ],
+   [
+    "AppKit",
+    0.672
+   ]
+  ],
+  "runtime_examples": []
+ },
+ "all": {
+  "task": "all",
+  "executed": 2078285117,
+  "translations": 247929,
+  "distinct": 134520,
+  "regions": {
+   "system": {
+    "executed_pct": 92.83,
+    "distinct": 130511,
+    "distinct_pct": 97.02
+   },
+   "dyld": {
+    "executed_pct": 3.564,
+    "distinct": 2183,
+    "distinct_pct": 1.623
+   },
+   "commpage": {
+    "executed_pct": 2.387,
+    "distinct": 31,
+    "distinct_pct": 0.023
+   },
+   "app": {
+    "executed_pct": 1.219,
+    "distinct": 1795,
+    "distinct_pct": 1.334
+   }
+  },
+  "top_system_images": [
+   [
+    "CoreFoundation",
+    40.558
+   ],
+   [
+    "libSystem.B.dylib",
+    18.269
+   ],
+   [
+    "libsqlite3.dylib",
+    16.811
+   ],
+   [
+    "CarbonCore",
+    7.173
+   ],
+   [
+    "libobjc.A.dylib",
+    5.974
+   ],
+   [
+    "LaunchServices",
+    2.04
+   ],
+   [
+    "libFontWorkerAccess.dylib",
+    0.555
+   ],
+   [
+    "CoreGraphics",
+    0.438
+   ]
+  ],
+  "runtime_examples": []
+ }
+}

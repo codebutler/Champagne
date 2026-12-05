@@ -1,0 +1,40 @@
+{
+ "app": {
+  "programs": [
+   "TextEdit"
+  ],
+  "scope": "app",
+  "distinct": 106155,
+  "by_region": {
+   "dyld": 2166,
+   "commpage": 31,
+   "system": 103449,
+   "app": 509
+  },
+  "guest_bytes": 2024908,
+  "guest_gzip": 1077174,
+  "host_bytes": 42092248,
+  "host_gzip": 7914113,
+  "tcg_ops": 3496188,
+  "guest_instructions": 514380
+ },
+ "all": {
+  "programs": [
+   "TextEdit"
+  ],
+  "scope": "all",
+  "distinct": 129205,
+  "by_region": {
+   "system": 125737,
+   "dyld": 2183,
+   "commpage": 31,
+   "app": 1254
+  },
+  "guest_bytes": 2440383,
+  "guest_gzip": 1306211,
+  "host_bytes": 50795680,
+  "host_gzip": 9776525,
+  "tcg_ops": 4252062,
+  "guest_instructions": 620085
+ }
+}

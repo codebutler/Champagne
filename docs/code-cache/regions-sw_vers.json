@@ -1,0 +1,104 @@
+{
+ "app": {
+  "task": "sw_vers",
+  "executed": 8366099,
+  "translations": 13952,
+  "distinct": 13947,
+  "regions": {
+   "system": {
+    "executed_pct": 79.698,
+    "distinct": 11886,
+    "distinct_pct": 85.223
+   },
+   "dyld": {
+    "executed_pct": 19.041,
+    "distinct": 1978,
+    "distinct_pct": 14.182
+   },
+   "commpage": {
+    "executed_pct": 1.259,
+    "distinct": 28,
+    "distinct_pct": 0.201
+   },
+   "app": {
+    "executed_pct": 0.002,
+    "distinct": 55,
+    "distinct_pct": 0.394
+   }
+  },
+  "top_system_images": [
+   [
+    "CoreFoundation",
+    50.222
+   ],
+   [
+    "libSystem.B.dylib",
+    18.954
+   ],
+   [
+    "libobjc.A.dylib",
+    10.514
+   ],
+   [
+    "libstdc++.6.0.9.dylib",
+    0.007
+   ],
+   [
+    "libauto.dylib",
+    0.0
+   ]
+  ],
+  "runtime_examples": []
+ },
+ "all": {
+  "task": "all",
+  "executed": 8366099,
+  "translations": 13952,
+  "distinct": 13947,
+  "regions": {
+   "system": {
+    "executed_pct": 79.698,
+    "distinct": 11886,
+    "distinct_pct": 85.223
+   },
+   "dyld": {
+    "executed_pct": 19.041,
+    "distinct": 1978,
+    "distinct_pct": 14.182
+   },
+   "commpage": {
+    "executed_pct": 1.259,
+    "distinct": 28,
+    "distinct_pct": 0.201
+   },
+   "app": {
+    "executed_pct": 0.002,
+    "distinct": 55,
+    "distinct_pct": 0.394
+   }
+  },
+  "top_system_images": [
+   [
+    "CoreFoundation",
+    50.222
+   ],
+   [
+    "libSystem.B.dylib",
+    18.954
+   ],
+   [
+    "libobjc.A.dylib",
+    10.514
+   ],
+   [
+    "libstdc++.6.0.9.dylib",
+    0.007
+   ],
+   [
+    "libauto.dylib",
+    0.0
+   ]
+  ],
+  "runtime_examples": []
+ }
+}
