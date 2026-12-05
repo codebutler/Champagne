@@ -36,10 +36,11 @@ if [ ! -e "$port/.git" ]; then
   git -C "$port" checkout -q --detach FETCH_HEAD
 fi
 
-# Materialize the patched tree in a fresh directory named after the patches,
-# so a changed patch gives a new tree and a failed run leaves nothing half
-# patched behind for CMake.
-digest=$(cat "$src"/third_party/patches/wasm/*.patch | shasum | cut -d' ' -f1)
+# Materialize the patched tree in a fresh directory named after the patches
+# (CMake adds the Unicorn ones), so a changed patch gives a new tree and a
+# failed run leaves nothing half patched behind for CMake.
+digest=$(cat "$src"/third_party/patches/wasm/*.patch "$src"/third_party/patches/unicorn/*.patch |
+  shasum | cut -d' ' -f1)
 uc=$out/unicorn-tci-$digest
 if [ ! -d "$uc" ]; then
   stage=$(mktemp -d "$out/unicorn-prep.XXXXXX")
@@ -61,5 +62,6 @@ fi
 # must use the native Wasm mechanisms to unwind through each other.
 emcmake cmake -S "$src" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCHAMPAGNE_UNICORN_SOURCE="$uc" -DCHAMPAGNE_TESTS=OFF \
+  -DCHAMPAGNE_ATTRIBUTION="${CHAMPAGNE_ATTRIBUTION:-OFF}" \
   -DCMAKE_C_FLAGS=-sSUPPORT_LONGJMP=wasm -DCMAKE_CXX_FLAGS=-fwasm-exceptions
 cmake --build "$out" --target champagne --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"

@@ -1,4 +1,7 @@
 #include "cpu/unicorn/unicorn_cpu.h"
+#ifdef CHAMPAGNE_ATTRIBUTION
+#include "cpu/unicorn/attribution.h"
+#endif
 
 #if defined(_MSC_VER)
 #pragma warning(push)
@@ -59,7 +62,12 @@ void hook_code(uc_engine*, uint64_t addr, uint32_t, void* user) { static_cast<Un
 
 // With patch 0004 the block hook's size argument is the block's instruction
 // count. (An unpatched Unicorn passes bytes: the budget then runs out sooner.)
-void hook_block(uc_engine*, uint64_t, uint32_t instructions, void* user) {
+void hook_block(uc_engine* uc, uint64_t, uint32_t instructions, void* user) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    instructions = probe::instructions(uc, instructions);
+#else
+    (void)uc;
+#endif
     static_cast<UnicornCpu*>(user)->on_block(instructions);
 }
 
@@ -109,9 +117,19 @@ UnicornCpu::UnicornCpu() {
     budget_ = budget_mode();
     if (budget_ == Budget::Block)
         check(uc_hook_add(uc_, &h, UC_HOOK_BLOCK, reinterpret_cast<void*>(hook_block), this, 1, 0), "block hook");
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::attach(uc_, this);
+#endif
 }
 
+#ifdef CHAMPAGNE_ATTRIBUTION
+void UnicornCpu::set_objc_range(uint64_t start, uint64_t end) { probe::objc(uc_, start, end); }
+#endif
+
 UnicornCpu::~UnicornCpu() {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::detach(uc_);
+#endif
     if (uc_) uc_close(uc_);
 }
 
@@ -188,6 +206,9 @@ void UnicornCpu::float_changed(ThreadState& ts) {
 }
 
 void UnicornCpu::forget(ThreadState& ts) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::forget(uc_, &ts);
+#endif
     if (float_owner_ == &ts) float_owner_ = nullptr;
 }
 
@@ -215,6 +236,9 @@ RunResult UnicornCpu::run(ThreadState& ts, TrapHandler& handler) {
     interrupted_.store(false, std::memory_order_relaxed);
 
     budget_left_ = kBudget;
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::begin(uc_, &ts);
+#endif
     uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, budget_ == Budget::Instruction ? size_t(kBudget) : 0);
     cur_ = nullptr;
     handler_ = nullptr;
@@ -272,6 +296,9 @@ void UnicornCpu::on_syscall() {
 }
 
 bool UnicornCpu::on_bad_memory(int type, uint64_t addr, int size) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    probe::fault(uc_, static_cast<uc_mem_type>(type));
+#endif
     have_fault_ = true;
     fault_ = RunResult{Stop::Fault};
     fault_.fault_addr = addr;

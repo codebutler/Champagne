@@ -101,6 +101,9 @@ double env_double(const char* name, double def) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    host::attribution::mark("main");
+#endif
     kernel::Config cfg;
     std::string screenshot;
     bool window = false;
@@ -198,6 +201,9 @@ int main(int argc, char** argv) {
             o.uid = cfg.uid;
             k.spawn(program, args, env, o);
             int c = k.run();
+#ifdef CHAMPAGNE_ATTRIBUTION
+            host::attribution::mark("completed");
+#endif
             svc.finish();
             return c;
         } catch (const std::exception& e) {

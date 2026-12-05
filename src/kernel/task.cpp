@@ -51,6 +51,26 @@ void Task::add_image(LoadedImage img) {
                                [](const LoadedImage& a, uint64_t lo) { return a.lo < lo; });
     it = images_.insert(it, std::move(img));
     k_.image_loaded(*this, *it);
+#ifdef CHAMPAGNE_ATTRIBUTION
+    if (std::getenv("CHAMPAGNE_COUNTS")) {
+        auto range = [&](const char* name) {
+            if (auto start = symbol_address(*it, name)) {
+                uint64_t end = it->hi;
+                for (const auto& sym : *it->symbols) {
+                    uint64_t a = sym.value + it->slide;
+                    if (a > *start && a < end) end = a;
+                }
+                std::fprintf(stderr,"SYMRANGE %p %s %llx %llx\n",static_cast<void*>(cpu_.get()),
+                             name,(unsigned long long)*start,(unsigned long long)end);
+                if (std::string_view(name) == "_objc_msgSend") cpu_->set_objc_range(*start, end);
+            }
+        };
+        if (it->guest_path.ends_with("/libobjc.A.dylib")) range("_objc_msgSend");
+        if (it->guest_path.ends_with("/libSystem.B.dylib")) {
+            for (auto symbol : {"_memcpy","_memmove","_bcopy","_bzero","_memset","_strlen"}) range(symbol);
+        }
+    }
+#endif
     // CHAMPAGNE_BREAK=sym,sym+0x1c,...: registers and a backtrace whenever
     // guest code reaches a symbol (or an offset into it)
     static const std::string breaks = host::getenv("CHAMPAGNE_BREAK");

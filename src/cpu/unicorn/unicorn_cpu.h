@@ -27,6 +27,9 @@ public:
 
     UnicornCpu();
     ~UnicornCpu() override;
+#ifdef CHAMPAGNE_ATTRIBUTION
+    void set_objc_range(uint64_t start, uint64_t end) override;
+#endif
 
     void map(uint64_t guest, uint64_t size, uint8_t* host, int prot) override;
     void unmap(uint64_t guest, uint64_t size) override;

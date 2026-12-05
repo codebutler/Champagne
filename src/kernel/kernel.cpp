@@ -73,7 +73,13 @@ void Kernel::start_clock() {
 
 // Nothing can run until a deadline or a host event. Under the progress clock
 // the time spent off the CPU here counts as guest time.
+#ifdef CHAMPAGNE_ATTRIBUTION
+__attribute__((noinline))   // a named frame for CPU profiles
+#endif
 void Kernel::idle_wait(int64_t timeout_ns) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    host::attribution::IdleSample sample;
+#endif
     if (!cfg_.progress_clock) {
         poll_host(timeout_ns);
         return;
@@ -224,7 +230,12 @@ void Kernel::reap() {
     dead_tasks_.clear();
 }
 
-bool Kernel::slice_over() const { return sched_.other_runnable(current_) && now() >= slice_end_; }
+bool Kernel::slice_over() const {
+#ifdef CHAMPAGNE_ATTRIBUTION
+    if (stop_requested_) return true;
+#endif
+    return sched_.other_runnable(current_) && now() >= slice_end_;
+}
 
 uint64_t Kernel::callout(uint64_t deadline, std::function<void()> fn) {
     uint64_t id = next_callout_++;
@@ -341,6 +352,9 @@ int Kernel::run() {
     const uint64_t watchdog = uint64_t(cfg_.watchdog_s * 1e9);
 
     while (!session_over()) {
+#ifdef CHAMPAGNE_ATTRIBUTION
+        if (stop_requested_) break;
+#endif
         reap();
         if (tasks_.empty() || sched_.threads().empty()) break;
         fire_callouts();
