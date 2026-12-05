@@ -166,7 +166,12 @@ void Kernel::thread_exit(Thread& t) {
     Task& task = t.task();
     sched_.remove(&t);
     task.cpu().forget(t.state);
-    if (t.port) t.port->kobj = std::monostate{};
+    // A dead thread's port is dead: requests to it (thread_get_state on a
+    // thread that exited after task_threads) fail instead of waiting forever.
+    if (t.port) {
+        t.port->kobj = std::monostate{};
+        t.port->destroy();
+    }
     auto it = std::find_if(task.threads.begin(), task.threads.end(), [&](auto& p) { return p.get() == &t; });
     if (it != task.threads.end()) {
         dead_threads_.push_back(std::move(*it));
@@ -183,9 +188,15 @@ void Kernel::task_exit(Task& task, int status) {
     for (auto& th : task.threads) {
         sched_.remove(th.get());
         task.cpu().forget(th->state);
-        if (th->port) th->port->kobj = std::monostate{};
+        if (th->port) {
+            th->port->kobj = std::monostate{};
+            th->port->destroy();
+        }
     }
-    if (task.task_port()) task.task_port()->kobj = std::monostate{};
+    if (task.task_port()) {
+        task.task_port()->kobj = std::monostate{};
+        task.task_port()->destroy();
+    }
     // Kill its rights now so peers waiting on them wake up.
     task.ipc().destroy_all();
     task.proc().fds.clear();
