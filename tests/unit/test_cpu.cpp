@@ -335,6 +335,7 @@ TIER_TEST(cpu_write_fault_on_unmapped_page_resumes_exactly)
     TEST(wasm_tier_shares_##name) {                                             \
         Tier tier;                                                              \
         uc_tci_wasm_options(15 + 16);                                           \
+        uc_tci_wasm_store_restart();    /* forget what earlier tests compiled unchecked */ \
         test_##name();                                                          \
         const unsigned given = uc_tci_wasm_stat(0), reused = uc_tci_wasm_stat(7); \
         const unsigned checked = uc_tci_wasm_stat(8);                           \
@@ -352,19 +353,23 @@ TIER_SHARE_TEST(cpu_write_fault_on_read_only_page_resumes_exactly)
 TIER_SHARE_TEST(cpu_write_fault_on_unmapped_page_resumes_exactly)
 TIER_SHARE_TEST(cpu_block_budget_resumes_rep_stos)
 
+// A store for the tier that keeps its packs in memory.
+EM_JS(void, install_memory_store, (), {
+    Module['tierStore'] = {
+        'packs': [],
+        'open': function(build) { return this['packs'].length; },
+        'index': function(i) { return this['packs'][i].index; },
+        'module': function(i, bytes) { return new WebAssembly.Module(this['packs'][i].wasm); },
+        'put': function(wasm, index) { this['packs'].push({ wasm: wasm, index: index }); }
+    };
+});
+EM_JS(void, remove_store, (), { Module['tierStore'] = undefined; });
+
 // A store keeps compiled functions for later processes. After a restart the
 // same guest code compiles nothing: its functions come from the pack the
 // first run wrote, translate to the same code, and fault as exactly.
 TEST(wasm_tier_store_serves_a_later_process) {
-    EM_ASM({
-        Module['tierStore'] = {
-            packs: [],
-            open: function(build) { return this.packs.length; },
-            index: function(i) { return this.packs[i].index; },
-            module: function(i, bytes) { return new WebAssembly.Module(this.packs[i].wasm); },
-            put: function(wasm, index) { this.packs.push({ wasm: wasm, index: index }); },
-        };
-    });
+    install_memory_store();
     Tier tier;
     uc_tci_wasm_options(15 + 16);
     uc_tci_wasm_store_restart();
@@ -383,7 +388,7 @@ TEST(wasm_tier_store_serves_a_later_process) {
     CHECK_EQ(uc_tci_wasm_stat(0) - given, uc_tci_wasm_stat(7) - reused);        // nothing compiled
     CHECK_EQ(uc_tci_wasm_stat(8) - checked, uc_tci_wasm_stat(7) - reused);      // every reuse checked
     CHECK_EQ(uc_tci_wasm_stat(9), 0u);
-    EM_ASM({ Module['tierStore'] = undefined; });
+    remove_store();
     uc_tci_wasm_store_restart();
     uc_tci_wasm_options(15);
     CHECK(tier.ran());

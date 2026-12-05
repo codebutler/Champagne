@@ -9,34 +9,33 @@
 //
 //   CHAMPAGNE_WASM_TIER_STORE  host directory where the WebAssembly tier keeps
 //                       the code it compiles, for later launches
-//                       (docs/wasm-emitter.md). With
-//                       CHAMPAGNE_WASM_TIER_V8CACHE=1 V8's optimized code for
-//                       it is kept there too, the way a browser's code cache
-//                       would: a measurement aid that uses V8 test natives.
+//                       (docs/wasm-emitter.md)
+//   CHAMPAGNE_WASM_TIER_V8CACHE  path of the v8cache addon
+//                       (docs/wasm-emitter/v8cache): the store's modules are
+//                       then compiled before the guest starts, through V8's
+//                       streaming API with the optimized code V8 serialized
+//                       for them in an earlier run, as a browser's code
+//                       cache does. A measurement aid.
 //
 // Every other CHAMPAGNE_* variable is passed to the guest-side environment.
 if (process.env.CHAMPAGNE_WASM_TIER_STORE) {
   const fs = require('fs'), path = require('path');
-  let natives = null;
-  if (process.env.CHAMPAGNE_WASM_TIER_V8CACHE) {
-    require('v8').setFlagsFromString('--allow-natives-syntax');
-    natives = {
-      serialize: new Function('module', 'return %SerializeWasmModule(module)'),
-      deserialize: new Function('cache', 'wire', 'return %DeserializeWasmModule(cache, wire)'),
-    };
-  }
+  const v8cache = process.env.CHAMPAGNE_WASM_TIER_V8CACHE ? require(process.env.CHAMPAGNE_WASM_TIER_V8CACHE) : null;
   // One directory per build of the tier; a pack is NAME.wasm with NAME.idx,
-  // NAME the hash of its module. See Module.tierStore in tci-wasm.inc.c.
+  // NAME a hash of the module. See Module.tierStore in tci-wasm.inc.c.
   Module.tierStore = {
     dir: null,
     packs: [],
     cached: 0,
     written: 0,
     open(build) {
-      this.dir = path.join(process.env.CHAMPAGNE_WASM_TIER_STORE, build);
-      fs.mkdirSync(this.dir, { recursive: true });
-      this.packs = fs.readdirSync(this.dir).filter((f) => f.endsWith('.idx')).sort()
-        .map((f) => ({ name: f.slice(0, -4), module: null }));
+      const dir = path.join(process.env.CHAMPAGNE_WASM_TIER_STORE, build);
+      if (dir !== this.dir) {
+        this.dir = dir;
+        fs.mkdirSync(dir, { recursive: true });
+        this.packs = fs.readdirSync(dir).filter((f) => f.endsWith('.idx')).sort()
+          .map((f) => ({ name: f.slice(0, -4), module: null }));
+      }
       return this.packs.length;
     },
     index(i) {
@@ -45,16 +44,9 @@ if (process.env.CHAMPAGNE_WASM_TIER_STORE) {
     module(i, bytes) {
       const pack = this.packs[i];
       if (!pack.module) {
-        const file = path.join(this.dir, pack.name);
-        const wire = fs.readFileSync(file + '.wasm');
+        const wire = fs.readFileSync(path.join(this.dir, pack.name + '.wasm'));
         if (wire.length !== bytes) throw new Error('pack ' + pack.name + ' does not match its index');
-        if (natives && fs.existsSync(file + '.v8')) {
-          const cache = fs.readFileSync(file + '.v8');
-          pack.module = natives.deserialize(
-            cache.buffer.slice(cache.byteOffset, cache.byteOffset + cache.length), wire);
-          if (pack.module) this.cached++;
-        }
-        pack.module ||= new WebAssembly.Module(wire);
+        pack.module = new WebAssembly.Module(wire);
       }
       return pack.module;
     },
@@ -70,21 +62,34 @@ if (process.env.CHAMPAGNE_WASM_TIER_STORE) {
       this.save();
       for (const pack of this.packs) pack.module = null;
     },
+    // With the addon: compile every pack before the guest starts, as a page
+    // would with compileStreaming(fetch(url)), each with V8's code for it.
+    async preload(build) {
+      this.open(build);
+      v8cache.install();
+      await Promise.all(this.packs.map(async (pack) => {
+        const file = path.join(this.dir, pack.name);
+        const source = { wire: fs.readFileSync(file + '.wasm'), url: 'file://' + file + '.wasm' };
+        if (fs.existsSync(file + '.v8')) source.cache = fs.readFileSync(file + '.v8');
+        pack.module = await WebAssembly.compileStreaming(source);
+        if (source.used) this.cached++;
+      }));
+    },
     save() {
-      if (!natives) return;
+      if (!v8cache) return;
       for (const pack of this.packs) {
-        if (!pack.module) continue;
-        const cache = natives.serialize(pack.module);
-        if (cache) {
-          fs.writeFileSync(path.join(this.dir, pack.name + '.v8'), new Uint8Array(cache));
-          this.written += cache.byteLength;
+        const code = pack.module && v8cache.serialize(pack.module);
+        if (code) {
+          fs.writeFileSync(path.join(this.dir, pack.name + '.v8'), new Uint8Array(code));
+          this.written += code.byteLength;
         }
       }
     },
     close() {
       this.save();
-      if (natives && process.env.CHAMPAGNE_METRICS) {
-        console.error(`TIER v8 cache: ${this.cached} packs loaded from it, ${this.written} bytes written`);
+      if (v8cache && process.env.CHAMPAGNE_METRICS) {
+        console.error(`TIER v8 cache: ${this.cached} of ${this.packs.length} packs loaded with cached code, ` +
+          `${this.written} bytes of code written`);
       }
     },
   };
@@ -123,3 +128,11 @@ Module.preRun = [() => {
     if (name.startsWith('CHAMPAGNE_')) ENV[name] = value;
   }
 }];
+if (process.env.CHAMPAGNE_WASM_TIER_STORE && process.env.CHAMPAGNE_WASM_TIER_V8CACHE) {
+  Module.preRun.push(() => {
+    addRunDependency('tier-packs');
+    Module.tierStore.preload(UTF8ToString(_uc_tci_wasm_build()))
+      .catch((e) => console.error('tier store: ' + e))
+      .finally(() => removeRunDependency('tier-packs'));
+  });
+}

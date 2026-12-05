@@ -73,8 +73,14 @@ static unsigned tw_shared_n, tw_share_hits, tw_share_probes;   /* the shared-fun
 #define TCI_WASM_BUILD "dev"
 #endif
 static int tw_store = -1;       /* -1: not looked for yet, 0: none, 1: open */
+
+/* What the store is keyed on, for an embedder that prepares the store's modules before the first run. */
+EMSCRIPTEN_KEEPALIVE const char *uc_tci_wasm_build(void)
+{
+    return TCI_WASM_BUILD;
+}
 static unsigned tw_npacks, tw_pack_functions, tw_packs_used, tw_pack_hits, tw_packs_written, tw_functions_written;
-static unsigned tw_verified, tw_verify_differ;
+static unsigned tw_verified, tw_verify_differ, tw_unverified;
 /* Wasm the tier may keep compiled, in bytes (0: no limit). Past it, everything
  * compiled is dropped at the next safe point and hot blocks compile again. */
 unsigned tci_wasm_budget = 32u << 20;
@@ -163,7 +169,8 @@ void uc_tci_wasm_report(void)
     fprintf(stderr, "TIER sharing: %u functions known, %u blocks reused one (%u probes)\n", tw_shared_n,
             tw_share_hits, tw_share_probes);
     if (tci_wasm_options & TW_OPT_VERIFY) {
-        fprintf(stderr, "TIER verify: %u reuses translated again, %u differ\n", tw_verified, tw_verify_differ);
+        fprintf(stderr, "TIER verify: %u reuses translated again, %u differ; %u not checked\n", tw_verified,
+                tw_verify_differ, tw_unverified);
     }
     fprintf(stderr, "TIER interpreted entries: %llu below the threshold, %llu queued, %llu untranslatable\n",
             (unsigned long long)tw_interp_cold, (unsigned long long)tw_interp_queued,
@@ -1791,7 +1798,9 @@ static bool tw_share_find(TranslationBlock *tb, CPUArchState *env)
     if (!e->hash) {
         return false;
     }
-    if ((tci_wasm_options & TW_OPT_VERIFY) && e->body) {
+    if ((tci_wasm_options & TW_OPT_VERIFY) && !e->body) {
+        tw_unverified++;        /* published without the check on: nothing to compare with */
+    } else if (tci_wasm_options & TW_OPT_VERIFY) {
         /* The key must determine the code: this block's own translation is the one it reuses. */
         tw_verified++;
         if (tw_solo_hash(tb, env) != e->body) {
@@ -1968,7 +1977,8 @@ static void tw_compile_pending(void)
         TranslationBlock *tb = tw_pending[i].tb;
         Tw body = { tw_body, 0, sizeof(tw_body), true };
         size_t mark = code.pos;
-        uint64_t solo = (tci_wasm_options & TW_OPT_VERIFY) ? tw_solo_hash(tb, tw_pending[i].env) : 0;
+        /* The store keeps the hash, so that a later process can check what it takes from it. */
+        uint64_t solo = ((tci_wasm_options & TW_OPT_VERIFY) || tw_store > 0) ? tw_solo_hash(tb, tw_pending[i].env) : 0;
 
         body.imp = &imp;
         if (tw_function(&body, tb, tw_pending[i].env)) {
