@@ -53,6 +53,8 @@ if [ ! -d "$uc" ]; then
   cp -R "$port/externals/qemu-5.0.1/tcg/." "$stage/qemu/tcg/"
   cp "$port/src/qemu/helper-adapter.h" "$stage/qemu/include/exec/"
   cp "$src"/third_party/wasm-tier/*.inc.c "$stage/qemu/tcg/"
+  # What the tier's persistent store is keyed on: everything this tree is made from.
+  printf '#define TCI_WASM_BUILD "%s"\n' "$digest" > "$stage/qemu/tcg/tci-wasm-build.h"
   for patch in "$port/src/patches/unicorn-tci.patch" "$port/src/patches/unicorn-adapters.patch" \
                "$src"/third_party/patches/wasm/*.patch; do
     git -C "$stage" apply "$patch"

@@ -7,6 +7,10 @@
 #include "host/host.h"
 #include "test.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 using namespace champagne;
 
 namespace {
@@ -161,10 +165,13 @@ extern "C" {
 unsigned uc_tci_wasm_tier(unsigned threshold);  // returns the previous threshold
 void uc_tci_wasm_options(unsigned options);    // 15: the default; 16 more: check each reuse
 unsigned uc_tci_wasm_memory(unsigned bytes);    // returns the previous budget
+void uc_tci_wasm_store_restart(void);           // as if the process ended and another began
 unsigned uc_tci_wasm_stat(int which);           // 0 blocks given a function, 1 rejected, 2 entries into
                                                 // compiled code, 7 blocks that reused another's function,
                                                 // 8 reuses checked, 9 of them found different,
-                                                // 10 times everything compiled was dropped
+                                                // 10 times everything compiled was dropped,
+                                                // 12 blocks that took a function from the store,
+                                                // 13 packs written to it
 }
 
 namespace {
@@ -344,6 +351,43 @@ TIER_SHARE_TEST(cpu_fault_mid_block_resumes_exactly)
 TIER_SHARE_TEST(cpu_write_fault_on_read_only_page_resumes_exactly)
 TIER_SHARE_TEST(cpu_write_fault_on_unmapped_page_resumes_exactly)
 TIER_SHARE_TEST(cpu_block_budget_resumes_rep_stos)
+
+// A store keeps compiled functions for later processes. After a restart the
+// same guest code compiles nothing: its functions come from the pack the
+// first run wrote, translate to the same code, and fault as exactly.
+TEST(wasm_tier_store_serves_a_later_process) {
+    EM_ASM({
+        Module['tierStore'] = {
+            packs: [],
+            open: function(build) { return this.packs.length; },
+            index: function(i) { return this.packs[i].index; },
+            module: function(i, bytes) { return new WebAssembly.Module(this.packs[i].wasm); },
+            put: function(wasm, index) { this.packs.push({ wasm: wasm, index: index }); },
+        };
+    });
+    Tier tier;
+    uc_tci_wasm_options(15 + 16);
+    uc_tci_wasm_store_restart();
+    test_cpu_fault_mid_block_resumes_exactly();
+    test_cpu_write_fault_on_unmapped_page_resumes_exactly();
+    test_cpu_block_budget_resumes_rep_stos();
+    const unsigned written = uc_tci_wasm_stat(13);
+    uc_tci_wasm_store_restart();
+    CHECK_EQ(uc_tci_wasm_stat(13), written + 1);
+    const unsigned given = uc_tci_wasm_stat(0), reused = uc_tci_wasm_stat(7), stored = uc_tci_wasm_stat(12);
+    const unsigned checked = uc_tci_wasm_stat(8);
+    test_cpu_fault_mid_block_resumes_exactly();
+    test_cpu_write_fault_on_unmapped_page_resumes_exactly();
+    test_cpu_block_budget_resumes_rep_stos();
+    CHECK(uc_tci_wasm_stat(12) > stored);
+    CHECK_EQ(uc_tci_wasm_stat(0) - given, uc_tci_wasm_stat(7) - reused);        // nothing compiled
+    CHECK_EQ(uc_tci_wasm_stat(8) - checked, uc_tci_wasm_stat(7) - reused);      // every reuse checked
+    CHECK_EQ(uc_tci_wasm_stat(9), 0u);
+    EM_ASM({ Module['tierStore'] = undefined; });
+    uc_tci_wasm_store_restart();
+    uc_tci_wasm_options(15);
+    CHECK(tier.ran());
+}
 
 // With no room for compiled code the tier drops all of it before every run:
 // a run that resumes after a fault does so in code compiled again.
