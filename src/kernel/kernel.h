@@ -223,8 +223,8 @@ private:
     mutable uint64_t clock_at_wall_ = 0;            // guest time then
     uint64_t clock_base_ = 0;                       // guest time at the anchor
     uint64_t clock_cpu0_ = 0;                       // kernel thread CPU at the anchor
-    uint64_t clock_idle_ = 0;
-    uint64_t idle_cpu_ns_ = 0;                      // Config::account_idle                       // off-CPU time while no guest thread could run
+    uint64_t clock_idle_ = 0;                       // off-CPU time while no guest thread could run
+    uint64_t idle_cpu_ns_ = 0;                      // Config::account_idle
     mutable std::atomic<uint64_t> clock_last_{0};   // the latest guest time handed out
     std::atomic<Task*> running_{nullptr};
     bool stop_breaker_ = false;
