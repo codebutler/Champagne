@@ -388,8 +388,19 @@ TEST(wasm_tier_store_serves_a_later_process) {
     CHECK_EQ(uc_tci_wasm_stat(0) - given, uc_tci_wasm_stat(7) - reused);        // nothing compiled
     CHECK_EQ(uc_tci_wasm_stat(8) - checked, uc_tci_wasm_stat(7) - reused);      // every reuse checked
     CHECK_EQ(uc_tci_wasm_stat(9), 0u);
+    // What comes from the store stays through a drop of what this process compiled.
+    const unsigned budget = uc_tci_wasm_memory(1), drops = uc_tci_wasm_stat(10);
+    test_cpu_protection_faults();               // not in the store: compiled here
+    const unsigned given2 = uc_tci_wasm_stat(0), reused2 = uc_tci_wasm_stat(7), stored2 = uc_tci_wasm_stat(12);
+    test_cpu_fault_mid_block_resumes_exactly();
+    test_cpu_block_budget_resumes_rep_stos();
+    uc_tci_wasm_memory(budget);
+    CHECK(uc_tci_wasm_stat(10) > drops);
+    CHECK(uc_tci_wasm_stat(12) > stored2);
+    CHECK_EQ(uc_tci_wasm_stat(0) - given2, uc_tci_wasm_stat(7) - reused2);
+    uc_tci_wasm_store_restart();                // writes what the last phase compiled
     remove_store();
-    uc_tci_wasm_store_restart();
+    uc_tci_wasm_store_restart();                // and now there is no store
     uc_tci_wasm_options(15);
     CHECK(tier.ran());
 }

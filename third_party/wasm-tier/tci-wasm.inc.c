@@ -79,7 +79,8 @@ EMSCRIPTEN_KEEPALIVE const char *uc_tci_wasm_build(void)
 {
     return TCI_WASM_BUILD;
 }
-static unsigned tw_npacks, tw_pack_functions, tw_packs_used, tw_pack_hits, tw_packs_written, tw_functions_written;
+static unsigned tw_npacks, tw_pack_functions, tw_packs_used, tw_pack_bytes, tw_pack_hits, tw_packs_written,
+    tw_functions_written;
 static unsigned tw_verified, tw_verify_differ, tw_unverified;
 /* Wasm the tier may keep compiled, in bytes (0: no limit). Past it, everything
  * compiled is dropped at the next safe point and hot blocks compile again. */
@@ -162,9 +163,10 @@ void uc_tci_wasm_report(void)
     fprintf(stderr, "TIER memory: %u bytes of wasm live (peak %u), budget %u, dropped %u times\n", tw_live_bytes,
             tw_live_peak, tci_wasm_budget, tw_flushes);
     if (tw_store > 0) {
-        fprintf(stderr, "TIER store %s: %u packs read with %u functions, %u instantiated, %u blocks took a "
-                "function from one; %u packs written with %u functions\n", TCI_WASM_BUILD, tw_npacks,
-                tw_pack_functions, tw_packs_used, tw_pack_hits, tw_packs_written, tw_functions_written);
+        fprintf(stderr, "TIER store %s: %u packs read with %u functions, %u instantiated (%u bytes), %u blocks "
+                "took a function from one; %u packs written with %u functions\n", TCI_WASM_BUILD, tw_npacks,
+                tw_pack_functions, tw_packs_used, tw_pack_bytes, tw_pack_hits, tw_packs_written,
+                tw_functions_written);
     }
     fprintf(stderr, "TIER sharing: %u functions known, %u blocks reused one (%u probes)\n", tw_shared_n,
             tw_share_hits, tw_share_probes);
@@ -1469,7 +1471,7 @@ static void tw_module_build(Tw *mod, const Tw *code, unsigned n, const TwImports
  * it is shared under. The embedder provides the store as Module.tierStore:
  *   open(build) -> number of packs      index(i) -> Uint8Array
  *   module(i, bytes) -> WebAssembly.Module (compiled however it likes)
- *   put(wasm, index)                    release() (optional: drop modules)
+ *   put(wasm, index)
  * Packs are read when the first block looks for a shared function, and a
  * pack is instantiated when one of its functions is first wanted.
  * Functions compiled in this process are also written to new packs.
@@ -1522,10 +1524,6 @@ EM_JS(void, tci_wasm_store_put, (const uint8_t *wasm, int wasm_len, const uint8_
     } catch (e) {
         err('tci-wasm: ' + e);
     }
-});
-EM_JS(void, tci_wasm_store_release, (void), {
-    var store = Module['tierStore'];
-    if (store && store.release) store.release();
 });
 
 static uint32_t tw_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -1637,28 +1635,41 @@ static void tw_store_open(struct uc_struct *uc)
     }
 }
 
-/* Instantiate the pack: its functions get slots. */
+/*
+ * Instantiate the pack: its functions get slots of their own, which they
+ * keep. The memory budget is for what this process compiles: a pack stays
+ * through a drop, so a store larger than the budget cannot make the tier
+ * drop and reload it over and over.
+ */
 static bool tw_pack_use(TwPackIn *pk)
 {
     uint32_t base;
     double t0 = emscripten_get_now();
 
-    if (!pk->count || !(base = tw_slots(pk->count))) {
+    if (!pk->count || !(base = tci_wasm_slots(pk->count))) {
         return false;
     }
     if (!tci_wasm_install(NULL, pk->bytes, pk - tw_packs, base, pk->count, pk->helpers, (uintptr_t)&tci_tb_ptr)) {
-        tw_chunk_used -= pk->count;
         pk->count = 0;
         return false;
     }
     tw_install_ms += emscripten_get_now() - t0;
     pk->base = base;
     tw_packs_used++;
-    tw_live_bytes += pk->bytes;
-    if (tw_live_bytes > tw_live_peak) {
-        tw_live_peak = tw_live_bytes;
-    }
+    tw_pack_bytes += pk->bytes;
     return true;
+}
+
+/* Whether table slot fn holds a function of a pack. */
+static bool tw_pack_slot(uint32_t fn)
+{
+    unsigned i;
+    for (i = 0; i < tw_npacks; i++) {
+        if (tw_packs[i].base && fn - tw_packs[i].base < tw_packs[i].count) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Write the pack being filled, if it has functions, and start another. */
@@ -2064,6 +2075,9 @@ void tci_wasm_reset(void)
 static gboolean tw_forget(gpointer key, gpointer value, gpointer data)
 {
     TranslationBlock *tb = value;
+    if (tb->wasm_fn && tw_pack_slot(tb->wasm_fn)) {
+        return false;           /* a pack's function: still there */
+    }
     tb->wasm_fn = 0;
     if (tb->wasm_count != TW_NEVER) {
         tb->wasm_count = 0;
@@ -2092,10 +2106,6 @@ static void tw_drop_all(void)
         }
     }
     g_free(old);
-    for (i = 0; i < tw_npacks; i++) {
-        tw_packs[i].base = 0;
-    }
-    tci_wasm_store_release();
     tw_slots_release();
     tci_wasm_dropped();
     tw_live_bytes = 0;
@@ -2120,6 +2130,9 @@ void uc_tci_wasm_store_restart(void)
         }
     }
     for (i = 0; i < tw_npacks; i++) {
+        if (tw_packs[i].base) {
+            tci_wasm_release(tw_packs[i].base, tw_packs[i].count);
+        }
         g_free(tw_packs[i].helpers);
         g_free(tw_packs[i].index);
     }

@@ -7,14 +7,25 @@
 //   const source = { wire: bytes, cache: bytesFromAnEarlierRun };
 //   const module = await WebAssembly.compileStreaming(source);   // source.used: the cache was taken
 //   const bytes = cache.serialize(module);                      // ArrayBuffer, or undefined
+//   const bytes = cache.latest(source.url);                     // what V8 last asked to have cached
+//
+// serialize() takes the module as it is now. latest() is what a browser
+// would hold: V8 calls the embedder when enough newly optimized functions
+// can be serialized, and the embedder serializes then.
 #include <node.h>
 #include <v8-wasm.h>
 
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
 #include <vector>
 
 namespace {
 using namespace v8;
+
+std::mutex latest_mutex;
+std::map<std::string, std::vector<uint8_t>> latest_bytes;    // by URL: the last serialization V8 asked for
 
 std::vector<uint8_t> Bytes(Local<Value> value) {
   Local<Uint8Array> array = value.As<Uint8Array>();
@@ -39,6 +50,12 @@ void Streaming(const FunctionCallbackInfo<Value>& args) {
   if (url->IsString()) {
     String::Utf8Value text(isolate, url);
     streaming->SetUrl(*text, text.length());
+    streaming->SetMoreFunctionsCanBeSerializedCallback([name = std::string(*text, text.length())](CompiledWasmModule module) {
+      OwnedBuffer buffer = module.Serialize();
+      if (!buffer.size) return;
+      std::lock_guard<std::mutex> lock(latest_mutex);
+      latest_bytes[name].assign(buffer.buffer.get(), buffer.buffer.get() + buffer.size);
+    });
   }
   const bool cached = cache->IsUint8Array();
   if (cached) streaming->SetHasCompiledModuleBytes();
@@ -60,6 +77,17 @@ void Install(const FunctionCallbackInfo<Value>& args) {
   args.GetIsolate()->SetWasmStreamingCallback(Streaming);
 }
 
+void Latest(const FunctionCallbackInfo<Value>& args) {
+  if (args.Length() < 1 || !args[0]->IsString()) return;
+  String::Utf8Value text(args.GetIsolate(), args[0]);
+  std::lock_guard<std::mutex> lock(latest_mutex);
+  auto found = latest_bytes.find(std::string(*text, text.length()));
+  if (found == latest_bytes.end()) return;
+  Local<ArrayBuffer> result = ArrayBuffer::New(args.GetIsolate(), found->second.size());
+  std::memcpy(result->Data(), found->second.data(), found->second.size());
+  args.GetReturnValue().Set(result);
+}
+
 void Serialize(const FunctionCallbackInfo<Value>& args) {
   if (args.Length() < 1 || !args[0]->IsWasmModuleObject()) return;
   OwnedBuffer buffer = args[0].As<WasmModuleObject>()->GetCompiledModule().Serialize();
@@ -73,4 +101,5 @@ void Serialize(const FunctionCallbackInfo<Value>& args) {
 NODE_MODULE_INIT() {
   NODE_SET_METHOD(exports, "install", Install);
   NODE_SET_METHOD(exports, "serialize", Serialize);
+  NODE_SET_METHOD(exports, "latest", Latest);
 }

@@ -15,7 +15,10 @@
 //                       then compiled before the guest starts, through V8's
 //                       streaming API with the optimized code V8 serialized
 //                       for them in an earlier run, as a browser's code
-//                       cache does. A measurement aid.
+//                       cache does. A measurement aid. The code kept is what
+//                       V8 last asked the embedder to cache; with
+//                       CHAMPAGNE_WASM_TIER_V8CACHE_WHEN=exit, all of it at
+//                       exit.
 //
 // Every other CHAMPAGNE_* variable is passed to the guest-side environment.
 if (process.env.CHAMPAGNE_WASM_TIER_STORE) {
@@ -57,11 +60,6 @@ if (process.env.CHAMPAGNE_WASM_TIER_STORE) {
       fs.writeFileSync(file + '.idx.tmp', index);
       fs.renameSync(file + '.idx.tmp', file + '.idx');      // the index last: it is what open() lists
     },
-    // The tier dropped its functions to free memory: the modules go too.
-    release() {
-      this.save();
-      for (const pack of this.packs) pack.module = null;
-    },
     // With the addon: compile every pack before the guest starts, as a page
     // would with compileStreaming(fetch(url)), each with V8's code for it.
     async preload(build) {
@@ -69,7 +67,8 @@ if (process.env.CHAMPAGNE_WASM_TIER_STORE) {
       v8cache.install();
       await Promise.all(this.packs.map(async (pack) => {
         const file = path.join(this.dir, pack.name);
-        const source = { wire: fs.readFileSync(file + '.wasm'), url: 'file://' + file + '.wasm' };
+        pack.url = 'file://' + file + '.wasm';
+        const source = { wire: fs.readFileSync(file + '.wasm'), url: pack.url };
         if (fs.existsSync(file + '.v8')) source.cache = fs.readFileSync(file + '.v8');
         pack.module = await WebAssembly.compileStreaming(source);
         if (source.used) this.cached++;
@@ -78,7 +77,10 @@ if (process.env.CHAMPAGNE_WASM_TIER_STORE) {
     save() {
       if (!v8cache) return;
       for (const pack of this.packs) {
-        const code = pack.module && v8cache.serialize(pack.module);
+        // What V8 last asked to have cached, as a browser keeps it; with =exit,
+        // everything optimized by the end of the run.
+        const code = pack.module && (process.env.CHAMPAGNE_WASM_TIER_V8CACHE_WHEN === 'exit'
+          ? v8cache.serialize(pack.module) : pack.url && v8cache.latest(pack.url));
         if (code) {
           fs.writeFileSync(path.join(this.dir, pack.name + '.v8'), new Uint8Array(code));
           this.written += code.byteLength;
