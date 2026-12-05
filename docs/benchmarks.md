@@ -61,6 +61,7 @@ modifiers; and `mark NAME` ([development.md](development.md#environment)).
 | `textedit-resize` | type 4,000 characters at once (setup), then grow and shrink the window 10 times | resizing |
 | `calculator` | 30 multiplications typed on the keyboard at 25 keys a second, cleared after each | computing |
 | `fontbook-scroll` | scroll Font Book's font list 15 steps down and 15 up (it draws a sample per font) | scrolling |
+| `textedit-idle` | TextEdit open with nothing to do for 60 s | idle |
 | `cli-bc` | `bc -l` computing π to 700 digits | whole process |
 | `cli-python` | Python 2.6 summing `i² mod 7` for i up to 600,000 | whole process |
 
@@ -124,8 +125,13 @@ differing by less than about 30 % are within noise.
   0.4–0.7 s.
 * Cause: under Emscripten `poll` cannot block, so the scheduler's idle loop
   (`Kernel::idle_wait`) returns at once and runs again.
-* In a browser that is battery, heat and a starved desktop. It is fixed
-  separately; see the follow-up PR.
+* In a browser that is battery, heat and a starved desktop.
+* **Fixed since:** the wasm build now blocks in `Atomics.wait` until the next
+  deadline (or rechecks watched descriptors every 2 ms). The
+  `textedit-idle` workload, TextEdit open and idle for 60 s, went from
+  59.98 to 3.74 s of raw CPU. Its busy CPU stayed the same (3.49 against
+  3.39 s); natively it is 1.6 s. Latency and busy CPU in the other
+  workloads did not change.
 
 **Native typing is dominated by translated-block lookups.**
 * A native TextEdit typing run spends about 50 ms of CPU per keystroke, all

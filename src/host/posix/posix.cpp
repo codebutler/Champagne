@@ -22,6 +22,7 @@
 #include <optional>
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
@@ -564,6 +565,21 @@ bool terminal_size(int fd, uint16_t* rows, uint16_t* cols) {
 
 }  // namespace fs
 
+#ifdef __EMSCRIPTEN__
+// Blocks the calling thread for `ms` milliseconds without using the CPU:
+// Atomics.wait, which Node allows on its main thread and browsers in
+// workers. Returns false where it isn't allowed (a browser's main thread).
+EM_JS(int, js_block_ms, (double ms), {
+    try {
+        if (!Module.champagneIdleWord) Module.champagneIdleWord = new Int32Array(new SharedArrayBuffer(4));
+        Atomics.wait(Module.champagneIdleWord, 0, 0, ms);
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+});
+#endif
+
 int poll(std::span<PollFd> fds, int64_t timeout_ns) {
     std::vector<struct pollfd> p(fds.size());
     for (size_t i = 0; i < fds.size(); i++) {
@@ -571,8 +587,27 @@ int poll(std::span<PollFd> fds, int64_t timeout_ns) {
         p[i].events = short((fds[i].want_read ? POLLIN : 0) | (fds[i].want_write ? POLLOUT : 0));
         p[i].revents = 0;
     }
+#ifdef __EMSCRIPTEN__
+    // Emscripten's poll never blocks, so the kernel's idle loop spun a core
+    // while the guest waited. Wait here instead: for the whole timeout when
+    // there is nothing to watch, else in 2 ms slices between checks.
+    int r = ::poll(p.data(), nfds_t(p.size()), 0);
+    if (r == 0 && timeout_ns != 0) {
+        const uint64_t start = monotonic_ns();
+        for (;;) {
+            const uint64_t waited = monotonic_ns() - start;
+            if (timeout_ns > 0 && waited >= uint64_t(timeout_ns)) break;
+            uint64_t slice = timeout_ns > 0 ? uint64_t(timeout_ns) - waited : UINT64_MAX;
+            if (!fds.empty()) slice = std::min<uint64_t>(slice, 2'000'000);
+            if (!js_block_ms(double(std::min<uint64_t>(slice, 1'000'000'000)) / 1e6)) break;
+            r = ::poll(p.data(), nfds_t(p.size()), 0);
+            if (r != 0) break;
+        }
+    }
+#else
     int ms = timeout_ns < 0 ? -1 : int((timeout_ns + 999999) / 1000000);
     int r = ::poll(p.data(), nfds_t(p.size()), ms);
+#endif
     if (r < 0) return errno == EINTR ? 0 : fail();
     for (size_t i = 0; i < fds.size(); i++) {
         fds[i].readable = p[i].revents & (POLLIN | POLLHUP);
