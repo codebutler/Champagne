@@ -160,9 +160,11 @@ TEST(cpu_block_budget_resumes_rep_stos) {
 extern "C" {
 unsigned uc_tci_wasm_tier(unsigned threshold);  // returns the previous threshold
 void uc_tci_wasm_options(unsigned options);    // 15: the default; 16 more: check each reuse
+unsigned uc_tci_wasm_memory(unsigned bytes);    // returns the previous budget
 unsigned uc_tci_wasm_stat(int which);           // 0 blocks given a function, 1 rejected, 2 entries into
                                                 // compiled code, 7 blocks that reused another's function,
-                                                // 8 reuses checked, 9 of them found different
+                                                // 8 reuses checked, 9 of them found different,
+                                                // 10 times everything compiled was dropped
 }
 
 namespace {
@@ -342,4 +344,17 @@ TIER_SHARE_TEST(cpu_fault_mid_block_resumes_exactly)
 TIER_SHARE_TEST(cpu_write_fault_on_read_only_page_resumes_exactly)
 TIER_SHARE_TEST(cpu_write_fault_on_unmapped_page_resumes_exactly)
 TIER_SHARE_TEST(cpu_block_budget_resumes_rep_stos)
+
+// With no room for compiled code the tier drops all of it before every run:
+// a run that resumes after a fault does so in code compiled again.
+TEST(wasm_tier_drops_functions_between_runs) {
+    Tier tier;
+    const unsigned budget = uc_tci_wasm_memory(1), drops = uc_tci_wasm_stat(10);
+    test_cpu_fault_mid_block_resumes_exactly();
+    test_cpu_write_fault_on_read_only_page_resumes_exactly();
+    test_cpu_block_budget_resumes_rep_stos();
+    CHECK(uc_tci_wasm_stat(10) >= drops + 3);
+    uc_tci_wasm_memory(budget);
+    CHECK(tier.ran());
+}
 #endif

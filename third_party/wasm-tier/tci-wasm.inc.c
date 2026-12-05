@@ -65,11 +65,18 @@ static uint64_t tw_entries, tw_interp_cold, tw_interp_queued, tw_interp_never;
 static double tw_emit_ms, tw_install_ms;
 static unsigned tw_shared_n, tw_share_hits, tw_share_probes;   /* the shared-function table, below */
 static unsigned tw_verified, tw_verify_differ;
+/* Wasm the tier may keep compiled, in bytes (0: no limit). Past it, everything
+ * compiled is dropped at the next safe point and hot blocks compile again. */
+unsigned tci_wasm_budget = 32u << 20;
+static unsigned tw_live_bytes, tw_live_peak, tw_flushes;
+static uint32_t tw_epoch;                /* counts the drops; an engine catches up when it next runs */
 static unsigned tw_reject_op[256];      /* blocks rejected, by the op that could not be translated */
 static TCGOpDef *tw_names;
 
 unsigned uc_tci_wasm_tier(unsigned threshold);
 void uc_tci_wasm_options(unsigned options);
+unsigned uc_tci_wasm_memory(unsigned bytes);
+void uc_tci_wasm_safepoint(void *uc, int idle);
 void uc_tci_wasm_block_budget(void *uc, int64_t *left);
 unsigned uc_tci_wasm_stat(int which);
 void uc_tci_wasm_report(void);
@@ -90,6 +97,14 @@ void uc_tci_wasm_options(unsigned options)
     tci_wasm_options = options;
 }
 
+/* Returns the previous budget. */
+unsigned uc_tci_wasm_memory(unsigned bytes)
+{
+    unsigned before = tci_wasm_budget;
+    tci_wasm_budget = bytes;
+    return before;
+}
+
 /* 0 blocks given a function (compiled or shared), 1 blocks rejected, 2 entries from the dispatcher,
  * 3 modules, 4 module bytes, 5 microseconds translating, 6 instantiating. */
 unsigned uc_tci_wasm_stat(int which)
@@ -104,7 +119,9 @@ unsigned uc_tci_wasm_stat(int which)
     case 6: return (unsigned)(tw_install_ms * 1000);
     case 7: return tw_share_hits;                       /* of those, blocks that reused one */
     case 8: return tw_verified;
-    default: return tw_verify_differ;
+    case 9: return tw_verify_differ;
+    case 10: return tw_flushes;
+    default: return tw_live_bytes;
     }
 }
 
@@ -116,6 +133,8 @@ void uc_tci_wasm_report(void)
             "%llu entries from the dispatcher, translate %.1f ms, instantiate %.1f ms\n",
             tci_wasm_threshold, tci_wasm_options, tw_compiled, tw_modules, tw_bytes_total, tw_rejected,
             (unsigned long long)tw_entries, tw_emit_ms, tw_install_ms);
+    fprintf(stderr, "TIER memory: %u bytes of wasm live (peak %u), budget %u, dropped %u times\n", tw_live_bytes,
+            tw_live_peak, tci_wasm_budget, tw_flushes);
     fprintf(stderr, "TIER sharing: %u functions known, %u blocks reused one (%u probes)\n", tw_shared_n,
             tw_share_hits, tw_share_probes);
     if (tci_wasm_options & TW_OPT_VERIFY) {
@@ -146,26 +165,77 @@ void uc_tci_wasm_block_budget(void *uc, int64_t *left)
 
 /*
  * Instantiate a module of `count` functions. Its element segment writes
- * them into the main table at env.base, in slots this grows the table by;
- * returns that base, 0 on failure. Slots are never reused: compiled code of
- * a flushed code buffer stays in the table until the instance dies.
+ * them into the main table at env.base. Returns 0 on failure.
  */
 EM_JS_DEPS(tci_wasm_deps, "$wasmTable");
-EM_JS(int, tci_wasm_install, (const uint8_t *bytes, int len, int count), {
+EM_JS(int, tci_wasm_install, (const uint8_t *bytes, int len, int base, int count), {
     try {
-        var base = wasmTable.length;
-        wasmTable.grow(count);
         var code = HEAPU8.slice(bytes, bytes + len);
         if (Module['onTierModule']) Module['onTierModule'](code);      /* for inspection */
         var module = new WebAssembly.Module(code);
         new WebAssembly.Instance(module, { env: { memory: wasmMemory, table: wasmTable,
             base: new WebAssembly.Global({ value: 'i32', mutable: false }, base) } });
-        return base;
+        return 1;
     } catch (e) {
         err('tci-wasm: ' + e);
         return 0;
     }
 });
+/* Grow the main table by `count` slots; returns the first, 0 on failure. */
+EM_JS(int, tci_wasm_slots, (int count), {
+    try {
+        return wasmTable.grow(count);
+    } catch (e) {
+        err('tci-wasm: ' + e);
+        return 0;
+    }
+});
+/* Empty `count` slots from `first`: the modules behind them become garbage. */
+EM_JS(void, tci_wasm_release, (int first, int count), {
+    for (var i = 0; i < count; i++) wasmTable.set(first + i, null);
+});
+
+/*
+ * The tier's table slots, in chunks it grew the table by. Functions fill
+ * them in order; dropping everything empties them and starts over.
+ */
+#define TW_CHUNK 4096
+static uint32_t *tw_chunks;
+static unsigned tw_nchunks, tw_chunk_cur, tw_chunk_used;
+
+/* `count` adjacent slots (count <= TW_CHUNK); 0 if the table cannot grow. */
+static uint32_t tw_slots(unsigned count)
+{
+    uint32_t first;
+
+    if (tw_nchunks && tw_chunk_used + count > TW_CHUNK && tw_chunk_cur + 1 < tw_nchunks) {
+        tw_chunk_cur++;
+        tw_chunk_used = 0;
+    }
+    if (!tw_nchunks || tw_chunk_used + count > TW_CHUNK) {
+        first = tci_wasm_slots(TW_CHUNK);
+        if (!first) {
+            return 0;
+        }
+        tw_chunks = g_realloc(tw_chunks, sizeof(uint32_t) * (tw_nchunks + 1));
+        tw_chunks[tw_nchunks] = first;
+        tw_chunk_cur = tw_nchunks++;
+        tw_chunk_used = 0;
+    }
+    first = tw_chunks[tw_chunk_cur] + tw_chunk_used;
+    tw_chunk_used += count;
+    return first;
+}
+
+static void tw_slots_release(void)
+{
+    unsigned i;
+    for (i = 0; i <= tw_chunk_cur && i < tw_nchunks; i++) {
+        tci_wasm_release(tw_chunks[i], i < tw_chunk_cur ? TW_CHUNK : tw_chunk_used);
+    }
+    tw_chunk_cur = 0;
+    tw_chunk_used = 0;
+}
 
 /* ---- per-block state: TranslationBlock.wasm_count and .wasm_fn ---- */
 
@@ -1424,7 +1494,11 @@ static void tw_compile_pending(void)
     tw_bytes(&mod, code.buf, code.pos);
     t1 = emscripten_get_now();
     tw_emit_ms += t1 - t0;
-    base = mod.ok ? tci_wasm_install(mod.buf, mod.pos, n) : 0;
+    base = mod.ok ? tw_slots(n) : 0;
+    if (base && !tci_wasm_install(mod.buf, mod.pos, base, n)) {
+        tw_chunk_used -= n;             /* the slots are still empty */
+        base = 0;
+    }
     tw_install_ms += emscripten_get_now() - t1;
     if (!base && mod.ok && (tci_wasm_options & TW_OPT_CHAIN)) {
         /* Most likely an engine without tail calls: go on without chaining. */
@@ -1449,6 +1523,10 @@ static void tw_compile_pending(void)
         tw_compiled += n;
         tw_modules++;
         tw_bytes_total += mod.pos;
+        tw_live_bytes += mod.pos;
+        if (tw_live_bytes > tw_live_peak) {
+            tw_live_peak = tw_live_bytes;
+        }
     } else {
         tw_rejected += n;
     }
@@ -1464,6 +1542,56 @@ void tci_wasm_reset(void)
     }
     tw_npending = 0;
     tw_pending_hits = 0;
+}
+
+static gboolean tw_forget(gpointer key, gpointer value, gpointer data)
+{
+    TranslationBlock *tb = value;
+    tb->wasm_fn = 0;
+    if (tb->wasm_count != TW_NEVER) {
+        tb->wasm_count = 0;
+    }
+    return false;
+}
+
+/*
+ * Drop every function. The caller guarantees that none is running. Blocks
+ * still name them: each engine forgets its own before it next runs.
+ */
+static void tw_drop_all(void)
+{
+    unsigned i;
+
+    tci_wasm_reset();
+    for (i = 0; i < tw_shared_cap; i++) {
+        g_free(tw_shared[i].bytes);
+    }
+    if (tw_shared_cap) {
+        memset(tw_shared, 0, sizeof(TwShared) * tw_shared_cap);
+    }
+    tw_shared_n = 0;
+    tw_slots_release();
+    tw_live_bytes = 0;
+    tw_flushes++;
+    tw_epoch++;
+}
+
+/*
+ * The embedder calls this before every uc_emu_start, with idle set when no
+ * emulation is running anywhere (no compiled function is on the stack):
+ * the only place functions are dropped, and where an engine learns of it.
+ */
+void uc_tci_wasm_safepoint(void *opaque, int idle)
+{
+    struct uc_struct *uc = opaque;
+
+    if (idle && tci_wasm_budget && tw_live_bytes > tci_wasm_budget) {
+        tw_drop_all();
+    }
+    if (uc->cpu->wasm_epoch != tw_epoch) {
+        tcg_tb_foreach(uc->tcg_ctx, tw_forget, NULL);
+        uc->cpu->wasm_epoch = tw_epoch;
+    }
 }
 
 /*

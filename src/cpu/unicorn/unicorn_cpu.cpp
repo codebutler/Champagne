@@ -107,6 +107,8 @@ extern "C" {
 unsigned uc_tci_wasm_tier(unsigned threshold);
 void uc_tci_wasm_options(unsigned options);
 void uc_tci_wasm_block_budget(void* uc, int64_t* left);
+unsigned uc_tci_wasm_memory(unsigned bytes);
+void uc_tci_wasm_safepoint(void* uc, int idle);
 void uc_tci_wasm_report(void);
 }
 
@@ -125,6 +127,10 @@ void configure_wasm_tier() {
     uc_tci_wasm_tier(tier.empty() ? 50 : unsigned(std::strtoul(tier.c_str(), nullptr, 10)));
     if (const auto colon = tier.find(':'); colon != std::string::npos)
         uc_tci_wasm_options(unsigned(std::strtoul(tier.c_str() + colon + 1, nullptr, 10)));
+    // CHAMPAGNE_WASM_TIER_MB: the wasm the tier keeps compiled before it drops it all and
+    // starts over (default 32; 0: no limit).
+    if (const std::string mb = host::getenv("CHAMPAGNE_WASM_TIER_MB"); !mb.empty())
+        uc_tci_wasm_memory(unsigned(std::strtoul(mb.c_str(), nullptr, 10)) << 20);
     if (!host::getenv("CHAMPAGNE_METRICS").empty()) std::atexit(uc_tci_wasm_report);
 }
 }  // namespace
@@ -296,7 +302,16 @@ RunResult UnicornCpu::run(ThreadState& ts, TrapHandler& handler) {
 #ifdef CHAMPAGNE_ATTRIBUTION
     probe::begin(uc_, &ts);
 #endif
+#ifdef __EMSCRIPTEN__
+    // The tier may drop its compiled code here when no run is in progress on any CPU.
+    static int running = 0;
+    uc_tci_wasm_safepoint(uc_, running == 0);
+    running++;
+#endif
     uc_err err = uc_emu_start(uc_, ts.gpr.rip, 0, 0, budget_ == Budget::Instruction ? size_t(kBudget) : 0);
+#ifdef __EMSCRIPTEN__
+    running--;
+#endif
     cur_ = nullptr;
     handler_ = nullptr;
 
