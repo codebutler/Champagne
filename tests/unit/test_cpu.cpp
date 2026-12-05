@@ -154,6 +154,29 @@ TEST(cpu_block_budget_resumes_rep_stos) {
     CHECK(filled && data_mem[n] == 0);
 }
 
+#ifdef __EMSCRIPTEN__
+// The interpreter's WebAssembly tier (third_party/wasm-tier), compiling every
+// block at its first entry while a Tier lives.
+extern "C" {
+unsigned uc_tci_wasm_tier(unsigned threshold);  // returns the previous threshold
+unsigned uc_tci_wasm_stat(int which);           // 0 compiled, 1 rejected, 2 entries into compiled code
+}
+
+namespace {
+struct Tier {
+    static inline Tier* active = nullptr;
+    unsigned compiled = uc_tci_wasm_stat(0), rejected = uc_tci_wasm_stat(1), entries = uc_tci_wasm_stat(2);
+    unsigned before = uc_tci_wasm_tier(1);
+    Tier() { active = this; }
+    ~Tier() { uc_tci_wasm_tier(before); active = nullptr; }
+    // Compiled code ran, and no block was left to the interpreter.
+    bool ran() const {
+        return uc_tci_wasm_stat(0) > compiled && uc_tci_wasm_stat(2) > entries && uc_tci_wasm_stat(1) == rejected;
+    }
+};
+}  // namespace
+#endif
+
 // A read fault in the middle of a block that runs as a loop: the run stops
 // at the faulting instruction with the registers of that point (the
 // instructions before it in the block done, those after it not), and after
@@ -182,6 +205,10 @@ TEST(cpu_fault_mid_block_resumes_exactly) {
     auto r = c->run(ts, h);
     // Iteration 513 loads from the unreadable page.
     CHECK(r.reason == cpu::Stop::Fault);
+#ifdef __EMSCRIPTEN__
+    // Only the loop's block has run so far: with the tier on, the fault came from its compiled code.
+    if (Tier::active) CHECK(Tier::active->ran());
+#endif
     CHECK(!r.fault_write);
     CHECK_EQ(r.fault_addr, data + 0x1000);
     CHECK_EQ(ts.gpr.rip, code + 8);
@@ -203,3 +230,19 @@ TEST(cpu_fault_mid_block_resumes_exactly) {
     CHECK_EQ(ts.gpr.r8, 3 * n);
     CHECK_EQ(ts.gpr.rcx, 0ull);
 }
+
+#ifdef __EMSCRIPTEN__
+// The same tests with the tier on, so each fault, trap and budget stop above is
+// raised from compiled code. A test fails if a block it ran was not compiled.
+#define TIER_TEST(name)                                                         \
+    TEST(wasm_tier_##name) {                                                    \
+        Tier tier;                                                              \
+        test_##name();                                                          \
+        CHECK(tier.ran());                                                      \
+    }
+TIER_TEST(cpu_rep_movs_with_protections)
+TIER_TEST(cpu_protection_faults)
+TIER_TEST(cpu_block_budget_bounds_a_loop)
+TIER_TEST(cpu_block_budget_resumes_rep_stos)
+TIER_TEST(cpu_fault_mid_block_resumes_exactly)
+#endif

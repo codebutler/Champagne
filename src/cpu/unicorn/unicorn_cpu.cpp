@@ -101,7 +101,37 @@ UnicornCpu::Budget budget_mode() {
 
 }  // namespace
 
+#ifdef __EMSCRIPTEN__
+// The interpreter's WebAssembly tier (third_party/wasm-tier, docs/wasm-emitter.md).
+extern "C" {
+unsigned uc_tci_wasm_tier(unsigned threshold);
+void uc_tci_wasm_options(unsigned options);
+void uc_tci_wasm_block_budget(void* uc, int64_t* left);
+void uc_tci_wasm_report(void);
+}
+
+namespace {
+// CHAMPAGNE_WASM_TIER=N[:OPTIONS]: compile a block to wasm once it has been entered N times
+// (default 50; 0 leaves every block to the interpreter). OPTIONS is a bit mask for
+// measurements: 1 chaining, 2 inline exit and budget checks, 4 inline TLB (default all).
+// With CHAMPAGNE_METRICS the tier reports what it compiled at exit.
+void configure_wasm_tier() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    const std::string tier = host::getenv("CHAMPAGNE_WASM_TIER");
+    uc_tci_wasm_tier(tier.empty() ? 50 : unsigned(std::strtoul(tier.c_str(), nullptr, 10)));
+    if (const auto colon = tier.find(':'); colon != std::string::npos)
+        uc_tci_wasm_options(unsigned(std::strtoul(tier.c_str() + colon + 1, nullptr, 10)));
+    if (!host::getenv("CHAMPAGNE_METRICS").empty()) std::atexit(uc_tci_wasm_report);
+}
+}  // namespace
+#endif
+
 UnicornCpu::UnicornCpu() {
+#ifdef __EMSCRIPTEN__
+    configure_wasm_tier();
+#endif
     check(uc_open(UC_ARCH_X86, UC_MODE_64, &uc_), "uc_open");
 #ifdef __EMSCRIPTEN__
     // Translated code goes in a buffer per CPU, 32 MiB on a 32-bit host and
@@ -133,8 +163,12 @@ UnicornCpu::UnicornCpu() {
           "interrupt hook");
     hooks_[2] = h;
     budget_ = budget_mode();
-    if (budget_ == Budget::Block)
+    if (budget_ == Budget::Block) {
         check(uc_hook_add(uc_, &h, UC_HOOK_BLOCK, reinterpret_cast<void*>(hook_block), this, 1, 0), "block hook");
+#ifdef __EMSCRIPTEN__
+        uc_tci_wasm_block_budget(uc_, &budget_left_);   // on_block(), inline in compiled blocks
+#endif
+    }
 #ifdef CHAMPAGNE_ATTRIBUTION
     probe::attach(uc_, this);
 #endif
@@ -145,6 +179,9 @@ void UnicornCpu::set_objc_range(uint64_t start, uint64_t end) { probe::objc(uc_,
 #endif
 
 UnicornCpu::~UnicornCpu() {
+#ifdef __EMSCRIPTEN__
+    uc_tci_wasm_block_budget(uc_, nullptr);
+#endif
 #ifdef CHAMPAGNE_ATTRIBUTION
     probe::detach(uc_);
 #endif

@@ -17,7 +17,7 @@ if(CHAMPAGNE_SYSTEM_UNICORN)
 endif()
 if(EMSCRIPTEN)
     # Run with node: node tests/champagne_unit_tests.js [name filter]
-    target_link_options(champagne_unit_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB
+    target_link_options(champagne_unit_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sALLOW_TABLE_GROWTH=1 -sMAXIMUM_MEMORY=4GB
         -sSTACK_SIZE=8MB -sENVIRONMENT=node -sEXIT_RUNTIME=1)
 endif()
 add_test(NAME unit COMMAND champagne_unit_tests)
