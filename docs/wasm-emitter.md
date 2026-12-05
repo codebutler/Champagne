@@ -69,6 +69,8 @@ The tier keeps at most 32 MB of generated wasm (`CHAMPAGNE_WASM_TIER_MB`, 0 for 
 | 2 MB | 50 | 171,100 | 106.7 MB | 24.52 [24.10–24.95] | 21.9 | 3,403 MiB |
 | Tier off (one run) | | | | 39.51 | 39.3 | 3,105 MiB |
 
+With the default budget against `main` at `0993ed3`, three interleaved runs each on a machine at load 11: TextEdit 20.83 [20.56–20.86] against 20.31 [20.19–21.64] CPU s (wall 19.4 against 18.6), Calculator 21.49 [20.14–22.20] against 22.25 [21.89–22.77], a cold TextEdit 29.50 against 30.19. The same pair at load 3 was 16.05 and 17.11 against 15.99 and 16.63: CPU seconds on this machine rise with its load, which is why trials are interleaved.
+
 A drop late in the launch costs about 0.6 CPU s; dropping while most of the code is still in use costs what it takes to compile it again. TextEdit is pixel-identical to native at every budget, 50 drops included.
 
 **Peak RSS is a poor measure of this.** The process's 3.1 GiB is guest memory, most of it touched in the last seconds of the launch, and the tier adds about 250 MiB at the peak. Capping live wasm at half (8 MB) lowered the peak by 40–65 MiB, and a 2 MB budget raised it: the garbage of 50 drops outran the collector. So about 75 MiB of the tier's 250 is live code that a drop returns, and the rest is not: by elimination the compilers' working memory and what the allocator keeps after them, which only compiling less would reduce. That part was not measured directly.
