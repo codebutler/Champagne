@@ -17,7 +17,8 @@
 #     so TCI calls each helper through a generated adapter with one uniform
 #     signature that rebuilds the helper's arguments from 32-bit pairs
 #     (helper-gen.h / helper-tcg.h, then symbols.sh);
-#   * Champagne's own fixes to that port (third_party/patches/wasm/);
+#   * Champagne's own changes to that port (third_party/patches/wasm/): its
+#     fixes and 64-bit TCG registers (docs/wasm-emitter.md);
 #   * Champagne's Unicorn patches (third_party/patches/unicorn/), applied by
 #     CMake at configure time as for the native build.
 #
@@ -61,7 +62,11 @@ fi
 # Unicorn's C unwinds with longjmp and Champagne's C++ with exceptions; both
 # must use the native Wasm mechanisms to unwind through each other.
 emcmake cmake -S "$src" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCHAMPAGNE_UNICORN_SOURCE="$uc" -DCHAMPAGNE_TESTS=OFF \
+  -DCHAMPAGNE_UNICORN_SOURCE="$uc" -DCHAMPAGNE_TESTS="${CHAMPAGNE_TESTS:-OFF}" \
   -DCHAMPAGNE_ATTRIBUTION="${CHAMPAGNE_ATTRIBUTION:-OFF}" \
   -DCMAKE_C_FLAGS=-sSUPPORT_LONGJMP=wasm -DCMAKE_CXX_FLAGS=-fwasm-exceptions
 cmake --build "$out" --target champagne --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+# CHAMPAGNE_TESTS=ON also builds the unit tests: node BUILD_DIR/tests/champagne_unit_tests.js [filter]
+if [ "${CHAMPAGNE_TESTS:-OFF}" = ON ]; then
+  cmake --build "$out" --target champagne_unit_tests --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+fi

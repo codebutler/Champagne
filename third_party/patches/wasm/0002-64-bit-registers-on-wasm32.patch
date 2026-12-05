@@ -1,0 +1,157 @@
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 71b6b2b1..98df1447 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -767,7 +767,7 @@ static void page_lock_pair(struct uc_struct *uc, PageDesc **ret_p1, tb_page_addr
+ # define MAX_CODE_GEN_BUFFER_SIZE  ((size_t)-1)
+ #endif
+ 
+-#if TCG_TARGET_REG_BITS == 32
++#if TCG_TARGET_REG_BITS == 32 || UINTPTR_MAX == UINT32_MAX
+ #define DEFAULT_CODE_GEN_BUFFER_SIZE_1 (32 * MiB)
+ #else /* TCG_TARGET_REG_BITS == 64 */
+ /*
+diff --git a/qemu/include/exec/helper-adapter.h b/qemu/include/exec/helper-adapter.h
+index 577ea850..957d9cb6 100644
+--- a/qemu/include/exec/helper-adapter.h
++++ b/qemu/include/exec/helper-adapter.h
+@@ -26,20 +26,19 @@
+ 
+ /* The uniform adapter argument list: 6 logical 64-bit args = 12 x uint32_t. */
+ #define GEN_ADAPTER_ARGS \
+-  uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5,  uint32_t a6, \
+-  uint32_t a7, uint32_t a8, uint32_t a9, uint32_t a10, uint32_t a11, uint32_t a12
++  uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6
+ 
+ /* Declaration emitted in helper-proto.h for every DEF_HELPER. */
+ #define GEN_ADAPTER_DECLARE(name) \
+     uint64_t glue(adapter_helper_, name)(GEN_ADAPTER_ARGS);
+ 
+ /* Reconstruct each logical 64-bit argument from its (lo, hi) word pair. */
+-#define A1 (a1  | ((uint64_t)a2  << 32))
+-#define A2 (a3  | ((uint64_t)a4  << 32))
+-#define A3 (a5  | ((uint64_t)a6  << 32))
+-#define A4 (a7  | ((uint64_t)a8  << 32))
+-#define A5 (a9  | ((uint64_t)a10 << 32))
+-#define A6 (a11 | ((uint64_t)a12 << 32))
++#define A1 a1
++#define A2 a2
++#define A3 a3
++#define A4 a4
++#define A5 a5
++#define A6 a6
+ 
+ /* Compile-time dispatch helpers. */
+ #define UC_CAT(a, ...) UC_PRIMITIVE_CAT(a, __VA_ARGS__)
+diff --git a/qemu/include/qemu/atomic.h b/qemu/include/qemu/atomic.h
+index 84922100..0366806c 100644
+--- a/qemu/include/qemu/atomic.h
++++ b/qemu/include/qemu/atomic.h
+@@ -82,7 +82,7 @@
+  * Sparc we always force the use of sparcv9 in configure. MIPS n32 (ILP32) &
+  * n64 (LP64) ABIs are both detected using __mips64.
+  */
+-#if defined(__x86_64__) || defined(__sparc__) || defined(__mips64)
++#if defined(__x86_64__) || defined(__sparc__) || defined(__mips64) || defined(__wasm__)
+ # define ATOMIC_REG_SIZE  8
+ #else
+ # define ATOMIC_REG_SIZE  sizeof(void *)
+diff --git a/qemu/tcg/tcg.c b/qemu/tcg/tcg.c
+index a7335b1b..8ec0315c 100644
+--- a/qemu/tcg/tcg.c
++++ b/qemu/tcg/tcg.c
+@@ -1491,10 +1491,16 @@ void tcg_gen_callN(TCGContext *tcg_ctx, void *func, TCGTemp *ret, int nargs, TCG
+     }
+ #endif /* TCG_TARGET_EXTEND_ARGS */
+ 
++#if TCG_TARGET_REG_BITS == 64
++    /* Each adapter input is one 64-bit register; the adapter truncates a
++     * narrow value itself, so its high half need not be defined. */
++    op = tcg_emit_op(tcg_ctx, INDEX_op_call);
++#else
+     /* Each adapter input occupies two words. Narrow values get a
+      * zero high word. Reuse one temporary for the entire call. */
+     TCGv_i32 zero = tcg_const_i32(tcg_ctx, 0);
+     op = tcg_emit_op(tcg_ctx, INDEX_op_call);
++#endif
+ 
+     pi = 0;
+     if (ret != NULL) {
+@@ -1532,6 +1538,12 @@ void tcg_gen_callN(TCGContext *tcg_ctx, void *func, TCGTemp *ret, int nargs, TCG
+     }
+     TCGOP_CALLO(op) = nb_rets;
+ 
++#if TCG_TARGET_REG_BITS == 64
++    for (i = 0; i < nargs; ++i) {
++        op->args[pi++] = temp_arg(args[i]);
++    }
++    real_args = nargs;
++#else
+     for (i = 0; i < nargs; ++i) {
+         op->args[pi++] = temp_arg(args[i]);
+         op->args[pi++] = sizemask & (1u << ((i + 1) * 2))
+@@ -1539,6 +1551,7 @@ void tcg_gen_callN(TCGContext *tcg_ctx, void *func, TCGTemp *ret, int nargs, TCG
+     }
+     real_args = 2 * nargs;
+     tcg_temp_free_i32(tcg_ctx, zero);
++#endif
+     op->args[pi++] = (uintptr_t)func;
+     op->args[pi++] = flags;
+     TCGOP_CALLI(op) = real_args;
+diff --git a/qemu/tcg/tci.c b/qemu/tcg/tci.c
+index 291e9f51..cbadc486 100644
+--- a/qemu/tcg/tci.c
++++ b/qemu/tcg/tci.c
+@@ -482,11 +482,11 @@ uintptr_t tci_tb_ptr;
+ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, uint8_t *tb_ptr)
+ {
+     tcg_target_ulong regs[TCG_TARGET_NB_REGS];
+-    long tcg_temps[CPU_TEMP_BUF_NLONGS];
++    tcg_target_long tcg_temps[CPU_TEMP_BUF_NLONGS];
+     uintptr_t sp_value = (uintptr_t)(tcg_temps + CPU_TEMP_BUF_NLONGS);
+     uintptr_t ret = 0;
+ 
+-    regs[TCG_AREG0] = (tcg_target_ulong)env;
++    regs[TCG_AREG0] = (uintptr_t)env;
+     regs[TCG_REG_CALL_STACK] = sp_value;
+     tci_assert(tb_ptr);
+ 
+diff --git a/qemu/tcg/tci/tcg-target.h b/qemu/tcg/tci/tcg-target.h
+index 8b90ab71..084ca416 100644
+--- a/qemu/tcg/tci/tcg-target.h
++++ b/qemu/tcg/tci/tcg-target.h
+@@ -44,13 +44,12 @@
+ #define TCG_TARGET_INSN_UNIT_SIZE 1
+ #define TCG_TARGET_TLB_DISPLACEMENT_BITS 32
+ 
+-#if UINTPTR_MAX == UINT32_MAX
+-# define TCG_TARGET_REG_BITS 32
+-#elif UINTPTR_MAX == UINT64_MAX
+-# define TCG_TARGET_REG_BITS 64
+-#else
+-# error Unknown pointer size for tci target
+-#endif
++/*
++ * 64-bit registers on every host, wasm32 included: a 64-bit guest value is
++ * one register instead of a pair. Host pointers stay 32 bits there
++ * (TCG_TYPE_PTR follows UINTPTR_MAX), as on x32.
++ */
++#define TCG_TARGET_REG_BITS 64
+ 
+ #ifdef CONFIG_DEBUG_TCG
+ /* Enable debug output. */
+diff --git a/qemu/tcg/tci/tcg-target.inc.c b/qemu/tcg/tci/tcg-target.inc.c
+index 9b1df830..471e3f25 100644
+--- a/qemu/tcg/tci/tcg-target.inc.c
++++ b/qemu/tcg/tci/tcg-target.inc.c
+@@ -886,8 +886,8 @@ static void tcg_target_init(TCGContext *s)
+     /* We use negative offsets from "sp" so that we can distinguish
+        stores that might pretend to be call arguments.  */
+     tcg_set_frame(s, TCG_REG_CALL_STACK,
+-                  -CPU_TEMP_BUF_NLONGS * sizeof(long),
+-                  CPU_TEMP_BUF_NLONGS * sizeof(long));
++                  -CPU_TEMP_BUF_NLONGS * sizeof(tcg_target_long),
++                  CPU_TEMP_BUF_NLONGS * sizeof(tcg_target_long));
+ }
+ 
+ /* Generate global QEMU prologue and epilogue code. */
