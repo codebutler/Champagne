@@ -92,7 +92,18 @@ UnicornCpu::Budget budget_mode() {
 
 }  // namespace
 
+#ifdef __EMSCRIPTEN__
+// The interpreter's WebAssembly tier (third_party/wasm-tier): block entries
+// before a block is compiled, 0 to leave it off.
+extern "C" void uc_tci_wasm_tier(unsigned threshold);
+#endif
+
 UnicornCpu::UnicornCpu() {
+#ifdef __EMSCRIPTEN__
+    // Opt-in while the tier is a prototype: CHAMPAGNE_WASM_TIER=N compiles a block at its Nth entry.
+    if (const std::string tier = host::getenv("CHAMPAGNE_WASM_TIER"); !tier.empty())
+        uc_tci_wasm_tier(unsigned(std::strtoul(tier.c_str(), nullptr, 10)));
+#endif
     check(uc_open(UC_ARCH_X86, UC_MODE_64, &uc_), "uc_open");
     check(uc_ctl_set_cpu_model(uc_, UC_CPU_X86_PENRYN), "cpu model");
     // Enable SSE as an OS would: CR0.MP on, CR0.EM off, CR4.OSFXSR and OSXMMEXCPT on.

@@ -1,0 +1,50 @@
+{"build":"main","test":"replay","tier":0,"load":8.47509765625,"cpu":0.844173,"wall":0.8451883339999999}
+{"build":"main","test":"loop","tier":0,"load":8.47509765625,"cpu":0.175332,"wall":0.199505834}
+{"build":"regs64","test":"replay","tier":0,"load":8.35693359375,"cpu":0.681338,"wall":0.681979375}
+{"build":"regs64","test":"loop","tier":0,"load":8.35693359375,"cpu":0.128457,"wall":0.125013292}
+{"build":"head","test":"replay","tier":0,"load":8.35693359375,"cpu":0.662053,"wall":0.6626258330000001}
+{"build":"head tier 2","test":"replay","tier":2,"compiled":68,"rejected":0,"entries":9228084,"load":8.35693359375,"cpu":0.372444,"wall":0.372376334}
+{"build":"head tier 64","test":"replay","tier":64,"compiled":53,"rejected":0,"entries":9224797,"load":8.35693359375,"cpu":0.370075,"wall":0.37026920800000007}
+{"build":"head","test":"loop","tier":0,"load":8.16796875,"cpu":0.134665,"wall":0.11715550000000001}
+{"build":"head tier 2","test":"loop","tier":2,"compiled":1,"rejected":0,"entries":1,"load":8.16796875,"cpu":0.025952,"wall":0.024957541000000003}
+{"build":"head tier 64","test":"loop","tier":64,"compiled":1,"rejected":0,"entries":1,"load":8.16796875,"cpu":0.021989,"wall":0.021078625000000004}
+{"build":"main","test":"replay","tier":0,"load":8.16796875,"cpu":0.848634,"wall":0.8567024580000001}
+{"build":"main","test":"loop","tier":0,"load":8.16796875,"cpu":0.168236,"wall":0.16549641699999998}
+{"build":"regs64","test":"replay","tier":0,"load":8.16796875,"cpu":0.675985,"wall":0.6768526669999999}
+{"build":"regs64","test":"loop","tier":0,"load":8.16796875,"cpu":0.12611,"wall":0.12263329199999998}
+{"build":"head","test":"replay","tier":0,"load":7.9140625,"cpu":0.677195,"wall":0.6997049160000002}
+{"build":"head tier 2","test":"replay","tier":2,"compiled":68,"rejected":0,"entries":9228084,"load":7.9140625,"cpu":0.377381,"wall":0.379773667}
+{"build":"head tier 64","test":"replay","tier":64,"compiled":53,"rejected":0,"entries":9224797,"load":7.9140625,"cpu":0.3772,"wall":0.378487792}
+{"build":"head","test":"loop","tier":0,"load":7.9140625,"cpu":0.1307,"wall":0.114152292}
+{"build":"head tier 2","test":"loop","tier":2,"compiled":1,"rejected":0,"entries":1,"load":7.9140625,"cpu":0.02118,"wall":0.020537791}
+{"build":"head tier 64","test":"loop","tier":64,"compiled":1,"rejected":0,"entries":1,"load":7.9140625,"cpu":0.02152,"wall":0.020744042}
+{"build":"main","test":"replay","tier":0,"load":7.9140625,"cpu":0.846195,"wall":0.8472751669999999}
+{"build":"main","test":"loop","tier":0,"load":7.7607421875,"cpu":0.168429,"wall":0.165431625}
+{"build":"regs64","test":"replay","tier":0,"load":7.7607421875,"cpu":0.678873,"wall":0.679240375}
+{"build":"regs64","test":"loop","tier":0,"load":7.7607421875,"cpu":0.127511,"wall":0.12383966699999999}
+{"build":"head","test":"replay","tier":0,"load":7.7607421875,"cpu":0.65933,"wall":0.6597903329999999}
+{"build":"head tier 2","test":"replay","tier":2,"compiled":68,"rejected":0,"entries":9228084,"load":7.7607421875,"cpu":0.374113,"wall":0.37376275000000003}
+{"build":"head tier 64","test":"replay","tier":64,"compiled":53,"rejected":0,"entries":9224797,"load":8.26025390625,"cpu":0.372295,"wall":0.37222425}
+{"build":"head","test":"loop","tier":0,"load":8.26025390625,"cpu":0.13384,"wall":0.116340291}
+{"build":"head tier 2","test":"loop","tier":2,"compiled":1,"rejected":0,"entries":1,"load":8.26025390625,"cpu":0.021134,"wall":0.020426792}
+{"build":"head tier 64","test":"loop","tier":64,"compiled":1,"rejected":0,"entries":1,"load":8.26025390625,"cpu":0.020426,"wall":0.019829874999999997}
+{"build":"main","test":"replay","tier":0,"load":8.26025390625,"cpu":0.843174,"wall":0.8437388330000001}
+{"build":"main","test":"loop","tier":0,"load":8.26025390625,"cpu":0.167862,"wall":0.165167167}
+{"build":"regs64","test":"replay","tier":0,"load":8.26025390625,"cpu":0.682409,"wall":0.6831082919999999}
+{"build":"regs64","test":"loop","tier":0,"load":8.26025390625,"cpu":0.127889,"wall":0.124410208}
+{"build":"head","test":"replay","tier":0,"load":7.9990234375,"cpu":0.660933,"wall":0.661607916}
+{"build":"head tier 2","test":"replay","tier":2,"compiled":68,"rejected":0,"entries":9228084,"load":7.9990234375,"cpu":0.372684,"wall":0.3724475420000001}
+{"build":"head tier 64","test":"replay","tier":64,"compiled":53,"rejected":0,"entries":9224797,"load":7.9990234375,"cpu":0.372166,"wall":0.371908542}
+{"build":"head","test":"loop","tier":0,"load":7.9990234375,"cpu":0.132707,"wall":0.11533829100000001}
+{"build":"head tier 2","test":"loop","tier":2,"compiled":1,"rejected":0,"entries":1,"load":7.9990234375,"cpu":0.021211,"wall":0.020555374999999997}
+{"build":"head tier 64","test":"loop","tier":64,"compiled":1,"rejected":0,"entries":1,"load":7.9990234375,"cpu":0.021165,"wall":0.020419541000000003}
+{"build":"main","test":"replay","tier":0,"load":7.9990234375,"cpu":0.844797,"wall":0.845398041}
+{"build":"main","test":"loop","tier":0,"load":7.7587890625,"cpu":0.167297,"wall":0.16421212500000001}
+{"build":"regs64","test":"replay","tier":0,"load":7.7587890625,"cpu":0.675837,"wall":0.6762673749999999}
+{"build":"regs64","test":"loop","tier":0,"load":7.7587890625,"cpu":0.128826,"wall":0.125266417}
+{"build":"head","test":"replay","tier":0,"load":7.7587890625,"cpu":0.65888,"wall":0.6597095839999999}
+{"build":"head tier 2","test":"replay","tier":2,"compiled":68,"rejected":0,"entries":9228084,"load":7.7587890625,"cpu":0.372466,"wall":0.37237145900000007}
+{"build":"head tier 64","test":"replay","tier":64,"compiled":53,"rejected":0,"entries":9224797,"load":7.45751953125,"cpu":0.37546,"wall":0.37551166699999994}
+{"build":"head","test":"loop","tier":0,"load":7.45751953125,"cpu":0.132674,"wall":0.115208875}
+{"build":"head tier 2","test":"loop","tier":2,"compiled":1,"rejected":0,"entries":1,"load":7.45751953125,"cpu":0.021424,"wall":0.020664375}
+{"build":"head tier 64","test":"loop","tier":64,"compiled":1,"rejected":0,"entries":1,"load":7.45751953125,"cpu":0.021539,"wall":0.020642125}

@@ -68,6 +68,12 @@ mounted at `/overlay`; `CHAMPAGNE_OUTPUT` is mounted at `/out`. Other
 bounds guest runs per block (`CHAMPAGNE_BUDGET=block`) and uses the
 progress clock (`CHAMPAGNE_CLOCK=progress`).
 
+The interpreter uses 64-bit TCG registers. A first WebAssembly tier above
+it is off by default: `CHAMPAGNE_WASM_TIER=N` compiles a block to wasm at
+its Nth entry ([wasm-emitter.md](wasm-emitter.md)). `CHAMPAGNE_TESTS=ON
+tools/build-node-wasm.sh build-wasm` also builds the unit tests; run them
+with `node build-wasm/tests/champagne_unit_tests.js [filter]`.
+
 A first launch spends most of its time building the font and
 LaunchServices caches. `tools/make-warm-overlay.sh` builds them once with a
 native run, and each later run, native or wasm, starts from a copy:

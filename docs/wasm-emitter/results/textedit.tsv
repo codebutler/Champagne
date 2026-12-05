@@ -1,0 +1,21 @@
+cohort	build	cpu_at_document_s	process_cpu_s	wall_s	load_start	valid
+1: main vs 64-bit registers (1d9489a)	main	54.91	55.12	65.2	24.0	True
+1: main vs 64-bit registers (1d9489a)	64-bit registers	46.45	46.64	64.5	19.7	True
+1: main vs 64-bit registers (1d9489a)	main	53.69	53.87	61.8	28.0	True
+1: main vs 64-bit registers (1d9489a)	64-bit registers	44.70	44.89	48.0	28.7	True
+1: main vs 64-bit registers (1d9489a)	main	51.72	51.91	52.2	23.4	True
+1: main vs 64-bit registers (1d9489a)	64-bit registers	45.36	45.53	52.9	15.5	True
+1: main vs 64-bit registers (1d9489a)	native	4.75	4.84	5.4	15.6	True
+1: main vs 64-bit registers (1d9489a)	native	5.01	5.10	5.4	15.7	True
+2: main vs branch head, tier off	main	51.03	51.20	55.2	11.9	True
+2: main vs branch head, tier off	head	42.10	42.28	43.2	10.7	True
+2: main vs branch head, tier off	main	50.21	50.36	50.3	8.9	True
+2: main vs branch head, tier off	head	42.05	42.23	42.3	7.2	True
+2: main vs branch head, tier off	main	51.46	51.63	52.5	6.6	True
+2: main vs branch head, tier off	head	41.68	41.88	41.8	8.2	True
+3: branch head, tier off vs on	head, tier off	41.01	41.20	40.6	3.9	True
+3: branch head, tier off vs on	head, tier 64	42.20	42.38	42.0	4.4	True
+3: branch head, tier off vs on	head, tier off	41.00	41.17	40.7	5.5	True
+3: branch head, tier off vs on	head, tier 64	42.83	43.03	43.2	5.3	True
+3: branch head, tier off vs on	head, tier off	41.91	42.10	42.0	6.3	True
+3: branch head, tier off vs on	head, tier 64	43.49	43.67	43.4	6.0	True

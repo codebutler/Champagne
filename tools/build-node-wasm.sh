@@ -18,7 +18,8 @@
 #     signature that rebuilds the helper's arguments from 32-bit pairs
 #     (helper-gen.h / helper-tcg.h, then symbols.sh);
 #   * Champagne's own changes to that port (third_party/patches/wasm/): its
-#     fixes and 64-bit TCG registers (docs/wasm-emitter.md);
+#     fixes, 64-bit TCG registers, and the hooks of the WebAssembly tier,
+#     whose source is third_party/wasm-tier/ (docs/wasm-emitter.md);
 #   * Champagne's Unicorn patches (third_party/patches/unicorn/), applied by
 #     CMake at configure time as for the native build.
 #
@@ -40,7 +41,8 @@ fi
 # Materialize the patched tree in a fresh directory named after the patches
 # (CMake adds the Unicorn ones), so a changed patch gives a new tree and a
 # failed run leaves nothing half patched behind for CMake.
-digest=$(cat "$src"/third_party/patches/wasm/*.patch "$src"/third_party/patches/unicorn/*.patch |
+digest=$(cat "$src"/third_party/patches/wasm/*.patch "$src"/third_party/wasm-tier/* \
+  "$src"/third_party/patches/unicorn/*.patch |
   shasum | cut -d' ' -f1)
 uc=$out/unicorn-tci-$digest
 if [ ! -d "$uc" ]; then
@@ -50,6 +52,7 @@ if [ ! -d "$uc" ]; then
   git -C "$stage" checkout -q --detach "$unicorn_commit"
   cp -R "$port/externals/qemu-5.0.1/tcg/." "$stage/qemu/tcg/"
   cp "$port/src/qemu/helper-adapter.h" "$stage/qemu/include/exec/"
+  cp "$src"/third_party/wasm-tier/*.inc.c "$stage/qemu/tcg/"
   for patch in "$port/src/patches/unicorn-tci.patch" "$port/src/patches/unicorn-adapters.patch" \
                "$src"/third_party/patches/wasm/*.patch; do
     git -C "$stage" apply "$patch"

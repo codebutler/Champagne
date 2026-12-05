@@ -1,0 +1,114 @@
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 98df1447..8cf1a64b 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -1268,11 +1268,19 @@ static void tb_clean_internal(void **p, int x)
+     }
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void tci_wasm_reset(void);      /* tcg/tci-wasm.inc.c */
++#endif
++
+ void tb_cleanup(struct uc_struct *uc)
+ {
+     int i, x;
+     void **p;
+ 
++#ifdef __EMSCRIPTEN__
++    tci_wasm_reset();
++#endif
++
+     if (uc) {
+         if (uc->l1_map) {
+             x = uc->v_l2_levels;
+@@ -1375,6 +1383,9 @@ static void do_tb_flush(CPUState *cpu, run_on_cpu_data tb_flush_count)
+     page_flush_tb(cpu->uc);
+ 
+     tcg_region_reset_all(cpu->uc->tcg_ctx);
++#ifdef __EMSCRIPTEN__
++    tci_wasm_reset();           /* compiled code is keyed by bytecode address */
++#endif
+     /* XXX: flush processor icache at this point if cache flush is
+        expensive */
+     cpu->uc->tcg_ctx->tb_ctx.tb_flush_count = cpu->uc->tcg_ctx->tb_ctx.tb_flush_count + 1;
+diff --git a/qemu/tcg/tci.c b/qemu/tcg/tci.c
+index cbadc486..d4858a0e 100644
+--- a/qemu/tcg/tci.c
++++ b/qemu/tcg/tci.c
+@@ -478,8 +478,22 @@ static bool tci_compare64(uint64_t u0, uint64_t u1, TCGCond condition)
+ uintptr_t tci_tb_ptr;
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++/* The WebAssembly tier: hot blocks compiled from this bytecode. */
++#include "tci-wasm.inc.c"
++#endif
++
+ /* Interpret pseudo code in tb. */
++#ifdef __EMSCRIPTEN__
++/*
++ * Built twice: `tier` false is the interpreter as it always was, `tier` true
++ * also looks for compiled code wherever a block starts.
++ */
++static inline __attribute__((always_inline))
++uintptr_t tci_exec(CPUArchState *env, uint8_t *tb_ptr, const bool tier)
++#else
+ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, uint8_t *tb_ptr)
++#endif
+ {
+     tcg_target_ulong regs[TCG_TARGET_NB_REGS];
+     tcg_target_long tcg_temps[CPU_TEMP_BUF_NLONGS];
+@@ -490,6 +504,21 @@ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, uint8_t *tb_ptr)
+     regs[TCG_REG_CALL_STACK] = sp_value;
+     tci_assert(tb_ptr);
+ 
++#ifdef __EMSCRIPTEN__
++enter_tb:
++    /* tb_ptr is the start of a block: run its compiled code if it has any. */
++    if (tier) {
++        uint64_t result;
++        if (tci_wasm_enter(env, tb_ptr, sp_value, &result)) {
++            if (!(result >> 32)) {
++                return (uintptr_t)result;       /* exit_tb */
++            }
++            tb_ptr = (uint8_t *)(uintptr_t)result; /* chained to another block */
++            goto enter_tb;
++        }
++    }
++#endif
++
+     for (;;) {
+         TCGOpcode opc = tb_ptr[0];
+ #if defined(CONFIG_DEBUG_TCG) && !defined(NDEBUG)
+@@ -1123,6 +1152,11 @@ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, uint8_t *tb_ptr)
+             tb_ptr += sizeof(int32_t);
+             tci_assert(tb_ptr == old_code_ptr + op_size);
+             tb_ptr += (int32_t)t0;
++#ifdef __EMSCRIPTEN__
++            if (tier && t0 != 0) {
++                goto enter_tb;                  /* chained: another block starts here */
++            }
++#endif
+             continue;
+         case INDEX_op_qemu_ld_i32:
+             t0 = *tb_ptr++;
+@@ -1277,3 +1311,18 @@ uintptr_t tcg_qemu_tb_exec(CPUArchState *env, uint8_t *tb_ptr)
+ exit:
+     return ret;
+ }
++
++#ifdef __EMSCRIPTEN__
++static __attribute__((noinline)) uintptr_t tci_exec_tiered(CPUArchState *env, uint8_t *tb_ptr)
++{
++    return tci_exec(env, tb_ptr, true);
++}
++
++uintptr_t tcg_qemu_tb_exec(CPUArchState *env, uint8_t *tb_ptr)
++{
++    if (unlikely(tci_wasm_threshold)) {
++        return tci_exec_tiered(env, tb_ptr);
++    }
++    return tci_exec(env, tb_ptr, false);
++}
++#endif
