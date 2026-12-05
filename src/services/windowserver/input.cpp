@@ -2,6 +2,7 @@
 // and the scripted input used by tests (CHAMPAGNE_INPUT).
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 
@@ -171,9 +172,26 @@ void WindowServer::key_input(int keycode, uint32_t ch, bool down, uint32_t flags
 }
 
 void WindowServer::key(int keycode, uint32_t ch, bool shift) {
-    uint32_t flags = 0x100 | (shift ? 0x20000 : 0);
+    key_with_flags(keycode, ch, 0x100 | (shift ? 0x20000 : 0));
+}
+
+void WindowServer::key_with_flags(int keycode, uint32_t ch, uint32_t flags) {
     key_input(keycode, ch, true, flags);
     key_input(keycode, ch, false, flags);
+}
+
+// "cmd,shift" or "cmd+shift": CGEventFlags.
+static uint32_t modifier_flags(const std::string& names, char sep) {
+    uint32_t flags = 0;
+    std::stringstream ss(names);
+    std::string n;
+    while (std::getline(ss, n, sep)) {
+        if (n == "shift") flags |= 0x20000;
+        else if (n == "ctrl") flags |= 0x40000;
+        else if (n == "opt") flags |= 0x80000;
+        else if (n == "cmd") flags |= 0x100000;
+    }
+    return flags;
 }
 
 void WindowServer::click(double gx, double gy, int clicks) {
@@ -185,12 +203,24 @@ void WindowServer::click(double gx, double gy, int clicks) {
 // Coordinates are local to the largest window (global with gclick/gdrag).
 // Starts 2 s after a document-sized window has drawn, or 6 s after any
 // window has (apps such as Preview open with only the menu bar).
+//
+// Also: "key N,cmd,shift" (modifiers: cmd, shift, opt, ctrl); "chord cmd+a"
+// (a character with modifiers); "pace MS" (later "type" steps send one
+// character every MS milliseconds instead of all at once).
+// With CHAMPAGNE_BENCH set, "[bench] input start|end WALL CPU IDLE" mark the
+// script's first step and the end of its last, and "mark NAME" prints
+// "[bench] mark NAME WALL CPU IDLE": host ns; CPU is the kernel thread's,
+// IDLE the part of it spent with no guest thread runnable.
 void WindowServer::start_input_script(const std::string& script) {
     struct State {
         std::vector<std::string> steps;
         size_t i = 0;
         uint64_t next = 0;
         uint64_t first_window = 0;
+        std::string typing;             // characters still to type at `pace`
+        size_t typed = 0;
+        uint64_t pace = 0;
+        bool started = false, ended = false;
     };
     auto st = std::make_shared<State>();
     std::stringstream ss(script);
@@ -201,8 +231,22 @@ void WindowServer::start_input_script(const std::string& script) {
     }
     k_.add_poller([this, st]() -> bool {
         uint64_t now = host::monotonic_ns();
-        bool pending = st->i < st->steps.size() || now < st->next;
-        if (st->i >= st->steps.size()) return pending;
+        bool typing = st->typed < st->typing.size();
+        bool pending = st->i < st->steps.size() || typing || now < st->next;
+        if (bench_ && st->started && !pending && !st->ended) {
+            st->ended = true;
+            std::fprintf(stderr, "[bench] input end %llu %llu %llu\n", (unsigned long long)now,
+                         (unsigned long long)host::thread_cpu_ns(), (unsigned long long)k_.idle_cpu_ns());
+        }
+        if (typing && now >= st->next) {
+            char c = st->typing[st->typed++];
+            int code;
+            bool shift;
+            if (us_keycode(c, &code, &shift)) key(code, uint32_t(uint8_t(c)), shift);
+            st->next = now + (st->typed < st->typing.size() ? st->pace : 300'000'000);
+            return true;
+        }
+        if (typing || st->i >= st->steps.size()) return pending;
         Window* doc = nullptr;
         bool any = false;
         for (auto& [id, w] : windows_) {
@@ -219,6 +263,11 @@ void WindowServer::start_input_script(const std::string& script) {
             else return pending;
         }
         if (now < st->next) return pending;
+        if (bench_ && !st->started) {
+            st->started = true;
+            std::fprintf(stderr, "[bench] input start %llu %llu %llu\n", (unsigned long long)now,
+                         (unsigned long long)host::thread_cpu_ns(), (unsigned long long)k_.idle_cpu_ns());
+        }
         std::string step = st->steps[st->i++];
         size_t sp = step.find(' ');
         std::string cmd = step.substr(0, sp), arg = sp == std::string::npos ? "" : step.substr(sp + 1);
@@ -248,11 +297,34 @@ void WindowServer::start_input_script(const std::string& script) {
                     text += arg[i];
                 }
             }
+            if (st->pace) {
+                st->typing = text;
+                st->typed = 0;
+                st->next = now;
+                return true;
+            }
             for (char c : text) {
                 int code;
                 bool shift;
                 if (us_keycode(c, &code, &shift)) key(code, uint32_t(uint8_t(c)), shift);
             }
+            st->next = now + 300'000'000;
+        } else if (cmd == "mark") {
+            if (bench_)
+                std::fprintf(stderr, "[bench] mark %s %llu %llu %llu\n", arg.c_str(), (unsigned long long)now,
+                             (unsigned long long)host::thread_cpu_ns(), (unsigned long long)k_.idle_cpu_ns());
+        } else if (cmd == "pace") {
+            st->pace = uint64_t(std::atof(arg.c_str()) * 1e6);
+        } else if (cmd == "chord") {
+            // chord cmd+shift+z: the last character, with the modifiers before it
+            uint32_t flags = 0x100;
+            size_t plus = arg.rfind('+');
+            std::string mods = plus == std::string::npos ? "" : arg.substr(0, plus);
+            char c = arg.empty() ? 0 : arg.back();
+            flags |= modifier_flags(mods, '+');
+            int code;
+            bool shift;
+            if (c && us_keycode(c, &code, &shift)) key_with_flags(code, uint32_t(uint8_t(c)), flags | (shift ? 0x20000u : 0));
             st->next = now + 300'000'000;
         } else if ((cmd == "drag" || cmd == "gdrag") && nums.size() >= 4) {
             mouse_input(1, ox + nums[0], oy + nums[1]);
@@ -268,7 +340,10 @@ void WindowServer::start_input_script(const std::string& script) {
             move(ox + nums[0], oy + nums[1]);
             st->next = now + 300'000'000;
         } else if (cmd == "key") {
-            key(std::atoi(arg.c_str()), 0, false);
+            size_t comma = arg.find(',');
+            uint32_t flags = 0x100;
+            if (comma != std::string::npos) flags |= modifier_flags(arg.substr(comma + 1), ',');
+            key_with_flags(std::atoi(arg.c_str()), 0, flags);
             st->next = now + 300'000'000;
         } else if (cmd == "wait") {
             st->next = now + uint64_t(std::atof(arg.c_str()) * 1e9);

@@ -157,6 +157,7 @@ int main(int argc, char** argv) {
     // hardware speed and its time must track the user's: live input, caret
     // blinks, animations, timeouts against real servers.
     cfg.pin_libraries = host::getenv("CHAMPAGNE_PIN") != "off";
+    cfg.account_idle = !host::getenv("CHAMPAGNE_BENCH").empty();
     std::string clock = host::getenv("CHAMPAGNE_CLOCK");
 #ifdef __EMSCRIPTEN__
     cfg.progress_clock = clock != "wall";

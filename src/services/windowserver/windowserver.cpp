@@ -196,7 +196,8 @@ void Shmem::put(size_t off, const void* d, size_t n) { std::memcpy(data() + off,
 // ---- the server ----------------------------------------------------------------------
 
 WindowServer::WindowServer(kernel::Kernel& k, int width, int height)
-    : Service(k, "windowserver"), display_w_(width), display_h_(height), started_(host::monotonic_ns()) {
+    : Service(k, "windowserver"), display_w_(width), display_h_(height), started_(host::monotonic_ns()),
+      bench_(!host::getenv("CHAMPAGNE_BENCH").empty()) {
     death_watch_ = std::make_shared<kernel::mach::Port>("ws-session");
     setup_displays();
     // Like the real server, updates disabled for over a second come back on
@@ -366,6 +367,12 @@ void WindowServer::post_event(Conn& c, const std::vector<uint8_t>& payload) {
     Writer w;
     w.u32(0).u32(uint32_t(payload.size())).bytes(payload);
     c.stream.insert(c.stream.end(), w.buf.begin(), w.buf.end());
+    if (bench_) {
+        // Events a user waits to see answered: key down, mouse down and
+        // drag, scroll wheel.
+        uint32_t type = load_be32(payload.data() + 8);
+        if (type == 1 || type == 6 || type == 10 || type == 22) c.unanswered.push_back(host::monotonic_ns());
+    }
     c.shmem->le32(0, {uint32_t(c.stream.size())});
     if (c.event_port && !c.event_port->dead) {
         KMsg ping;
@@ -551,6 +558,13 @@ void WindowServer::scroll_region(Window& w, const std::vector<int32_t>& region, 
 void WindowServer::flush(Window* w) {
     if (!w) return;
     w->flushes++;
+    if (bench_ && w->conn && !w->conn->unanswered.empty()) {
+        // The first flush by the client after an event is when the user sees
+        // its answer (or the next caret blink, if the event changed nothing).
+        uint64_t now = host::monotonic_ns();
+        for (uint64_t t : w->conn->unanswered) std::fprintf(stderr, "[bench] latency %.3f\n", double(now - t) / 1e6);
+        w->conn->unanswered.clear();
+    }
     if (!first_document_ && w->ordered && std::min(w->width(), w->height()) > 100) {
         first_document_ = true;
 #ifdef CHAMPAGNE_ATTRIBUTION

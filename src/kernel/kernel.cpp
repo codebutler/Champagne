@@ -358,6 +358,7 @@ int Kernel::run() {
     start_ns_ = now();
     const uint64_t watchdog_start = host::monotonic_ns();   // the watchdog is a host limit
     uint64_t last_poll = 0;
+    uint64_t idle_from = 0;                         // Config::account_idle: CPU when idling began
     std::deque<std::pair<uint64_t, uint64_t>> busy;    // (end, duration) of recent slices
     const uint64_t idle_window = uint64_t(cfg_.idle_exit_s * 1e9);
     const uint64_t watchdog = uint64_t(cfg_.watchdog_s * 1e9);
@@ -398,6 +399,7 @@ int Kernel::run() {
 
         Thread* th = sched_.pick(current_);
         if (!th) {
+            if (cfg_.account_idle && !idle_from) idle_from = host::thread_cpu_ns();
             // Idle: sleep until the next deadline, callout or host event.
             uint64_t wake = next_deadline;
             for (auto& [id, c] : callouts_)
@@ -406,6 +408,10 @@ int Kernel::run() {
             if (wake) timeout = std::min<int64_t>(timeout, int64_t(wake) - int64_t(now()));
             idle_wait(std::max<int64_t>(timeout, 0));
             continue;
+        }
+        if (idle_from) {
+            idle_cpu_ns_ += host::thread_cpu_ns() - idle_from;
+            idle_from = 0;
         }
         uint64_t t0 = now();
         run_thread(th);

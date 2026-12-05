@@ -51,6 +51,9 @@ struct Config {
     // Place dylibs and bundles at fixed addresses (vm/library_placement.h)
     // instead of first-fit.
     bool pin_libraries = true;
+    // Count the kernel thread's CPU time spent with no guest thread runnable
+    // (idle_cpu_ns; tools/bench). Under WebAssembly that loop spins.
+    bool account_idle = false;
 };
 
 struct SpawnOptions {
@@ -109,6 +112,9 @@ public:
 
     // ---- time -----------------------------------------------------------------
     uint64_t now() const;               // guest monotonic ns (Config::progress_clock)
+    // With Config::account_idle: kernel-thread CPU spent while no guest
+    // thread could run (from the first idle pass to the next thread run).
+    uint64_t idle_cpu_ns() const { return idle_cpu_ns_; }
     uint64_t boot_time_sec() const { return boot_sec_; }
     // Runs `fn` at `deadline` (monotonic ns). Returns an id for cancel().
     uint64_t callout(uint64_t deadline, std::function<void()> fn);
@@ -218,6 +224,7 @@ private:
     uint64_t clock_base_ = 0;                       // guest time at the anchor
     uint64_t clock_cpu0_ = 0;                       // kernel thread CPU at the anchor
     uint64_t clock_idle_ = 0;                       // off-CPU time while no guest thread could run
+    uint64_t idle_cpu_ns_ = 0;                      // Config::account_idle
     mutable std::atomic<uint64_t> clock_last_{0};   // the latest guest time handed out
     std::atomic<Task*> running_{nullptr};
     bool stop_breaker_ = false;
