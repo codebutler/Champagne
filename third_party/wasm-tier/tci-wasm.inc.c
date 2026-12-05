@@ -23,9 +23,7 @@
  * unchaining need no invalidation. A jump back to the block's own start is
  * a wasm loop; a jump to another block that has a function is a tail call
  * of it (TW_OPT_CHAIN), found through that block's TranslationBlock, which
- * sits at a fixed distance before its bytecode. When the slot holds, as it
- * did at translation, a block of the same module, the tail call is direct
- * (TW_OPT_DIRECT).
+ * sits at a fixed distance before its bytecode.
  *
  * Helpers are called through the main module's table with the adapters'
  * uniform signature. Before such a call the code stores the op's bytecode
@@ -51,18 +49,22 @@
 /* The adapters of the two helpers that generated code tests inline. */
 GEN_ADAPTER_DECLARE(check_exit_request)
 GEN_ADAPTER_DECLARE(uc_tracecode)
+GEN_ADAPTER_DECLARE(uc_traceopcode)
 #define TW_ADAPTER(name) ((uintptr_t)glue(adapter_helper_, name))
 
 #define TW_OPT_CHAIN  1
 #define TW_OPT_CHECKS 2
 #define TW_OPT_TLB    4
-#define TW_OPT_DIRECT 8         /* a jump to a block of the same module is a direct tail call */
+#define TW_OPT_SHARE  8         /* blocks of the same guest code share one function */
+#define TW_OPT_VERIFY 16        /* translate again at each reuse and compare: a check of the key */
 
 unsigned tci_wasm_threshold;            /* block entries before queueing; 0 = off */
-unsigned tci_wasm_options = TW_OPT_CHAIN | TW_OPT_CHECKS | TW_OPT_TLB | TW_OPT_DIRECT;
+unsigned tci_wasm_options = TW_OPT_CHAIN | TW_OPT_CHECKS | TW_OPT_TLB | TW_OPT_SHARE;
 static unsigned tw_compiled, tw_rejected, tw_modules, tw_bytes_total;
 static uint64_t tw_entries, tw_interp_cold, tw_interp_queued, tw_interp_never;
 static double tw_emit_ms, tw_install_ms;
+static unsigned tw_shared_n, tw_share_hits, tw_share_probes;   /* the shared-function table, below */
+static unsigned tw_verified, tw_verify_differ;
 static unsigned tw_reject_op[256];      /* blocks rejected, by the op that could not be translated */
 static TCGOpDef *tw_names;
 
@@ -88,18 +90,21 @@ void uc_tci_wasm_options(unsigned options)
     tci_wasm_options = options;
 }
 
-/* 0 functions compiled, 1 blocks rejected, 2 entries from the dispatcher,
+/* 0 blocks given a function (compiled or shared), 1 blocks rejected, 2 entries from the dispatcher,
  * 3 modules, 4 module bytes, 5 microseconds translating, 6 instantiating. */
 unsigned uc_tci_wasm_stat(int which)
 {
     switch (which) {
-    case 0: return tw_compiled;
+    case 0: return tw_compiled + tw_share_hits;         /* blocks given a function */
     case 1: return tw_rejected;
     case 2: return (unsigned)tw_entries;
     case 3: return tw_modules;
     case 4: return tw_bytes_total;
     case 5: return (unsigned)(tw_emit_ms * 1000);
-    default: return (unsigned)(tw_install_ms * 1000);
+    case 6: return (unsigned)(tw_install_ms * 1000);
+    case 7: return tw_share_hits;                       /* of those, blocks that reused one */
+    case 8: return tw_verified;
+    default: return tw_verify_differ;
     }
 }
 
@@ -111,6 +116,11 @@ void uc_tci_wasm_report(void)
             "%llu entries from the dispatcher, translate %.1f ms, instantiate %.1f ms\n",
             tci_wasm_threshold, tci_wasm_options, tw_compiled, tw_modules, tw_bytes_total, tw_rejected,
             (unsigned long long)tw_entries, tw_emit_ms, tw_install_ms);
+    fprintf(stderr, "TIER sharing: %u functions known, %u blocks reused one (%u probes)\n", tw_shared_n,
+            tw_share_hits, tw_share_probes);
+    if (tci_wasm_options & TW_OPT_VERIFY) {
+        fprintf(stderr, "TIER verify: %u reuses translated again, %u differ\n", tw_verified, tw_verify_differ);
+    }
     fprintf(stderr, "TIER interpreted entries: %llu below the threshold, %llu queued, %llu untranslatable\n",
             (unsigned long long)tw_interp_cold, (unsigned long long)tw_interp_queued,
             (unsigned long long)tw_interp_never);
@@ -125,42 +135,13 @@ void uc_tci_wasm_report(void)
 /*
  * Block budgets: an engine whose only block hook subtracts the block's
  * instruction count from *left and stops the run when it is used up
- * registers the counter, and generated code does the subtraction itself.
- * The hook stays the slow path (*left <= 0).
+ * registers the counter, and generated code does the subtraction itself,
+ * finding the counter through env. The hook stays the slow path (*left <= 0,
+ * or no counter). NULL unregisters.
  */
-#define TW_BUDGETS 32
-static struct {
-    void *uc;
-    int64_t *left;
-} tw_budgets[TW_BUDGETS];
-
 void uc_tci_wasm_block_budget(void *uc, int64_t *left)
 {
-    int i, free = -1;
-    for (i = 0; i < TW_BUDGETS; i++) {
-        if (tw_budgets[i].uc == uc) {
-            free = i;
-            break;
-        }
-        if (!tw_budgets[i].uc && free < 0) {
-            free = i;
-        }
-    }
-    if (free >= 0) {
-        tw_budgets[free].uc = left ? uc : NULL;
-        tw_budgets[free].left = left;
-    }
-}
-
-static int64_t *tw_budget_of(void *uc)
-{
-    int i;
-    for (i = 0; i < TW_BUDGETS; i++) {
-        if (tw_budgets[i].uc == uc) {
-            return tw_budgets[i].left;
-        }
-    }
-    return NULL;
+    ((struct uc_struct *)uc)->cpu->wasm_budget = left;
 }
 
 /*
@@ -197,12 +178,14 @@ static uintptr_t tw_hdr;
 /* env-relative offsets of what generated code reads directly. */
 #define TW_ICOUNT_OFS ((int)offsetof(ArchCPU, neg.icount_decr.u32) - (int)offsetof(ArchCPU, env))
 #define TW_TLB_OFS(idx) ((int)offsetof(ArchCPU, neg.tlb.f[idx]) - (int)offsetof(ArchCPU, env))
+#define TW_UC_OFS ((int)offsetof(ArchCPU, parent_obj.uc) - (int)offsetof(ArchCPU, env))
+#define TW_BUDGET_OFS ((int)offsetof(ArchCPU, parent_obj.wasm_budget) - (int)offsetof(ArchCPU, env))
 
 /* ---- wasm encoding ---- */
 
 enum {
     W_unreachable = 0x00, W_block = 0x02, W_loop = 0x03, W_if = 0x04, W_end = 0x0b, W_br = 0x0c,
-    W_br_if = 0x0d, W_return = 0x0f, W_call_indirect = 0x11, W_return_call = 0x12, W_return_call_indirect = 0x13, W_else = 0x05,
+    W_br_if = 0x0d, W_return = 0x0f, W_call_indirect = 0x11, W_return_call_indirect = 0x13, W_else = 0x05,
     W_local_get = 0x20, W_local_set = 0x21, W_local_tee = 0x22,
     W_i32_load = 0x28, W_i64_load = 0x29, W_i64_load8_u = 0x31, W_i64_load16_u = 0x33,
     W_i64_load32_s = 0x34, W_i64_load32_u = 0x35, W_i32_store = 0x36, W_i64_store = 0x37,
@@ -235,6 +218,7 @@ enum { TY_F, TY_HELPER, TY_LD, TY_ST32, TY_ST64 };
 #define L_T32 20
 #define L_T32B 21
 
+#define TW_MAX_DEAD 8
 typedef struct {
     uint8_t *buf;
     size_t pos, cap;
@@ -242,12 +226,16 @@ typedef struct {
     /* The block being translated, and its engine. */
     uint8_t *start;
     struct uc_struct *uc;
-    /* The blocks of the module being built, in function order (for direct calls). */
-    uint8_t *member[64];
-    unsigned nmembers;
+    /* Calls a helper with a host pointer that generated code cannot find
+     * through env: the function is this engine's alone. */
+    bool private;
     /* Registers holding a known constant at this point (set by movi). */
     uint32_t known;
     uint64_t kval[TCG_TARGET_NB_REGS];
+    /* movi ops that load the engine pointer for a helper call: not emitted,
+     * the call gets the pointer from env (tw_call_special). */
+    uint8_t *dead[TW_MAX_DEAD];
+    unsigned ndead;
 } Tw;
 
 static void tw8(Tw *w, uint8_t b)
@@ -658,58 +646,114 @@ static void tw_call_helper(Tw *w, uintptr_t fn, uint8_t *op_start)
     tw_set(w, L_REG(TCG_REG_R0));
 }
 
-/* The two helpers every block calls at its head, tested inline; the call is the slow path. */
-static bool tw_call_inline(Tw *w, uintptr_t fn, uint8_t *op_start)
+/* Set a register to this engine's uc, read through env: the bytecode's constant is one engine's. */
+static void tw_uc(Tw *w, unsigned r)
+{
+    tw_get(w, L_ENV);
+    tw_k32(w, TW_UC_OFS);
+    tw8(w, W_i32_add);
+    tw_mem(w, W_i32_load, 2);
+    tw8(w, W_i64_extend_i32_u);
+    tw_set(w, L_REG(r));
+}
+
+/*
+ * Calls of the helpers that take the engine (uc) get it from env, so the
+ * function serves any engine. The two that every block makes at its head
+ * are also tested inline, with the call as the slow path.
+ */
+static bool tw_call_special(Tw *w, uintptr_t fn, uint8_t *op_start)
 {
     bool k0 = w->known & (1u << TCG_REG_R0), k1 = w->known & (1u << TCG_REG_R1);
-    bool k2 = w->known & (1u << TCG_REG_R2);
+    bool inl = tci_wasm_options & TW_OPT_CHECKS;
 
-    if (fn == TW_ADAPTER(check_exit_request) && k1 && (uint32_t)w->kval[TCG_REG_R1] == 0) {
-        /* cpu_loop_exit_requested(): (int32_t)icount_decr.u32 < 0 */
-        tw_get(w, L_ENV);
-        tw_k32(w, TW_ICOUNT_OFS);
-        tw8(w, W_i32_add);
-        tw_mem(w, W_i32_load, 2);
-        tw_k32(w, 0);
-        tw8(w, W_i32_lt_s);
-        tw8(w, W_if);
-        tw8(w, W_void);
-        tw_call_helper(w, fn, op_start);
-        tw8(w, W_end);
+    if (fn == TW_ADAPTER(check_exit_request)) {
+        if (inl && k1 && (uint32_t)w->kval[TCG_REG_R1] == 0) {
+            /* cpu_loop_exit_requested(): (int32_t)icount_decr.u32 < 0 */
+            tw_get(w, L_ENV);
+            tw_k32(w, TW_ICOUNT_OFS);
+            tw8(w, W_i32_add);
+            tw_mem(w, W_i32_load, 2);
+            tw_k32(w, 0);
+            tw8(w, W_i32_lt_s);
+            tw8(w, W_if);
+            tw8(w, W_void);
+            tw_uc(w, TCG_REG_R0);
+            tw_call_helper(w, fn, op_start);
+            tw8(w, W_end);
+        } else {
+            tw_uc(w, TCG_REG_R0);
+            tw_call_helper(w, fn, op_start);
+        }
         return true;
     }
-    if (fn == TW_ADAPTER(uc_tracecode) && k0 && k1 && k2 &&
-        (uint32_t)w->kval[TCG_REG_R1] == UC_HOOK_BLOCK_IDX &&
-        (uintptr_t)w->kval[TCG_REG_R2] == (uintptr_t)w->uc && w->uc->hooks_count[UC_HOOK_BLOCK_IDX] == 1) {
-        int64_t *left = tw_budget_of(w->uc);
-        if (!left) {
-            return false;
+    if (fn == TW_ADAPTER(uc_tracecode)) {
+        if (inl && k0 && k1 && (uint32_t)w->kval[TCG_REG_R1] == UC_HOOK_BLOCK_IDX &&
+            w->uc->hooks_count[UC_HOOK_BLOCK_IDX] == 1 && w->uc->cpu->wasm_budget) {
+            /* left = cpu->wasm_budget; if (!left || *left <= 0) hook(); else *left -= instructions; */
+            tw_get(w, L_ENV);
+            tw_k32(w, TW_BUDGET_OFS);
+            tw8(w, W_i32_add);
+            tw_mem(w, W_i32_load, 2);
+            tw_tee(w, L_T32);
+            tw8(w, W_if);
+            tw8(w, W_i64);
+            tw_get(w, L_T32);
+            tw_mem(w, W_i64_load, 3);
+            tw8(w, W_else);
+            tw_k64(w, 0);
+            tw8(w, W_end);
+            tw_tee(w, L_T64);
+            tw_k64(w, 0);
+            tw8(w, W_i64_le_s);
+            tw8(w, W_if);
+            tw8(w, W_void);
+            tw_uc(w, TCG_REG_R2);
+            tw_call_helper(w, fn, op_start);
+            tw8(w, W_else);
+            tw_get(w, L_T32);
+            tw_get(w, L_T64);
+            tw_k64(w, (uint32_t)w->kval[TCG_REG_R0]);
+            tw8(w, W_i64_sub);
+            tw_mem(w, W_i64_store, 3);
+            tw8(w, W_end);
+        } else {
+            tw_uc(w, TCG_REG_R2);
+            tw_call_helper(w, fn, op_start);
         }
-        /* if (*left <= 0) hook(); else *left -= instructions; */
-        tw_k32(w, (uintptr_t)left);
-        tw_mem(w, W_i64_load, 3);
-        tw_tee(w, L_T64);
-        tw_k64(w, 0);
-        tw8(w, W_i64_le_s);
-        tw8(w, W_if);
-        tw8(w, W_void);
-        tw_call_helper(w, fn, op_start);
-        tw8(w, W_else);
-        tw_k32(w, (uintptr_t)left);
-        tw_get(w, L_T64);
-        tw_k64(w, (uint32_t)w->kval[TCG_REG_R0]);
-        tw8(w, W_i64_sub);
-        tw_mem(w, W_i64_store, 3);
-        tw8(w, W_end);
         return true;
+    }
+    if (fn == TW_ADAPTER(uc_traceopcode)) {
+        w->private = true;              /* passes a hook pointer too */
     }
     return false;
 }
 
-/* Translate the bytecode [start, end) into a function body. `scan` only collects labels. */
+static bool tw_dead(Tw *w, uint8_t *op)
+{
+    unsigned i;
+    for (i = 0; i < w->ndead; i++) {
+        if (w->dead[i] == op) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Which argument register of a helper holds the engine pointer; -1 if none. */
+static int tw_uc_arg(uintptr_t fn)
+{
+    return fn == TW_ADAPTER(check_exit_request) ? TCG_REG_R0 : fn == TW_ADAPTER(uc_tracecode) ? TCG_REG_R2 : -1;
+}
+
+/*
+ * Translate the bytecode [start, end) into a function body. `scan` only
+ * collects the labels and the movi ops that are not to be emitted.
+ */
 static void tw_block(Tw *w, uint8_t *start, uint8_t *end, TwLabels *ls, bool scan)
 {
     uint8_t *p = start;
+    uint8_t *movi[TCG_TARGET_NB_REGS] = { NULL };       /* scan: by register, in the movi ops just before */
     int i;
 
     if (!scan) {
@@ -743,6 +787,28 @@ static void tw_block(Tw *w, uint8_t *start, uint8_t *end, TwLabels *ls, bool sca
                 }
                 tw_label_add(w, ls, label);
             }
+            /*
+             * The engine pointer a helper takes is loaded by a movi among
+             * those that set up its arguments: one engine's constant. The
+             * call replaces it, so that movi is left out.
+             */
+            for (i = 0; i < ls->n; i++) {
+                if (ls->at[i] == (uintptr_t)op_start) {
+                    memset(movi, 0, sizeof(movi));          /* a join */
+                }
+            }
+            if ((opc == INDEX_op_movi_i64 || opc == INDEX_op_movi_i32) && *p < TCG_TARGET_NB_REGS) {
+                movi[*p] = op_start;
+            } else {
+                if (opc == INDEX_op_call && *p == TCG_CONST) {
+                    uint8_t *q = p + 1;
+                    int arg = tw_uc_arg(tci_read_i(&q));
+                    if (arg >= 0 && movi[arg] && w->ndead < TW_MAX_DEAD) {
+                        w->dead[w->ndead++] = movi[arg];
+                    }
+                }
+                memset(movi, 0, sizeof(movi));
+            }
             p = op_end;
             continue;
         }
@@ -762,7 +828,7 @@ static void tw_block(Tw *w, uint8_t *start, uint8_t *end, TwLabels *ls, bool sca
                 break;
             }
             label = tci_read_i(&p);
-            if (!(tci_wasm_options & TW_OPT_CHECKS) || !tw_call_inline(w, label, op_start)) {
+            if (!tw_call_special(w, label, op_start)) {
                 tw_call_helper(w, label, op_start);
             }
             w->known = 0;
@@ -810,8 +876,10 @@ static void tw_block(Tw *w, uint8_t *start, uint8_t *end, TwLabels *ls, bool sca
         case INDEX_op_movi_i32:
             r = *p++;
             label = tci_read_i32(&p);
-            tw_k64(w, label);
-            tw_w64(w, r);
+            if (!tw_dead(w, op_start)) {
+                tw_k64(w, label);
+                tw_w64(w, r);
+            }
             tw_const(w, r, label);
             break;
         case INDEX_op_mov_i64:
@@ -823,8 +891,10 @@ static void tw_block(Tw *w, uint8_t *start, uint8_t *end, TwLabels *ls, bool sca
             uint64_t v;
             r = *p++;
             v = tci_read_i64(&p);
-            tw_k64(w, v);
-            tw_w64(w, r);
+            if (!tw_dead(w, op_start)) {
+                tw_k64(w, v);
+                tw_w64(w, r);
+            }
             tw_const(w, r, v);
             break;
         }
@@ -1030,29 +1100,6 @@ static void tw_block(Tw *w, uint8_t *start, uint8_t *end, TwLabels *ls, bool sca
             tw8(w, W_i32_eq);
             tw8(w, W_br_if);
             tw_uleb(w, 1 + (ls->n - ls->closed));
-            /* chained, as it is now, to a block of this module: call that function */
-            {
-                int32_t now = *(int32_t *)slot;
-                unsigned m;
-                for (m = 0; now != 0 && m < w->nmembers; m++) {
-                    if (w->member[m] == (uint8_t *)slot + 4 + now) {
-                        tw_get(w, L_T32);
-                        tw_k32(w, now);
-                        tw8(w, W_i32_eq);
-                        tw8(w, W_if);
-                        tw8(w, W_void);
-                        tw_get(w, L_ENV);
-                        tw_get(w, L_SP);
-                        tw_base(w, slot + 4);
-                        tw_k32(w, now);
-                        tw8(w, W_i32_add);
-                        tw8(w, W_return_call);
-                        tw_uleb(w, m);
-                        tw8(w, W_end);
-                        break;
-                    }
-                }
-            }
             /* chained elsewhere: T32 = the target's bytecode */
             tw_base(w, slot + 4);
             tw_get(w, L_T32);
@@ -1089,6 +1136,178 @@ static void tw_block(Tw *w, uint8_t *start, uint8_t *end, TwLabels *ls, bool sca
     tw8(w, W_unreachable);              /* every path left through exit_tb or goto_tb */
 }
 
+/* ---- one function per piece of guest code ---- */
+
+/*
+ * A block's function depends only on its guest code and how it was
+ * translated, not on the engine or on where its bytecode sits (base is a
+ * parameter, uc and the budget are found through env). So every block with
+ * the same guest address, guest bytes, CPU flags and engine configuration
+ * uses one function: the same library code in another process, or a block
+ * translated again after an invalidation or a flush.
+ */
+typedef struct {
+    uint64_t hash;              /* 0: free */
+    target_ulong pc, cs_base;
+    uint32_t flags, cflags, config;
+    uint32_t size;
+    uint32_t fn;
+    uint8_t *bytes;
+    uint64_t body;              /* TW_OPT_VERIFY: hash of the function body */
+} TwShared;
+static TwShared *tw_shared;
+static unsigned tw_shared_cap;
+static uint8_t tw_guest[65536];
+#define TW_PROBE 3              /* the entry at which a block first looks for a shared function */
+
+/*
+ * What a translation depends on besides the guest code: which hooks the
+ * engine has (they add calls to the bytecode, and decide what is inlined),
+ * and the tier's own options.
+ */
+static uint32_t tw_config(struct uc_struct *uc)
+{
+    uint32_t h = 2166136261u;
+    int i;
+
+    for (i = 0; i < UC_HOOK_MAX; i++) {
+        h = (h ^ (uint32_t)uc->hooks_count[i]) * 16777619u;
+    }
+    h = (h ^ (uc->cpu->wasm_budget ? 1 : 0)) * 16777619u;
+    return (h ^ tci_wasm_options) * 16777619u;
+}
+
+/* The key of tb: its guest bytes in tw_guest, and their hash with the rest. 0 if unreadable. */
+static uint64_t tw_share_key(TranslationBlock *tb, CPUArchState *env, uint32_t config)
+{
+    uint64_t h = 1469598103934665603ull;
+    unsigned i;
+
+    if (cpu_memory_rw_debug(env_cpu(env), tb->pc, tw_guest, tb->size, 0) != 0) {
+        return 0;
+    }
+    for (i = 0; i < tb->size; i++) {
+        h = (h ^ tw_guest[i]) * 1099511628211ull;
+    }
+    h = (h ^ tb->pc) * 1099511628211ull;
+    h = (h ^ tb->flags ^ (uint64_t)(tb->cflags & CF_HASH_MASK) << 32) * 1099511628211ull;
+    h = (h ^ tb->cs_base ^ (uint64_t)config << 20 ^ (uint64_t)tb->size << 48) * 1099511628211ull;
+    return h ? h : 1;
+}
+
+static TwShared *tw_share_slot(TranslationBlock *tb, uint64_t hash, uint32_t config, const uint8_t *bytes)
+{
+    unsigned i = (unsigned)(hash >> 20) & (tw_shared_cap - 1);
+
+    for (;; i = (i + 1) & (tw_shared_cap - 1)) {
+        TwShared *e = &tw_shared[i];
+        if (!e->hash || (e->hash == hash && e->pc == tb->pc && e->cs_base == tb->cs_base &&
+                         e->flags == tb->flags && e->cflags == (tb->cflags & CF_HASH_MASK) &&
+                         e->config == config && e->size == tb->size &&
+                         memcmp(e->bytes, bytes, tb->size) == 0)) {
+            return e;
+        }
+    }
+}
+
+static uint8_t tw_body[512 * 1024];      /* the largest blocks reach a few hundred KiB */
+static bool tw_function(Tw *body, TranslationBlock *tb, CPUArchState *env);
+
+static uint64_t tw_body_hash(const Tw *body)
+{
+    uint64_t h = 1469598103934665603ull ^ body->pos;
+    size_t i;
+    for (i = 0; i < body->pos; i++) {
+        h = (h ^ body->buf[i]) * 1099511628211ull;
+    }
+    return h;
+}
+
+/*
+ * The key of the block tw_share_find last looked for: 0 if its guest bytes
+ * could not be read, otherwise they are in tw_guest. A block is looked for
+ * when it is entered, so it is valid and these are the bytes it was
+ * translated from; later the guest may have written over them.
+ */
+static uint64_t tw_key_hash;
+static uint32_t tw_key_config;
+
+/* Give tb, which is being entered, the function another block of the same guest code already has. */
+static bool tw_share_find(TranslationBlock *tb, CPUArchState *env)
+{
+    TwShared *e;
+
+    tw_share_probes++;
+    tw_key_config = tw_config(env_cpu(env)->uc);
+    tw_key_hash = tw_share_key(tb, env, tw_key_config);
+    if (!tw_shared_n || !tw_key_hash) {
+        return false;
+    }
+    e = tw_share_slot(tb, tw_key_hash, tw_key_config, tw_guest);
+    if (!e->hash) {
+        return false;
+    }
+    if (tci_wasm_options & TW_OPT_VERIFY) {
+        /* The key must determine the code: this block's own translation is the one it reuses. */
+        Tw body = { tw_body, 0, sizeof(tw_body), true };
+        tw_verified++;
+        if (!tw_function(&body, tb, env) || tw_body_hash(&body) != e->body) {
+            if (tw_verify_differ++ < 8) {
+                fprintf(stderr, "tci-wasm: the block at %#" PRIx64 " translates differently from the one it would reuse\n",
+                        (uint64_t)tb->pc);
+            }
+            return false;
+        }
+    }
+    tb->wasm_fn = e->fn;
+    tw_share_hits++;
+    return true;
+}
+
+/* Publish tb's function under the key taken when tb was queued; `bytes` becomes the table's or is freed. */
+static void tw_share_add(TranslationBlock *tb, uint64_t hash, uint32_t config, uint8_t *bytes, uint32_t fn,
+                         uint64_t body)
+{
+    TwShared *e;
+
+    if (!hash) {
+        g_free(bytes);
+        return;
+    }
+    if (tw_shared_n * 2 >= tw_shared_cap) {     /* grow: keep the table at most half full */
+        TwShared *old = tw_shared;
+        unsigned i, cap = tw_shared_cap;
+        tw_shared_cap = cap ? cap * 2 : 1 << 15;
+        tw_shared = g_malloc0(sizeof(TwShared) * tw_shared_cap);
+        for (i = 0; i < cap; i++) {
+            if (old[i].hash) {
+                unsigned j = (unsigned)(old[i].hash >> 20) & (tw_shared_cap - 1);
+                while (tw_shared[j].hash) {
+                    j = (j + 1) & (tw_shared_cap - 1);
+                }
+                tw_shared[j] = old[i];
+            }
+        }
+        g_free(old);
+    }
+    e = tw_share_slot(tb, hash, config, bytes);
+    if (e->hash) {
+        g_free(bytes);          /* two blocks of the same code in one batch: the first stays */
+        return;
+    }
+    e->hash = hash;
+    e->pc = tb->pc;
+    e->cs_base = tb->cs_base;
+    e->flags = tb->flags;
+    e->cflags = tb->cflags & CF_HASH_MASK;
+    e->config = config;
+    e->size = tb->size;
+    e->fn = fn;
+    e->body = body;
+    e->bytes = bytes;
+    tw_shared_n++;
+}
+
 /* ---- batches ---- */
 
 #define TW_BATCH 32             /* blocks per module */
@@ -1096,11 +1315,14 @@ static void tw_block(Tw *w, uint8_t *start, uint8_t *end, TwLabels *ls, bool sca
 typedef struct {
     TranslationBlock *tb;
     CPUArchState *env;
+    /* The key for sharing, taken when the block was queued; hash 0: not to be shared. */
+    uint64_t hash;
+    uint32_t config;
+    uint8_t *bytes;
 } TwPending;
 static TwPending tw_pending[TW_BATCH];
 static unsigned tw_npending, tw_pending_hits;
 
-static uint8_t tw_body[512 * 1024];      /* the largest blocks reach a few hundred KiB */
 static uint8_t tw_payload[2 * 1024 * 1024];
 static uint8_t tw_module[sizeof(tw_payload) + 1024];
 
@@ -1146,41 +1368,36 @@ static void tw_compile_pending(void)
         0x03, 'e', 'n', 'v', 0x05, 't', 'a', 'b', 'l', 'e', 0x01, 0x70, 0x00, 0x00,
         0x03, 'e', 'n', 'v', 0x04, 'b', 'a', 's', 'e', 0x03, W_i32, 0x00,
     };
-    TranslationBlock *done[TW_BATCH];
+    TwPending done[TW_BATCH];
+    uint64_t hashes[TW_BATCH];
     Tw code = { tw_payload, 0, sizeof(tw_payload), true };
     Tw mod = { tw_module, 0, sizeof(tw_module), true };
     unsigned i, n = 0, base;
     double t0 = emscripten_get_now(), t1;
 
-    /* Function i is pending block i. A block that cannot be translated leaves
-     * the batch, and the functions before it are translated again: their
-     * direct calls name function numbers. That is rare. */
     for (i = 0; i < tw_npending; i++) {
         TranslationBlock *tb = tw_pending[i].tb;
         Tw body = { tw_body, 0, sizeof(tw_body), true };
-        unsigned m;
+        size_t mark = code.pos;
 
-        if (tci_wasm_options & TW_OPT_DIRECT) {
-            for (m = 0; m < tw_npending; m++) {
-                body.member[m] = tw_pending[m].tb->tc.ptr;
-            }
-            body.nmembers = tw_npending;
-        }
         if (tw_function(&body, tb, tw_pending[i].env)) {
             tw_uleb(&code, body.pos);
             tw_bytes(&code, body.buf, body.pos);
         }
         if (!body.ok || !code.ok) {
+            code.pos = mark;
+            code.ok = true;
             tb->wasm_count = TW_NEVER;
             tw_rejected++;
-            tw_pending[i] = tw_pending[--tw_npending];
-            code.pos = 0;
-            code.ok = true;
-            n = 0;
-            i = (unsigned)-1;
+            g_free(tw_pending[i].bytes);
             continue;
         }
-        done[n++] = tb;
+        hashes[n] = (tci_wasm_options & TW_OPT_VERIFY) ? tw_body_hash(&body) : 0;
+        done[n] = tw_pending[i];
+        if (body.private) {
+            done[n].hash = 0;
+        }
+        n++;
     }
     tw_npending = 0;
     tw_pending_hits = 0;
@@ -1209,20 +1426,23 @@ static void tw_compile_pending(void)
     tw_emit_ms += t1 - t0;
     base = mod.ok ? tci_wasm_install(mod.buf, mod.pos, n) : 0;
     tw_install_ms += emscripten_get_now() - t1;
-    if (!base && mod.ok && (tci_wasm_options & (TW_OPT_CHAIN | TW_OPT_DIRECT))) {
+    if (!base && mod.ok && (tci_wasm_options & TW_OPT_CHAIN)) {
         /* Most likely an engine without tail calls: go on without chaining. */
-        tci_wasm_options &= ~(TW_OPT_CHAIN | TW_OPT_DIRECT);
+        tci_wasm_options &= ~TW_OPT_CHAIN;
         fprintf(stderr, "tci-wasm: no tail calls? continuing without chaining\n");
         for (i = 0; i < n; i++) {
-            done[i]->wasm_count = 0;            /* queue again */
+            done[i].tb->wasm_count = 0;         /* queue again */
+            g_free(done[i].bytes);
         }
         return;
     }
     for (i = 0; i < n; i++) {
         if (base) {
-            done[i]->wasm_fn = base + i;
+            done[i].tb->wasm_fn = base + i;
+            tw_share_add(done[i].tb, done[i].hash, done[i].config, done[i].bytes, base + i, hashes[i]);
         } else {
-            done[i]->wasm_count = TW_NEVER;
+            done[i].tb->wasm_count = TW_NEVER;
+            g_free(done[i].bytes);
         }
     }
     if (base) {
@@ -1240,6 +1460,7 @@ void tci_wasm_reset(void)
     unsigned i;
     for (i = 0; i < tw_npending; i++) {
         tw_pending[i].tb->wasm_count = 0;       /* blocks of other engines queue again */
+        g_free(tw_pending[i].bytes);
     }
     tw_npending = 0;
     tw_pending_hits = 0;
@@ -1273,12 +1494,29 @@ static __attribute__((noinline)) bool tci_wasm_enter(CPUArchState *env, uint8_t 
             }
         } else if (++count < tci_wasm_threshold) {
             tb->wasm_count = count;
-            tw_interp_cold++;
-            return false;
+            if (count != TW_PROBE || !(tci_wasm_options & TW_OPT_SHARE) || tb->tc.ptr != tb_ptr ||
+                !tw_share_find(tb, env)) {
+                tw_interp_cold++;
+                return false;
+            }
+            goto run;                           /* another block's function serves this one */
         } else {
             if (tb->tc.ptr != tb_ptr) {         /* not where tcg_tb_alloc puts it: no tier */
                 tci_wasm_threshold = 0;
                 return false;
+            }
+            tw_pending[tw_npending].hash = 0;
+            tw_pending[tw_npending].bytes = NULL;
+            if (tci_wasm_options & TW_OPT_SHARE) {
+                if (tw_share_find(tb, env)) {
+                    goto run;
+                }
+                if (tw_key_hash) {
+                    tw_pending[tw_npending].hash = tw_key_hash;
+                    tw_pending[tw_npending].config = tw_key_config;
+                    tw_pending[tw_npending].bytes = g_malloc(tb->size ? tb->size : 1);
+                    memcpy(tw_pending[tw_npending].bytes, tw_guest, tb->size);
+                }
             }
             tb->wasm_count = TW_QUEUED;
             tw_pending[tw_npending].tb = tb;
@@ -1293,6 +1531,7 @@ static __attribute__((noinline)) bool tci_wasm_enter(CPUArchState *env, uint8_t 
             return false;
         }
     }
+run:
     tw_entries++;
     *result = ((tci_wasm_fn)tb->wasm_fn)((uintptr_t)env, sp, (uintptr_t)tb_ptr);
     return true;

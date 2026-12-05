@@ -48,3 +48,17 @@ rebased tree against main 3304383	main 3304383	39.55	39.76	39.4	3103	3.1
 rebased tree against main 3304383	tier, default	20.25	20.58	17.8	3557	2.8
 rebased tree against main 3304383	main 3304383	39.43	39.64	39.1	3104	2.5
 rebased tree against main 3304383	tier, default	19.67	20.02	17.2	3555	2.3
+shared functions against main 737d14c, warm TextEdit	main 737d14c	19.40	19.70	17.0	3559	2.5
+shared functions against main 737d14c, warm TextEdit	shared functions	16.83	17.09	15.2	3358	2.3
+shared functions against main 737d14c, warm TextEdit	main 737d14c	21.39	21.74	18.8	3538	2.4
+shared functions against main 737d14c, warm TextEdit	shared functions	17.24	17.51	15.7	3359	2.8
+shared functions against main 737d14c, warm TextEdit	main 737d14c	21.42	21.77	18.8	3540	3.1
+shared functions against main 737d14c, warm TextEdit	shared functions	16.58	16.86	15.2	3359	3.9
+shared functions against main 737d14c, warm Calculator	main 737d14c	22.63	23.03	19.8	3499	2.2
+shared functions against main 737d14c, warm Calculator	shared functions	18.45	18.76	16.7	3312	2.4
+shared functions against main 737d14c, warm Calculator	main 737d14c	22.60	22.97	19.8	3502	3.0
+shared functions against main 737d14c, warm Calculator	shared functions	18.43	18.74	16.7	3315	2.9
+shared functions against main 737d14c, warm Calculator	main 737d14c	20.89	21.23	18.3	3501	3.6
+shared functions against main 737d14c, warm Calculator	shared functions	17.75	18.07	16.2	3308	3.2
+shared functions against main 737d14c, cold TextEdit	main 737d14c	30.69	31.08	27.3	3723	3.2
+shared functions against main 737d14c, cold TextEdit	shared functions	25.66	25.95	23.4	3492	3.6
