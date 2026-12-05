@@ -1,9 +1,10 @@
 # A persistent compiled-code cache: feasibility
 
-**Go, staged.** TextEdit's translations are deterministic run to run, 98–99 %
-of what it executes is in Apple's libraries plus dyld and the commpage, and a
-cache built from TextEdit already covers 95–99 % of what Calculator and
-Stickies execute. One condition: libraries must sit at the same address in
+**Go, staged.** TextEdit's translations are deterministic run to run, and
+99.65–100 % of what each workload executes is in Apple's libraries plus dyld
+and the commpage. A cache built from TextEdit already covers 95–99 % of what
+Calculator and Stickies execute, and Calculator's covers 99.8 % of
+TextEdit's. One condition: libraries must sit at the same address in
 every process, which Champagne does not do today. Each app gets its own
 layout, so absolute-address keys from TextEdit match **0 %** of Calculator's
 library code. The kernel already chooses every library's address, so pinning
@@ -11,6 +12,8 @@ it is a small kernel change. The cache is worth building **as the delivery
 mechanism for the wasm emitter's output**, not as a cache of today's TCI
 bytecode: translation is only about 5 % of wasm CPU.
 
+Sample sizes: 3 warm native TextEdit runs, 2 Calculator, 1 Stickies, 1
+sw_vers, 1 cold native TextEdit, and 2 wasm TextEdit plus 1 wasm Calculator.
 All figures come from December 2026 runs on the shared M1 Pro (one-minute
 load 8–28) against Snow Leopard 10.6.7 (10J4139). Every run went to the
 first document window (the attribution runner's document mark) from the warm
@@ -62,15 +65,18 @@ tools/attribution/codecache.py determinism T/native-textedit-*      # also: regi
 | 3 warm native runs, every ordered pair | 99.995–100 % | 100.0 % | 99.964–99.999 % | 100.0 % |
 | 2 warm native Calculator runs | 99.999 % | 100.0 % | 99.968–99.988 % | 100.0 % |
 | warm run vs cold run (empty overlay) | 99.76–99.79 % | 100.0 % | 93.4 / 99.3 % | 96.8 / 99.7 % |
+| 2 warm wasm TextEdit runs | 99.998–99.999 % | 100.0 % | 99.996 % | 100.0 % |
 | native vs wasm, warm | 95.3 / 99.8 % | 98.4 / 99.8 % | 86.5 / 99.9 % | 87.1 / 99.9 % |
 
 Every comparison gives the same answer:
 
 * **Placement:** every image was at the same address in every process.
   That held for 276 task/image pairs across the TextEdit runs and the cold
-  run, 290 across the Calculator runs, and 307 between native and wasm.
-* **TB flags:** one combination for all 234,465 translations of a run:
-  `cs_base` 0, `flags` 0x40c2b0, `cflags` 0xff000000.
+  run, 290 across the Calculator runs, and 307 between the two wasm runs
+  and between native and wasm.
+* **TB flags:** one combination, `cs_base` 0, `flags` 0x40c2b0, `cflags`
+  0xff000000. That held for every one of the 2.39 M translations that
+  produced code, across all trials, native and wasm.
 * **Code:** no address was translated with two different byte contents
   within a run.
 * **The small differences are all "not translated in the other run".**
@@ -86,10 +92,15 @@ Two differences depend on the back end, not on the guest:
   TextEdit's executed instructions). A cache must be built by the back end
   that uses it.
 * **Host code is never byte-identical, even for identical guest blocks.**
-  All 234,462 matched blocks had host code of the same length but different
-  bytes (161 of 208 bytes in one example). The code embeds host pointers:
-  the `uc` and TB pointers, helper addresses and code-buffer-relative
-  branches.
+  * Natively, all 234,462 matched blocks had host code of the same length
+    but different bytes (161 of 208 bytes in one example).
+  * Under wasm, all 362,423 matched blocks had TCI bytecode of the same
+    length, but only 3.7 % of its 4-byte words differed. The differing word
+    in the examples is the 32-bit operand of a `movi` (`0x0ed4a038` in one
+    run, `0x16ba7228` in the other): a linear-memory pointer.
+  * The code embeds host values that vary per run: the `uc` and TB
+    pointers (checked for TCI), plus helper addresses and
+    code-buffer-relative branches natively (not checked individually).
 
 ### Why it is deterministic, and what has to be pinned
 
@@ -97,9 +108,10 @@ Two differences depend on the back end, not on the guest:
   dyld shared cache, and Champagne has no shared cache
   (`shared_region_check_np` returns EINVAL), so dyld loads each dylib on
   its own.
-* **The kernel already picks every library's address.** Every x86-64
-  system dylib has `__TEXT` vmaddr 0 (libSystem, CoreFoundation, AppKit
-  checked). dyld reserves each image with
+* **The kernel already picks every library's address.** Of the 113
+  libraries loaded in these runs, 109 have `__TEXT` vmaddr 0. The other
+  four (PrintCore, Metadata, Kerberos, Print) prefer addresses below 4 GiB,
+  inside `__PAGEZERO`, so they are placed the same way. dyld reserves each image with
   `vm_allocate(0, image size, VM_FLAGS_ANYWHERE)`, then maps its segments
   `MAP_FIXED` inside the reservation. Champagne answers the reservation
   first-fit from 0x100000000 (`AddressSpace::find_free`). The result is
@@ -201,8 +213,8 @@ produced 49.6 MB of TCI bytecode. The buffer filled, was flushed, and
 
 ## 3. Coverage across apps
 
-Calculator's and Stickies' own processes, looked up in the set from one
-TextEdit whole run:
+Each app's own process, looked up in the set from one whole run of
+another app:
 
 | Lookup | Key | Distinct library blocks found | Library execution found | All execution found |
 | --- | --- | --- | --- | --- |
@@ -210,9 +222,12 @@ TextEdit whole run:
 | Calculator in TextEdit | image-relative | **77.0 %** | **94.8 %** | 94.8 % |
 | Stickies in TextEdit | absolute | 2.7 % | 0.1 % | 10.1 % |
 | Stickies in TextEdit | image-relative | **80.3 %** | **99.2 %** | 99.3 % |
+| TextEdit in Calculator | absolute | 0.0 % | 0.0 % | 9.6 % (dyld, commpage) |
+| TextEdit in Calculator | image-relative | **84.7 %** | **99.8 %** | 99.8 % |
 
-**One cache serves many apps once placement is pinned.** The missing 5 % in
-Calculator is mostly libraries TextEdit barely uses:
+**One cache serves many apps once placement is pinned.** The overlap holds in
+both directions. TextEdit uses little that Calculator lacks; Calculator's
+missing 5 % is mostly libraries TextEdit barely uses:
 
 | Image | Share of Calculator's executed instructions |
 | --- | --- |
@@ -345,38 +360,40 @@ This is an assumption, not a measurement. The emitter being built in
 parallel will give the real ratio, and the numbers below should be redone
 then.
 
-| Set | Wasm raw | Wasm gzip (4–5×) | Only blocks entered ≥ 100 times (≈17 % of the code, 99.4 % of executed instructions) |
+| Set | Wasm raw | Wasm gzip (3–5×) | Only blocks entered ≥ 100 times (≈17 % of the code, 99.4 % of executed instructions) |
 | --- | --- | --- | --- |
-| TextEdit, whole run | 39–73 MB | 8–18 MB | 7–12 MB raw, 1.4–3 MB gzip |
-| ∪ Calculator, whole runs | 48–90 MB | 10–22 MB | 8–15 MB raw, 1.7–3.7 MB gzip |
+| TextEdit, whole run | 39–73 MB | 8–24 MB | 7–12 MB raw, 1.4–4 MB gzip |
+| ∪ Calculator, whole runs | 48–90 MB | 10–30 MB | 8–15 MB raw, 1.7–5 MB gzip |
 
-The gzip ratio is assumed. AArch64 code here compressed 5.2× and TCI
-bytecode 9.5×; 4–5× is typical of compiled wasm.
+The gzip ratio is assumed, from three anchors: AArch64 code here
+compressed 5.2×, TCI bytecode 9.5×, and this project's own wasm32
+launcher 3.1× (2,043,476 bytes raw, 667,749 gzip; wasm-spike.md).
 
 For scale, the spike's chunked root working set for TextEdit was about
-80 MB gzip. A hot-block cache of 2–4 MB is small beside it; a full cache of
-10–20 MB is comparable to a large framework.
+80 MB gzip. A hot-block cache of 2–5 MB is small beside it; a full cache of
+10–30 MB is comparable to a large framework.
 
 ## Go/no-go
 
 **Go**, as a part of the emitter work, in this order:
 
 1. **Pin library placement in the kernel** with a build-time address table
-   (section 1). This is cheap and testable on its own, and it stands even
-   without a cache:
-   * absolute keys then work across processes and apps;
-   * translation done in one process can serve the next, so 234 K native
-     translations per TextEdit launch become about 129 K.
+   (section 1). This is a proposal, not yet prototyped. It is cheap and
+   testable on its own, and it is what lets absolute keys work across
+   processes and apps.
 2. **Raise the wasm TCG buffer** so TextEdit stops flushing it. That
    removes 52 K retranslations; it is a one-line change, measured
    separately.
-3. **Add a content-keyed runtime cache** to the emitter. In a browser it
-   lives in IndexedDB (or the Cache API), keyed as in section 4, filled as
-   blocks reach the emitter's hot threshold and loaded at startup. Every
-   app after the first then starts warm.
+3. **Add a content-keyed cache shared by all processes** to the emitter.
+   * Each process has its own Unicorn instance today, so pinning alone only
+     makes keys equal. Sharing the store is what saves work: TextEdit's 234 K
+     native translations per launch would become about 129 K.
+   * Persisted in IndexedDB (or the Cache API) in a browser, keyed as in
+     section 4, filled as blocks reach the emitter's hot threshold and
+     loaded at startup, so every app after the first starts warm.
 4. **Ship an AOT set**: the blocks entered at least about 100 times across
    a training corpus of apps, compiled at build time, as one module per
-   library, delivered with the root image. Estimated 2–4 MB gzip for
+   library, delivered with the root image. Estimated 1.7–5 MB gzip for
    TextEdit plus Calculator.
 
 ### Why not cache today's TCI bytecode

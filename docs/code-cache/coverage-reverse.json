@@ -1,0 +1,36 @@
+{
+ "a": "Calculator",
+ "b": "TextEdit",
+ "absolute": {
+  "system": {
+   "distinct": 103449,
+   "distinct_in_a_all_tasks_pct": 0.0,
+   "executed_in_a_all_tasks_pct": 0.0,
+   "distinct_in_a_app_pct": 0.0,
+   "executed_in_a_app_pct": 0.0
+  },
+  "all": {
+   "distinct": 106155,
+   "distinct_in_a_all_tasks_pct": 2.07,
+   "executed_in_a_all_tasks_pct": 9.611,
+   "distinct_in_a_app_pct": 2.07,
+   "executed_in_a_app_pct": 9.611
+  }
+ },
+ "image-relative": {
+  "system": {
+   "distinct": 103449,
+   "distinct_in_a_all_tasks_pct": 84.663,
+   "executed_in_a_all_tasks_pct": 99.789,
+   "distinct_in_a_app_pct": 84.502,
+   "executed_in_a_app_pct": 99.786
+  },
+  "all": {
+   "distinct": 106155,
+   "distinct_in_a_all_tasks_pct": 84.574,
+   "executed_in_a_all_tasks_pct": 99.808,
+   "distinct_in_a_app_pct": 84.417,
+   "executed_in_a_app_pct": 99.805
+  }
+ }
+}
