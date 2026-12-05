@@ -73,7 +73,7 @@ void Kernel::start_clock() {
 
 // Nothing can run until a deadline or a host event. Under the progress clock
 // the time spent off the CPU here counts as guest time.
-#ifdef CHAMPAGNE_ATTRIBUTION
+#if defined(CHAMPAGNE_ATTRIBUTION) && (defined(__clang__) || defined(__GNUC__))
 __attribute__((noinline))   // a named frame for CPU profiles
 #endif
 void Kernel::idle_wait(int64_t timeout_ns) {
