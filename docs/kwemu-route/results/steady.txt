@@ -1,0 +1,17 @@
+Steady-state CPU seconds for the replay workload (34,648,306 x86 instructions): later passes inside one
+process, after kwemu has compiled its regions (invalidate.mjs; NODIRTY=1 for the first row). Load 20-25.
+
+as generated, third pass          0.639  0.630  0.671
+inline stores, third pass         0.412  0.413  0.409
+inline stores + no exit call      0.283  0.307  0.278   (fifth pass; earlier cohort 0.277 0.277 0.277 0.280)
+same, memory32-lowered kwemu      0.264  0.263  0.259
+wasm32 TCI in the same sessions   0.877  0.885  0.855
+
+Invalidation (one process, staged run):
+{"step":"1 as captured","cpu":0.869923,"wall":0.678,"a64":277681077,"compiled":47,"freed":33,"compileMs":18.5}
+{"step":"2 again, nothing changed","cpu":0.482722,"wall":0.671,"a64":277681077,"compiled":7,"freed":7,"compileMs":4.4}
+{"step":"flush code range, no change","ms":0.0563}
+{"step":"3 after flush, same code","cpu":0.419911,"wall":0.379,"a64":277681077,"compiled":4,"freed":4,"compileMs":3.3}
+{"step":"patch in place + flush","patched":69,"ms":0.0083}
+{"step":"4 after patching every TB","cpu":0.427909,"wall":0.323,"a64":270213528,"compiled":26,"freed":13,"compileMs":10.6}
+{"step":"5 again","cpu":0.291774,"wall":0.395,"a64":270213528,"compiled":2,"freed":2,"compileMs":0.8}

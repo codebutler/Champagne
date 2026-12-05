@@ -1,0 +1,11 @@
+--- a/build.zig	2026-12-01 22:41:43
++++ b/build.zig	2026-12-05 12:28:24
+@@ -131,6 +131,8 @@
+     // that test/a64-test.mjs can check its imports too.
+     const obj_wasm_jit = if (jit) obj_wasm else b.addObject(.{ .name = "kwemu-jit", .root_module = kwemuModule(b, wasm64, lib_optimize, kw_h_wasm, kw_opts_jit_mod) });
+     b.getInstallStep().dependOn(&b.addInstallLibFile(obj_wasm_jit.getEmittedBin(), "kwemu-jit.o").step);
++
++    b.step("measure-object", "Only the freestanding JIT object").dependOn(&b.addInstallLibFile(obj_wasm_jit.getEmittedBin(), "kwemu-jit.o").step);
+ 
+     // A64 guests: ARMv8.0-A (the generic cpu: FP and AdvSIMD, no LSE), no
+     // auto-vectorization in the test code itself (libc is what it is).

@@ -1,0 +1,11 @@
+import { createRequire } from 'node:module';
+import { loadavg } from 'node:os';
+import assert from 'node:assert/strict';
+const create = createRequire(import.meta.url)('./control.cjs');
+const rounds = Number(process.argv[2]), x86 = Number(process.argv[3]), expect = BigInt(process.argv[4]);
+const mod = await create(); assert.equal(mod._prepare(rounds), 0);
+const load = loadavg()[0], c = process.cpuUsage(), t = performance.now();
+assert.equal(mod._runloop(), 0);
+const u = process.cpuUsage(c), wall = (performance.now() - t) / 1000;
+assert.equal((BigInt(mod._result_hi() >>> 0) << 32n) | BigInt(mod._result_lo() >>> 0), expect);
+console.log(JSON.stringify({ mode: 'tci-wasm32', rounds, load, cpu: (u.user + u.system) / 1e6, wall, x86, nsPerX86: +(wall * 1e9 / x86).toFixed(2) }));

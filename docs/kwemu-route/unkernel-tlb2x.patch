@@ -1,0 +1,16 @@
+--- a/src/emu/jitcore.zig	2026-12-05 12:28:23
++++ b/src/emu/jitcore.zig	2026-12-05 12:35:58
+@@ -1128,7 +1128,13 @@
+             /// (as a memory operand), or hands op k (at pc) back on a miss
+             /// (same test as Cpu.load/storeChk: tag == vpn of the last byte).
+             /// `tlb_off`: tlb_r_off or tlb_w_off.
++            /// Pricing experiment: the whole lookup twice (first result dropped).
+             pub fn tlbCheck(e: *Emit, k: usize, pc: u64, tlb_off: u64, size: u64) void {
++                e.tlbCheck1(k, pc, tlb_off, size);
++                e.op(0x1a); // drop
++                e.tlbCheck1(k, pc, tlb_off, size);
++            }
++            pub fn tlbCheck1(e: *Emit, k: usize, pc: u64, tlb_off: u64, size: u64) void {
+                 e.get(l_cpu);
+                 e.get(I.l_va);
+                 e.k64(8);
