@@ -5,18 +5,19 @@ if(CHAMPAGNE_SYSTEM_UNICORN)
     add_library(champagne_unicorn INTERFACE)
     target_link_libraries(champagne_unicorn INTERFACE PkgConfig::UNICORN)
 else()
-    if(NOT EXISTS ${PROJECT_SOURCE_DIR}/third_party/unicorn/CMakeLists.txt)
+    set(CHAMPAGNE_UNICORN_SOURCE ${PROJECT_SOURCE_DIR}/third_party/unicorn CACHE PATH "Patched Unicorn source tree")
+    if(NOT EXISTS ${CHAMPAGNE_UNICORN_SOURCE}/CMakeLists.txt)
         message(FATAL_ERROR "third_party/unicorn is missing: git submodule update --init")
     endif()
     # Champagne's patches (third_party/patches/unicorn), applied once.
     file(GLOB _patches ${PROJECT_SOURCE_DIR}/third_party/patches/unicorn/*.patch)
     foreach(_p ${_patches})
         execute_process(COMMAND git apply --reverse --check ${_p}
-                        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/third_party/unicorn
+                        WORKING_DIRECTORY ${CHAMPAGNE_UNICORN_SOURCE}
                         RESULT_VARIABLE _applied OUTPUT_QUIET ERROR_QUIET)
         if(NOT _applied EQUAL 0)
             execute_process(COMMAND git apply ${_p}
-                            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/third_party/unicorn
+                            WORKING_DIRECTORY ${CHAMPAGNE_UNICORN_SOURCE}
                             RESULT_VARIABLE _r)
             if(NOT _r EQUAL 0)
                 message(FATAL_ERROR "cannot apply ${_p} to third_party/unicorn")
@@ -30,7 +31,7 @@ else()
     set(UNICORN_LEGACY_STATIC_ARCHIVE OFF CACHE BOOL "" FORCE)
     set(_shared ${BUILD_SHARED_LIBS})
     set(BUILD_SHARED_LIBS OFF)
-    add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/unicorn ${CMAKE_BINARY_DIR}/third_party/unicorn EXCLUDE_FROM_ALL)
+    add_subdirectory(${CHAMPAGNE_UNICORN_SOURCE} ${CMAKE_BINARY_DIR}/third_party/unicorn EXCLUDE_FROM_ALL)
     set(BUILD_SHARED_LIBS ${_shared})
     add_library(champagne_unicorn INTERFACE)
     target_link_libraries(champagne_unicorn INTERFACE unicorn)
