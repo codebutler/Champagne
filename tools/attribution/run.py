@@ -167,7 +167,7 @@ for _ in range(args.runs):
     if args.counts == "exact":
         env["CHAMPAGNE_BLOCKS"] = "/out/blocks.csv" if wasm else str(out/"blocks.csv")
     if wasm:
-        cmd = ["node"]
+        cmd = ["node"] + os.environ.get("CHAMPAGNE_NODE_FLAGS", "").split()    # extra Node/V8 flags
         if args.profile:
             cmd += ["--cpu-prof", "--cpu-prof-interval=1000", "--cpu-prof-dir="+str(out),
                     "--cpu-prof-name=cpu.cpuprofile"]

@@ -59,6 +59,8 @@ GEN_ADAPTER_DECLARE(uc_traceopcode)
 #define TW_OPT_VERIFY 16        /* translate again at each reuse and compare: a check of the key */
 
 unsigned tci_wasm_threshold;            /* block entries before queueing; 0 = off */
+#define TW_BATCH 512                    /* most blocks a module can hold */
+unsigned tci_wasm_batch = 32;           /* blocks per module */
 unsigned tci_wasm_options = TW_OPT_CHAIN | TW_OPT_CHECKS | TW_OPT_TLB | TW_OPT_SHARE;
 static unsigned tw_compiled, tw_rejected, tw_modules, tw_bytes_total;
 static uint64_t tw_entries, tw_interp_cold, tw_interp_queued, tw_interp_never;
@@ -75,6 +77,7 @@ static TCGOpDef *tw_names;
 
 unsigned uc_tci_wasm_tier(unsigned threshold);
 void uc_tci_wasm_options(unsigned options);
+void uc_tci_wasm_batch(unsigned blocks);
 unsigned uc_tci_wasm_memory(unsigned bytes);
 void uc_tci_wasm_safepoint(void *uc, int idle);
 void uc_tci_wasm_block_budget(void *uc, int64_t *left);
@@ -95,6 +98,12 @@ unsigned uc_tci_wasm_tier(unsigned threshold)
 void uc_tci_wasm_options(unsigned options)
 {
     tci_wasm_options = options;
+}
+
+/* Blocks per module, up to 512. */
+void uc_tci_wasm_batch(unsigned blocks)
+{
+    tci_wasm_batch = blocks < 1 ? 1 : blocks > TW_BATCH ? TW_BATCH : blocks;
 }
 
 /* Returns the previous budget. */
@@ -193,6 +202,15 @@ EM_JS(int, tci_wasm_slots, (int count), {
 /* Empty `count` slots from `first`: the modules behind them become garbage. */
 EM_JS(void, tci_wasm_release, (int first, int count), {
     for (var i = 0; i < count; i++) wasmTable.set(first + i, null);
+});
+/* After a drop. Under Node's --expose-gc the modules are collected at once and the effect printed: for measurements. */
+EM_JS(void, tci_wasm_dropped, (void), {
+    if (typeof globalThis.gc === 'function') {
+        var before = process.memoryUsage().rss;
+        globalThis.gc();
+        err('TIER drop: RSS ' + Math.round(before / 1048576) + ' -> ' +
+            Math.round(process.memoryUsage().rss / 1048576) + ' MiB');
+    }
 });
 
 /*
@@ -1380,8 +1398,8 @@ static void tw_share_add(TranslationBlock *tb, uint64_t hash, uint32_t config, u
 
 /* ---- batches ---- */
 
-#define TW_BATCH 32             /* blocks per module */
-#define TW_FLUSH_HITS 256       /* entries of queued blocks before a short batch is compiled */
+/* entries of queued blocks before a short batch is compiled */
+#define TW_FLUSH_HITS (tci_wasm_batch * 8)
 typedef struct {
     TranslationBlock *tb;
     CPUArchState *env;
@@ -1476,20 +1494,20 @@ static void tw_compile_pending(void)
     }
     tw_bytes(&mod, head, sizeof(head));
     tw8(&mod, 0x03);                    /* functions: n of TY_F */
-    tw_uleb(&mod, 1 + n);
+    tw_uleb(&mod, (n > 127 ? 2 : 1) + n);
     tw_uleb(&mod, n);
     for (i = 0; i < n; i++) {
         tw8(&mod, TY_F);
     }
     tw8(&mod, 0x09);                    /* one element segment: the functions, at env.base */
-    tw_uleb(&mod, 6 + n);
+    tw_uleb(&mod, 5 + (n > 127 ? 2 : 1) + n + (n > 128 ? n - 128 : 0));
     tw_bytes(&mod, (const uint8_t[]){ 0x01, 0x00, 0x23, 0x00, 0x0b }, 5);
     tw_uleb(&mod, n);
     for (i = 0; i < n; i++) {
-        tw8(&mod, i);
+        tw_uleb(&mod, i);
     }
     tw8(&mod, 0x0a);                    /* code */
-    tw_uleb(&mod, 1 + code.pos);
+    tw_uleb(&mod, (n > 127 ? 2 : 1) + code.pos);
     tw_uleb(&mod, n);
     tw_bytes(&mod, code.buf, code.pos);
     t1 = emscripten_get_now();
@@ -1571,6 +1589,7 @@ static void tw_drop_all(void)
     }
     tw_shared_n = 0;
     tw_slots_release();
+    tci_wasm_dropped();
     tw_live_bytes = 0;
     tw_flushes++;
     tw_epoch++;
@@ -1650,7 +1669,7 @@ static __attribute__((noinline)) bool tci_wasm_enter(CPUArchState *env, uint8_t 
             tw_pending[tw_npending].tb = tb;
             tw_pending[tw_npending].env = env;
             /* a threshold of 1 compiles at once, alone: the tests rely on it */
-            if (++tw_npending < TW_BATCH && tci_wasm_threshold > 1) {
+            if (++tw_npending < tci_wasm_batch && tci_wasm_threshold > 1) {
                 return false;
             }
         }

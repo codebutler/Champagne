@@ -108,6 +108,7 @@ unsigned uc_tci_wasm_tier(unsigned threshold);
 void uc_tci_wasm_options(unsigned options);
 void uc_tci_wasm_block_budget(void* uc, int64_t* left);
 unsigned uc_tci_wasm_memory(unsigned bytes);
+void uc_tci_wasm_batch(unsigned blocks);
 void uc_tci_wasm_safepoint(void* uc, int idle);
 void uc_tci_wasm_report(void);
 }
@@ -129,6 +130,9 @@ void configure_wasm_tier() {
         uc_tci_wasm_options(unsigned(std::strtoul(tier.c_str() + colon + 1, nullptr, 10)));
     // CHAMPAGNE_WASM_TIER_MB: the wasm the tier keeps compiled before it drops it all and
     // starts over (default 32; 0: no limit).
+    // CHAMPAGNE_WASM_TIER_BATCH: blocks compiled into one module (default 32, at most 512).
+    if (const std::string batch = host::getenv("CHAMPAGNE_WASM_TIER_BATCH"); !batch.empty())
+        uc_tci_wasm_batch(unsigned(std::strtoul(batch.c_str(), nullptr, 10)));
     if (const std::string mb = host::getenv("CHAMPAGNE_WASM_TIER_MB"); !mb.empty())
         uc_tci_wasm_memory(unsigned(std::strtoul(mb.c_str(), nullptr, 10)) << 20);
     if (!host::getenv("CHAMPAGNE_METRICS").empty()) std::atexit(uc_tci_wasm_report);
