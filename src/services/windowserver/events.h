@@ -29,10 +29,11 @@ struct Field {
     bool wide = false;                  // one 64-bit value: vals = {low, high}
 };
 
-// A flattened CGEvent payload (version 2).
-std::vector<uint8_t> cg_event(uint32_t type, uint32_t wid, float gx, float gy, float lx, float ly, uint32_t flags,
+// A flattened CGEvent payload (version 2). `time` is guest monotonic ns
+// (Kernel::now()), the clock the guest compares event timestamps with.
+std::vector<uint8_t> cg_event(uint64_t time, uint32_t type, uint32_t wid, float gx, float gy, float lx, float ly, uint32_t flags,
                               std::initializer_list<Field> fields);
-std::vector<uint8_t> cg_event(uint32_t type, uint32_t wid, float gx, float gy, float lx, float ly, uint32_t flags,
+std::vector<uint8_t> cg_event(uint64_t time, uint32_t type, uint32_t wid, float gx, float gy, float lx, float ly, uint32_t flags,
                               const std::vector<Field>& fields);
 
 // US keyboard virtual key codes for ASCII, and whether shift is needed.

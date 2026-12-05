@@ -43,7 +43,47 @@ Kernel::~Kernel() {
     dead_threads_.clear();
 }
 
-uint64_t Kernel::now() const { return host::monotonic_ns(); }
+uint64_t Kernel::now() const {
+    if (!cfg_.progress_clock || clock_thread_ == std::thread::id()) return host::monotonic_ns();
+    if (std::this_thread::get_id() != clock_thread_) return clock_last_.load(std::memory_order_relaxed);
+    const uint64_t wall = host::monotonic_ns();
+    uint64_t t;
+    if (wall - clock_wall_ < 1'000'000) {
+        t = clock_at_wall_ + (wall - clock_wall_);
+    } else {
+        t = clock_base_ + (host::thread_cpu_ns() - clock_cpu0_) + clock_idle_;
+        clock_wall_ = wall;
+        clock_at_wall_ = t;
+    }
+    // Readings can trail the extrapolation by up to a millisecond: hold.
+    t = std::max(t, clock_last_.load(std::memory_order_relaxed));
+    clock_last_.store(t, std::memory_order_relaxed);
+    return t;
+}
+
+void Kernel::start_clock() {
+    if (!cfg_.progress_clock) return;
+    clock_base_ = host::monotonic_ns();     // continues from the wall clock used until now
+    clock_cpu0_ = host::thread_cpu_ns();
+    clock_wall_ = clock_base_;
+    clock_at_wall_ = clock_base_;
+    clock_last_ = clock_base_;
+    clock_thread_ = std::this_thread::get_id();
+}
+
+// Nothing can run until a deadline or a host event. Under the progress clock
+// the time spent off the CPU here counts as guest time.
+void Kernel::idle_wait(int64_t timeout_ns) {
+    if (!cfg_.progress_clock) {
+        poll_host(timeout_ns);
+        return;
+    }
+    const uint64_t wall = host::monotonic_ns(), cpu = host::thread_cpu_ns();
+    poll_host(timeout_ns);
+    const uint64_t waited = host::monotonic_ns() - wall, used = host::thread_cpu_ns() - cpu;
+    if (waited > used) clock_idle_ += waited - used;
+    clock_wall_ = 0;                        // read the CPU clock next time
+}
 
 Task* Kernel::find_task(int pid) {
     for (auto& t : tasks_)
@@ -184,7 +224,7 @@ void Kernel::reap() {
     dead_tasks_.clear();
 }
 
-bool Kernel::slice_over() const { return now() >= slice_end_ && sched_.other_runnable(current_); }
+bool Kernel::slice_over() const { return sched_.other_runnable(current_) && now() >= slice_end_; }
 
 uint64_t Kernel::callout(uint64_t deadline, std::function<void()> fn) {
     uint64_t id = next_callout_++;
@@ -233,8 +273,9 @@ void Kernel::stall_breaker() {
         breaker_cv_.wait_for(g, period);
         if (stop_breaker_) break;
         Task* t = running_.load();
-        if (t && now() - last_trap_ns_.load() > cfg_.stall_ns) {
-            last_trap_ns_ = now();
+        const uint64_t wall = host::monotonic_ns();
+        if (t && wall - last_trap_ns_.load() > cfg_.stall_ns) {
+            last_trap_ns_ = wall;
             stalls_++;
             t->cpu().interrupt();
         }
@@ -269,7 +310,7 @@ void Kernel::run_thread(Thread* t) {
     current_ = t;
     uint64_t t0 = now();
     slice_end_ = t0 + cfg_.slice_ns;
-    last_trap_ns_ = t0;
+    last_trap_ns_ = host::monotonic_ns();
     running_ = &task;
     cpu::RunResult r = task.cpu().run(t->state, task);
     running_ = nullptr;
@@ -291,7 +332,9 @@ void Kernel::run_thread(Thread* t) {
 
 int Kernel::run() {
     std::lock_guard g(lock_);
+    start_clock();
     start_ns_ = now();
+    const uint64_t watchdog_start = host::monotonic_ns();   // the watchdog is a host limit
     uint64_t last_poll = 0;
     std::deque<std::pair<uint64_t, uint64_t>> busy;    // (end, duration) of recent slices
     const uint64_t idle_window = uint64_t(cfg_.idle_exit_s * 1e9);
@@ -304,7 +347,7 @@ int Kernel::run() {
         uint64_t t = now();
         uint64_t next_deadline = sched_.expire(t);
 
-        if (watchdog && t - start_ns_ > watchdog) {
+        if (watchdog && host::monotonic_ns() - watchdog_start > watchdog) {
             dump_threads(std::format("watchdog after {:g}s", cfg_.watchdog_s));
             return 124;
         }
@@ -336,7 +379,7 @@ int Kernel::run() {
                 if (!wake || c.deadline < wake) wake = c.deadline;
             int64_t timeout = 10'000'000;
             if (wake) timeout = std::min<int64_t>(timeout, int64_t(wake) - int64_t(now()));
-            poll_host(std::max<int64_t>(timeout, 0));
+            idle_wait(std::max<int64_t>(timeout, 0));
             continue;
         }
         uint64_t t0 = now();

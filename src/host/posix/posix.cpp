@@ -16,6 +16,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
@@ -159,6 +163,24 @@ uint64_t monotonic_ns() {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return uint64_t(ns_of(t));
 }
+
+#ifdef __EMSCRIPTEN__
+EM_JS(double, js_thread_cpu_us, (), {
+    if (typeof process !== 'undefined') {
+        const u = process.threadCpuUsage ? process.threadCpuUsage() : process.cpuUsage();
+        return u.user + u.system;
+    }
+    return performance.now() * 1000;
+});
+
+uint64_t thread_cpu_ns() { return uint64_t(js_thread_cpu_us()) * 1000; }
+#else
+uint64_t thread_cpu_ns() {
+    struct timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return uint64_t(ns_of(t));
+}
+#endif
 
 RealTime realtime() {
     struct timespec t;

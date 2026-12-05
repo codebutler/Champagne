@@ -68,6 +68,7 @@ and it runs about 3.5 times slower. From ssh, a scheduled task created with
 | `CHAMPAGNE_INPUT` | scripted input, e.g. `click 200,200; type Hello; key 36; wait 2` (coordinates in the largest window; `dclick` double-clicks; `gclick`, `gdclick`, `gdrag`, `gmove` take screen coordinates); starts 2 s after a document-sized window draws, or 6 s after any window does |
 | `CHAMPAGNE_SLICE`, `CHAMPAGNE_STALL` | time slice (20 ms) and stall-breaker threshold (200 ms) |
 | `CHAMPAGNE_BUDGET` | how a run of guest code that never traps is bounded: `off` (the stall-breaker thread interrupts it; the default where there are threads), `block` (charge each translated block's instruction count on entry, stop after 100,000; the default under WebAssembly), `instruction` (Unicorn's per-instruction count; for comparison only, about 3x slower than `block` under the wasm32 interpreter) |
+| `CHAMPAGNE_CLOCK` | guest monotonic time: `wall` (the host's clock; the native default) or `progress` (the kernel thread's CPU time while guest threads run plus elapsed time while none can, so a host stall can't expire a guest timeout; the WebAssembly default). The watchdog, `CHAMPAGNE_INPUT` waits and guest wall-clock time stay on host time |
 | `CHAMPAGNE_HLE` | guest-function overrides: `off`, or `-name,...` to disable some (see [architecture.md](architecture.md#guest-function-overrides-hle)) |
 | `CHAMPAGNE_BREAK` | debugging: `_symbol,_symbol+0x2a,...` prints registers and a backtrace when guest code gets there |
 

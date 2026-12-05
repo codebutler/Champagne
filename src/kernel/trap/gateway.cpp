@@ -5,6 +5,7 @@
 #include <mutex>
 
 #include "core/log.h"
+#include "host/host.h"
 #include "kernel/commpage/commpage.h"
 #include "kernel/kernel.h"
 #include "kernel/task.h"
@@ -43,7 +44,7 @@ void Task::trap(Thread& t, cpu::ThreadState& ts) {
 bool Task::on_trap(cpu::ThreadState& ts) {
     std::lock_guard g(k_.big_lock());
     Thread& t = *k_.current();
-    k_.last_trap_ns_ = k_.now();
+    k_.last_trap_ns_ = host::monotonic_ns();
     try {
         trap(t, ts);
     } catch (const GuestFault& f) {

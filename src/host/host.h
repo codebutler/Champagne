@@ -52,6 +52,10 @@ private:
 // ---- time -----------------------------------------------------------------
 
 uint64_t monotonic_ns();
+// CPU time used by the calling thread, ns (user + system). Under Node: the
+// main thread's (the process's on Node versions without threadCpuUsage);
+// in a browser, elapsed time.
+uint64_t thread_cpu_ns();
 struct RealTime {
     int64_t sec;
     int64_t nsec;
