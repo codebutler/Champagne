@@ -78,6 +78,12 @@ cp -cR warm/. run1                         # a copy per run; keep the times
 CHAMPAGNE_OVERLAY=$PWD/run1 node build-wasm/launcher/champagne.js --root /guest --overlay /overlay ...
 ```
 
+`-DCHAMPAGNE_ATTRIBUTION=ON` (or `CHAMPAGNE_ATTRIBUTION=ON` for the script)
+builds the CPU attribution probes that `tools/attribution/run.py` drives:
+document and completion marks, block and instruction counts, the font-wait
+trace and a deliberate host stall. Off (the default) none of it is
+compiled. See [wasm-attribution.md](wasm-attribution.md#reproduce).
+
 TextEdit's first document from a warm overlay took about 5.6 CPU seconds
 natively and 60-70 under Node on an M1 Pro ([wasm-attribution.md](wasm-attribution.md)).
 
@@ -135,4 +141,5 @@ Every test but `unit` and `layers` is skipped without `CHAMPAGNE_ROOT`.
 * [decisions/](decisions/): one short record per decision
 * [layer-backed-views.md](layer-backed-views.md): why Calculator's content is grey, and what fixing it needs
 * [protocols/cgs-protocol-10.6.md](protocols/cgs-protocol-10.6.md): the 10.6 WindowServer protocol
+* [wasm-spike.md](wasm-spike.md), [wasm-attribution.md](wasm-attribution.md): the WebAssembly build, its CPU costs and the fixes that came out of them
 * [handoff-2026-10-20.md](handoff-2026-10-20.md): the hand-off this project started from, with everything the Python prototype established

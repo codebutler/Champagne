@@ -1,0 +1,744 @@
+path	read_bytes	distinct_bytes	file_relative_64KiB_chunks
+/Applications/TextEdit.app/Contents/Info.plist	13706	6853	1
+/Applications/TextEdit.app/Contents/MacOS/TextEdit	574592	286768	5
+/Applications/TextEdit.app/Contents/PkgInfo	8	8	1
+/Applications/TextEdit.app/Contents/Resources/DocumentWindow.nib/keyedobjects.nib	3988	3988	1
+/Applications/TextEdit.app/Contents/Resources/English.lproj/Edit.nib/keyedobjects.nib	41536	41536	1
+/Applications/TextEdit.app/Contents/Resources/English.lproj/InfoPlist.strings	1798	1798	1
+/Applications/TextEdit.app/Contents/Resources/English.lproj/Localizable.strings	17322	17322	1
+/System/Library/Caches/com.apple.datadetectorscore.cache.urlifier.system	127768	127768	2
+/System/Library/ColorSync/Profiles/Generic Gray Profile.icc	1296	1296	1
+/System/Library/ColorSync/Profiles/Generic RGB Profile.icc	1328	1328	1
+/System/Library/ColorSync/Profiles/sRGB Profile.icc	62880	3144	1
+/System/Library/Colors/System.clr/System.clr	1923	1923	1
+/System/Library/CoreServices/CoreTypes.bundle/Contents/Info.plist	533800	66725	2
+/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/MachineTypes.bundle/Contents/Info.plist	5946	991	1
+/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RawCameraTypes.bundle/Info.plist	16104	2684	1
+/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/iLifeMediaBrowserTypes.bundle/Contents/Info.plist	9924	1654	1
+/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/Exceptions.plist	25095	8365	1
+/System/Library/CoreServices/SystemVersion.plist	2400	480	1
+/System/Library/CoreServices/checkfixlist	72316	72316	2
+/System/Library/Fonts/Helvetica.dfont	2414697	2414697	37
+/System/Library/Fonts/LucidaGrande.ttc	1757684	1757684	27
+/System/Library/Frameworks/AGL.framework/Versions/A/Resources/Info.plist	955	955	1
+/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	35264	13536	1
+/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vImage.framework/Versions/A/vImage	1944576	968192	15
+/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib	17466944	8729376	134
+/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libLAPACK.dylib	9517760	4754784	73
+/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libvDSP.dylib	671744	331776	6
+/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libvMisc.dylib	958848	475328	8
+/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/vecLib	35264	13536	1
+/System/Library/Frameworks/Accelerate.framework/Versions/A/Resources/Info.plist	874	874	1
+/System/Library/Frameworks/AddressBook.framework/Versions/A/Resources/Info.plist	678	678	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit	62067192	45385232	693
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/English.lproj/Accessibility.strings	9972	9972	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/English.lproj/Document.strings	26502	26502	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/English.lproj/InputManager.strings	3454	3454	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/English.lproj/MenuCommands.strings	7648	7648	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/English.lproj/NSTextRulerAccessory.nib/objects.nib	4649	4649	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/English.lproj/Placeholders.strings	2206	2206	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/English.lproj/Ruler.strings	5376	5376	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Info.plist	1426	713	1
+/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/StandardKeyBinding.dict	4551	4551	1
+/System/Library/Frameworks/AppKitScripting.framework/Versions/A/Resources/Info.plist	733	733	1
+/System/Library/Frameworks/AppleScriptKit.framework/Versions/A/Resources/Info.plist	777	777	1
+/System/Library/Frameworks/AppleScriptObjC.framework/Versions/A/Resources/Info.plist	694	694	1
+/System/Library/Frameworks/AppleShareClientCore.framework/Versions/A/Resources/Info.plist	1020	1020	1
+/System/Library/Frameworks/AppleTalk.framework/Versions/A/Resources/Info-macos.plist	542	542	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices	35680	13744	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/ATS	1599168	795488	13
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/AmericanTypewriter.ttc.DFE80_0.ATSD	330760	165380	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/AmericanTypewriter.ttc.DFE80_0.fontinfo	81944	81944	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Andale Mono.ttf.1AC84_0.ATSD	98928	49464	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Andale Mono.ttf.1AC84_0.fontinfo	14561	14561	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille Outline 6 Dot.ttf.406E8_0.ATSD	33896	16948	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille Outline 6 Dot.ttf.406E8_0.fontinfo	10449	10449	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille Outline 8 Dot.ttf.44994_0.ATSD	33896	16948	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille Outline 8 Dot.ttf.44994_0.fontinfo	10449	10449	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille Pinpoint 6 Dot.ttf.2CB28_0.ATSD	33928	16964	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille Pinpoint 6 Dot.ttf.2CB28_0.fontinfo	10456	10456	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille Pinpoint 8 Dot.ttf.2E4E4_0.ATSD	33928	16964	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille Pinpoint 8 Dot.ttf.2E4E4_0.fontinfo	10456	10456	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille.ttf.21318_0.ATSD	33528	16764	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Braille.ttf.21318_0.fontinfo	10353	10353	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Chancery.ttf.52388_0.ATSD	60888	30444	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Chancery.ttf.52388_0.fontinfo	13224	13224	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple LiGothic Medium.ttf.588B4C_0.ATSD	24584	12292	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple LiGothic Medium.ttf.588B4C_0.fontinfo	11799	11799	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple LiSung Light.ttf.8783C4_0.ATSD	24520	12260	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple LiSung Light.ttf.8783C4_0.fontinfo	11755	11755	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Symbols.ttf.16FB98_0.ATSD	224200	112100	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Apple Symbols.ttf.16FB98_0.fontinfo	28975	28975	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/AppleGothic.ttf.EAE718_0.ATSD	24600	12300	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/AppleGothic.ttf.EAE718_0.fontinfo	13237	13237	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/AquaKana.ttc.22CE9A8_0.ATSD	2391824	1195912	19
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/AquaKana.ttc.22CE9A8_0.fontinfo	24707	24707	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Black.ttf.1DEBC_0.ATSD	50856	25428	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Black.ttf.1DEBC_0.fontinfo	17251	17251	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Bold Italic.ttf.88650_0.ATSD	116568	58284	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Bold Italic.ttf.88650_0.fontinfo	18224	18224	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Bold.ttf.B7588_0.ATSD	153904	76952	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Bold.ttf.B7588_0.fontinfo	17417	17417	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Italic.ttf.87144_0.ATSD	116424	58212	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Italic.ttf.87144_0.fontinfo	17425	17425	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Narrow Bold Italic.ttf.2CE7C_0.ATSD	115000	57500	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Narrow Bold Italic.ttf.2CE7C_0.fontinfo	18098	18098	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Narrow Bold.ttf.2D064_0.ATSD	113008	56504	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Narrow Bold.ttf.2D064_0.fontinfo	17291	17291	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Narrow Italic.ttf.2D270_0.ATSD	113200	56600	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Narrow Italic.ttf.2D270_0.fontinfo	17335	17335	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Narrow.ttf.2BD24_0.ATSD	110504	55252	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Narrow.ttf.2BD24_0.fontinfo	14542	14542	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Rounded Bold.ttf.C090_0.ATSD	45432	22716	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Rounded Bold.ttf.C090_0.fontinfo	13942	13942	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Unicode.ttf.16331B8_0.ATSD	178248	89124	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial Unicode.ttf.16331B8_0.fontinfo	15199	15199	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial.ttf.BCC74_0.ATSD	153800	76900	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Arial.ttf.BCC74_0.fontinfo	14876	14876	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Baskerville.ttc.6D9EC_0.ATSD	175776	87888	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Baskerville.ttc.6D9EC_0.fontinfo	80537	80537	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/BiauKai.ttf.D44498_0.ATSD	24376	12188	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/BiauKai.ttf.D44498_0.fontinfo	13196	13196	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/BigCaslon.ttf.226B0_0.ATSD	35656	17828	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/BigCaslon.ttf.226B0_0.fontinfo	13575	13575	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Brush Script.ttf.DE0C_0.ATSD	49784	24892	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Brush Script.ttf.DE0C_0.fontinfo	16904	16904	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Chalkboard.ttc.2CF94_0.ATSD	93208	46604	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Chalkboard.ttc.2CF94_0.fontinfo	21484	21484	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Chalkduster.ttf.7A11C_0.ATSD	51424	25712	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Chalkduster.ttf.7A11C_0.fontinfo	11033	11033	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Cochin.ttc.D87C4_0.ATSD	141168	70584	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Cochin.ttc.D87C4_0.fontinfo	52272	52272	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Comic Sans MS Bold.ttf.1D538_0.ATSD	48056	24028	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Comic Sans MS Bold.ttf.1D538_0.fontinfo	17292	17292	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Comic Sans MS.ttf.2113C_0.ATSD	47928	23964	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Comic Sans MS.ttf.2113C_0.fontinfo	14503	14503	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Copperplate.ttc.386CC_0.ATSD	88872	44436	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Copperplate.ttc.386CC_0.fontinfo	41634	41634	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier New Bold Italic.ttf.7BB10_0.ATSD	109816	54908	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier New Bold Italic.ttf.7BB10_0.fontinfo	18167	18167	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier New Bold.ttf.A8E54_0.ATSD	139208	69604	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier New Bold.ttf.A8E54_0.fontinfo	17645	17645	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier New Italic.ttf.9004C_0.ATSD	109720	54860	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier New Italic.ttf.9004C_0.fontinfo	17657	17657	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier New.ttf.A7250_0.ATSD	139112	69556	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier New.ttf.A7250_0.fontinfo	14828	14828	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier.dfont.142875_0.ATSD	268800	134400	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Courier.dfont.142875_0.fontinfo	55310	55310	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Didot.ttc.562C0_0.ATSD	110568	55284	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Didot.ttc.562C0_0.fontinfo	42448	42448	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Futura.ttc.4E8CC_0.ATSD	143416	71708	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Futura.ttc.4E8CC_0.fontinfo	55758	55758	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Geeza Pro Bold.ttf.2951C_0.ATSD	85752	42876	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Geeza Pro Bold.ttf.2951C_0.fontinfo	12525	12525	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Geeza Pro.ttf.2935C_0.ATSD	81952	40976	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Geeza Pro.ttf.2935C_0.fontinfo	12545	12545	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Geneva.dfont.CE912_0.ATSD	128160	64080	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Geneva.dfont.CE912_0.fontinfo	22478	22478	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Georgia Bold Italic.ttf.28E34_0.ATSD	48832	24416	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Georgia Bold Italic.ttf.28E34_0.fontinfo	17769	17769	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Georgia Bold.ttf.24520_0.ATSD	48608	24304	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Georgia Bold.ttf.24520_0.fontinfo	16958	16958	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Georgia Italic.ttf.28558_0.ATSD	48616	24308	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Georgia Italic.ttf.28558_0.fontinfo	17006	17006	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Georgia.ttf.26FA8_0.ATSD	48480	24240	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Georgia.ttf.26FA8_0.fontinfo	14433	14433	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/GillSans.ttc.8FE50_0.ATSD	211064	105532	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/GillSans.ttc.8FE50_0.fontinfo	81321	81321	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Gungseouche.ttf.A25310_0.ATSD	25040	12520	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Gungseouche.ttf.A25310_0.fontinfo	13165	13165	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/HeadlineA.ttf.128B68_0.ATSD	25136	12568	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/HeadlineA.ttf.128B68_0.fontinfo	13209	13209	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hei.ttf.727BA0_0.ATSD	24264	12132	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hei.ttf.727BA0_0.fontinfo	10411	10411	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Helvetica.dfont.24D869_0.ATSD	378448	189224	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Helvetica.dfont.24D869_0.fontinfo	55720	55720	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/HelveticaLight.ttf.D9CC_0.ATSD	37032	18516	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/HelveticaLight.ttf.D9CC_0.fontinfo	11439	11439	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/HelveticaLightItalic.ttf.C71C_0.ATSD	37232	18616	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/HelveticaLightItalic.ttf.C71C_0.fontinfo	11495	11495	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/HelveticaNeue.dfont.1577FB_0.ATSD	397528	198764	4
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/HelveticaNeue.dfont.1577FB_0.fontinfo	154934	154934	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Herculanum.ttf.19F18_0.ATSD	37712	18856	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Herculanum.ttf.19F18_0.fontinfo	13075	13075	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hiragino Sans GB W3.otf.C90F14_0.ATSD	837000	418500	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hiragino Sans GB W3.otf.C90F14_0.fontinfo	20595	20595	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hiragino Sans GB W6.otf.CA0158_0.ATSD	836992	418496	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hiragino Sans GB W6.otf.CA0158_0.fontinfo	20592	20592	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hoefler Text Ornaments.ttf.9F28_0.ATSD	31936	15968	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hoefler Text Ornaments.ttf.9F28_0.fontinfo	12555	12555	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hoefler Text.ttc.18D228_0.ATSD	288760	144380	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Hoefler Text.ttc.18D228_0.fontinfo	53398	53398	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Impact.ttf.21CF8_0.ATSD	50248	25124	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Impact.ttf.21CF8_0.fontinfo	14438	14438	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Kai.ttf.785EDC_0.ATSD	24256	12128	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Kai.ttf.785EDC_0.fontinfo	10411	10411	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Keyboard.ttf.6F94_0.ATSD	29264	14632	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Keyboard.ttf.6F94_0.fontinfo	10342	10342	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/LastResort.ttf.D4050C_0.ATSD	296744	148372	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/LastResort.ttf.D4050C_0.fontinfo	141674	141674	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/LucidaGrande.ttc.1AD1F4_0.ATSD	253392	126696	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/LucidaGrande.ttc.1AD1F4_0.fontinfo	28077	28077	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/MarkerFelt.ttc.84E6C_0.ATSD	191912	95956	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/MarkerFelt.ttc.84E6C_0.fontinfo	26640	26640	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Menlo.ttc.2127F0_0.ATSD	399664	199832	4
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Menlo.ttc.2127F0_0.fontinfo	47902	47902	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Microsoft Sans Serif.ttf.9F3D8_0.ATSD	143224	71612	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Microsoft Sans Serif.ttf.9F3D8_0.fontinfo	14522	14522	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Monaco.dfont.88B7B_0.ATSD	82544	41272	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Monaco.dfont.88B7B_0.fontinfo	14266	14266	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Optima.ttc.8CFB4_0.ATSD	144928	72464	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Optima.ttc.8CFB4_0.fontinfo	69797	69797	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Osaka.ttf.3768E0_0.ATSD	24168	12084	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Osaka.ttf.3768E0_0.fontinfo	10663	10663	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/OsakaMono.ttf.233448_0.ATSD	24328	12164	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/OsakaMono.ttf.233448_0.fontinfo	10720	10720	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/PCmyoungjo.ttf.90E188_0.ATSD	25072	12536	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/PCmyoungjo.ttf.90E188_0.fontinfo	13178	13178	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Papyrus.ttc.33000_0.ATSD	83408	41704	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Papyrus.ttc.33000_0.fontinfo	26190	26190	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Pilgiche.ttf.475B1C_0.ATSD	24992	12496	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Pilgiche.ttf.475B1C_0.fontinfo	13136	13136	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/STHeiti Light.ttc.34C49C0_0.ATSD	1640392	820196	13
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/STHeiti Light.ttc.34C49C0_0.fontinfo	44334	44334	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/STHeiti Medium.ttc.34D0978_0.ATSD	1156256	578128	9
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/STHeiti Medium.ttc.34D0978_0.fontinfo	44272	44272	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Skia.ttf.74208_0.ATSD	50616	25308	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Skia.ttf.74208_0.fontinfo	141872	141872	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Symbol.ttf.193E8_0.ATSD	40176	20088	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Symbol.ttf.193E8_0.fontinfo	12756	12756	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Tahoma Bold.ttf.990F0_0.ATSD	146704	73352	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Tahoma Bold.ttf.990F0_0.fontinfo	17389	17389	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Tahoma.ttf.A64A0_0.ATSD	146600	73300	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Tahoma.ttf.A64A0_0.fontinfo	14772	14772	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Thonburi.ttf.368AC_0.ATSD	61840	30920	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Thonburi.ttf.368AC_0.fontinfo	12945	12945	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ThonburiBold.ttf.3E5B4_0.ATSD	61904	30952	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ThonburiBold.ttf.3E5B4_0.fontinfo	13767	13767	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times New Roman Bold Italic.ttf.975E8_0.ATSD	114968	57484	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times New Roman Bold Italic.ttf.975E8_0.fontinfo	18782	18782	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times New Roman Bold.ttf.CD9B8_0.ATSD	152856	76428	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times New Roman Bold.ttf.CD9B8_0.fontinfo	17975	17975	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times New Roman Italic.ttf.A132C_0.ATSD	114808	57404	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times New Roman Italic.ttf.A132C_0.fontinfo	17987	17987	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times New Roman.ttf.CBB94_0.ATSD	152784	76392	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times New Roman.ttf.CBB94_0.fontinfo	14974	14974	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times.dfont.1AB423_0.ATSD	325784	162892	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Times.dfont.1AB423_0.fontinfo	57882	57882	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Trebuchet MS Bold Italic.ttf.21730_0.ATSD	47800	23900	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Trebuchet MS Bold Italic.ttf.21730_0.fontinfo	18042	18042	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Trebuchet MS Bold.ttf.1F950_0.ATSD	47536	23768	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Trebuchet MS Bold.ttf.1F950_0.fontinfo	17239	17239	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Trebuchet MS Italic.ttf.235B4_0.ATSD	47656	23828	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Trebuchet MS Italic.ttf.235B4_0.fontinfo	17283	17283	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Trebuchet MS.ttf.21E60_0.ATSD	47416	23708	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Trebuchet MS.ttf.21E60_0.fontinfo	14490	14490	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Verdana Bold Italic.ttf.2A44C_0.ATSD	61344	30672	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Verdana Bold Italic.ttf.2A44C_0.fontinfo	17803	17803	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Verdana Bold.ttf.256AC_0.ATSD	61040	30520	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Verdana Bold.ttf.256AC_0.fontinfo	16762	16762	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Verdana Italic.ttf.2AA14_0.ATSD	61144	30572	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Verdana Italic.ttf.2AA14_0.fontinfo	17040	17040	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Verdana.ttf.2D74C_0.ATSD	60960	30480	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Verdana.ttf.2D74C_0.fontinfo	14467	14467	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Webdings.ttf.1E594_0.ATSD	47208	23604	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Webdings.ttf.1E594_0.fontinfo	13648	13648	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Wingdings 2.ttf.10CA0_0.ATSD	41880	20940	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Wingdings 2.ttf.10CA0_0.fontinfo	12283	12283	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Wingdings 3.ttf.95A4_0.ATSD	41336	20668	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Wingdings 3.ttf.95A4_0.fontinfo	12283	12283	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Wingdings.ttf.15170_0.ATSD	54552	27276	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Wingdings.ttf.15170_0.fontinfo	12303	12303	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ZapfDingbats.ttf.25B80_0.ATSD	28408	14204	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ZapfDingbats.ttf.25B80_0.fontinfo	12600	12600	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Zapfino.ttf.811CC_0.ATSD	83032	41516	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/Zapfino.ttf.811CC_0.fontinfo	13360	13360	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ丸ゴ Pro W4.otf.9A4270_0.ATSD	51112	25556	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ丸ゴ Pro W4.otf.9A4270_0.fontinfo	20867	20867	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ丸ゴ ProN W4.otf.8DED54_0.ATSD	792320	396160	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ丸ゴ ProN W4.otf.8DED54_0.fontinfo	20917	20917	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ明朝 Pro W3.otf.B0B538_0.ATSD	51056	25528	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ明朝 Pro W3.otf.B0B538_0.fontinfo	20820	20820	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ明朝 Pro W6.otf.A940AC_0.ATSD	51080	25540	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ明朝 Pro W6.otf.A940AC_0.fontinfo	20820	20820	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ明朝 ProN W3.otf.947D04_0.ATSD	792304	396152	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ明朝 ProN W3.otf.947D04_0.fontinfo	20929	20929	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ明朝 ProN W6.otf.963058_0.ATSD	792328	396164	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ明朝 ProN W6.otf.963058_0.fontinfo	20929	20929	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ Pro W3.otf.8EDB6C_0.ATSD	51208	25604	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ Pro W3.otf.8EDB6C_0.fontinfo	20867	20867	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ Pro W6.otf.875EBC_0.ATSD	51128	25564	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ Pro W6.otf.875EBC_0.fontinfo	20867	20867	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ ProN W3.otf.729100_0.ATSD	792456	396228	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ ProN W3.otf.729100_0.fontinfo	20972	20972	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ ProN W6.otf.734B20_0.ATSD	792376	396188	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ ProN W6.otf.734B20_0.fontinfo	20972	20972	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ Std W8.otf.414230_0.ATSD	226752	113376	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ Std W8.otf.414230_0.fontinfo	12605	12605	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ StdN W8.otf.37EEB0_0.ATSD	531568	265784	5
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/ヒラギノ角ゴ StdN W8.otf.37EEB0_0.fontinfo	20846	20846	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/儷黑 Pro.ttf.A52894_0.ATSD	40832	20416	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/儷黑 Pro.ttf.A52894_0.fontinfo	21479	21479	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/华文细黑.ttf.1058B8C_0.ATSD	460728	230364	4
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/华文细黑.ttf.1058B8C_0.fontinfo	22762	22762	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/华文黑体.ttf.CFFEF8_0.ATSD	411184	205592	4
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/FontInfo/华文黑体.ttf.CFFEF8_0.fontinfo	22797	22797	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/Info.plist	8437	649	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/ReadOnlyDB/annex_aux	16281	6561	30
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/ReadOnlyDB/font	581972	219136	4
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/ReadOnlyDB/fontregistry.readonly	10356	10240	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libATSServer.dylib	5472128	2643776	41
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontParser.dylib	9064720	1808848	28
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontRegistry.dylib	382560	378464	6
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontRegistryServer.dylib	440000	435904	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontWorkerAccess.dylib	66592	62496	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libTrueTypeScaler.dylib	266016	261920	4
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/fontd	175488	87472	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/fontworker	429360	428816	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/genatsdb	256704	63904	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ColorSync.framework/Versions/A/ColorSync	2096480	1044144	16
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ColorSync.framework/Versions/A/Resources/Info.plist	937	937	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	16622752	8307280	127
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/CoreGraphics.framework/Versions/A/Resources/libCGXType.A.dylib	52752	48656	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/CoreGraphics.framework/Versions/A/Resources/libCSync.A.dylib	98672	94576	2
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/CoreGraphics.framework/Versions/A/Resources/libRIP.A.dylib	348656	344560	6
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/CoreText.framework/Versions/A/CoreText	1555136	773472	12
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/CoreText.framework/Versions/A/Resources/Info.plist	614	614	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices	1035488	513648	8
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/Resources/Info.plist	1457	1457	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/ImageIO	4443392	2217600	34
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources/Info.plist	782	782	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources/libGIF.dylib	92256	42032	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources/libJPEG.dylib	386944	189376	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources/libPng.dylib	318112	154960	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources/libRadiance.dylib	63424	27616	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources/libTIFF.dylib	755392	373600	6
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/LangAnalysis.framework/Versions/A/LangAnalysis	299936	145872	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/LangAnalysis.framework/Versions/A/Resources/Info.plist	1101	1101	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/PrintCore.framework/Versions/A/PrintCore	1532544	762176	12
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/PrintCore.framework/Versions/A/Resources/Info.plist	1713	1713	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/QD.framework/Versions/A/QD	740160	365984	7
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/QD.framework/Versions/A/Resources/Info.plist	1115	1115	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/SpeechSynthesis.framework/Versions/A/Resources/Info.plist	1008	1008	1
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/SpeechSynthesis.framework/Versions/A/SpeechSynthesis	316576	154192	3
+/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Resources/Info.plist	788	788	1
+/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox	1762576	1758480	27
+/System/Library/Frameworks/AudioToolbox.framework/Versions/A/Resources/Info.plist	743	743	1
+/System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit	30224	26128	1
+/System/Library/Frameworks/AudioUnit.framework/Versions/A/Resources/Info.plist	732	732	1
+/System/Library/Frameworks/CalendarStore.framework/Versions/A/Resources/Info.plist	675	675	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/CarbonSound.framework/Versions/A/Resources/Info.plist	1161	1161	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/CommonPanels.framework/Versions/A/Resources/Info.plist	1141	1141	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/HIToolbox	18278888	13917168	213
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/Resources/Extras2.rsrc	5425538	5425538	83
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/Resources/Info.plist	7322	3661	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HTMLRendering.framework/Versions/A/Resources/Info.plist	1075	1075	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/Help.framework/Versions/A/Resources/Info.plist	976	976	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/ImageCapture.framework/Versions/A/Resources/Info.plist	872	872	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/Ink.framework/Versions/A/Ink	928032	923936	15
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/Ink.framework/Versions/A/Resources/Info.plist	972	972	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/NavigationServices.framework/Versions/A/Resources/Info.plist	924	924	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/OpenScripting.framework/Versions/A/Resources/Info.plist	15210	15210	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/Print.framework/Versions/A/Resources/Info.plist	853	853	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/SecurityHI.framework/Versions/A/Resources/Info.plist	862	862	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/SpeechRecognition.framework/Versions/A/Resources/Info.plist	1062	1062	1
+/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/SpeechRecognition.framework/Versions/A/SpeechRecognition	90192	86096	2
+/System/Library/Frameworks/Carbon.framework/Versions/A/Resources/Info.plist	700	700	1
+/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa	17776	13680	1
+/System/Library/Frameworks/Cocoa.framework/Versions/A/Resources/Info-macos.plist	518	518	1
+/System/Library/Frameworks/Collaboration.framework/Versions/A/Resources/Info.plist	726	726	1
+/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio	748384	744288	12
+/System/Library/Frameworks/CoreAudio.framework/Versions/A/Resources/Info.plist	741	741	1
+/System/Library/Frameworks/CoreAudioKit.framework/Versions/A/Resources/Info.plist	735	735	1
+/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData	1932912	1928816	30
+/System/Library/Frameworks/CoreData.framework/Versions/A/Resources/Info.plist	715	715	1
+/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	58336928	7869232	121
+/System/Library/Frameworks/CoreFoundation.framework/Versions/A/Resources/Info.plist	475	475	1
+/System/Library/Frameworks/CoreLocation.framework/Versions/A/Resources/Info.plist	714	714	1
+/System/Library/Frameworks/CoreMIDI.framework/Versions/A/Resources/Info.plist	725	725	1
+/System/Library/Frameworks/CoreMIDIServer.framework/Versions/A/Resources/Info.plist	743	743	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices	178080	13712	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/AE.framework/Versions/A/AE	3545760	350480	6
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/AE.framework/Versions/A/Resources/Info.plist	929	929	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework/Versions/A/CFNetwork	13323360	1328240	21
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework/Versions/A/Resources/Info.plist	728	728	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/A/CarbonCore	61808992	11612256	178
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/A/Resources/Info.plist	944	944	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/A/Support/coreservicesd	102400	50928	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/DictionaryServices.framework/Versions/A/DictionaryServices	2748480	270752	5
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/DictionaryServices.framework/Versions/A/Resources/Info.plist	747	747	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices	9450400	940944	15
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Resources/Info.plist	1180	1180	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister	1185920	197472	4
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lssave	135776	67616	2
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Metadata	4463520	442256	7
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Resources/Info.plist	719	719	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/OSServices.framework/Versions/A/OSServices	11417760	1137680	18
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/OSServices.framework/Versions/A/Resources/Info.plist	1418	1418	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/SearchKit.framework/Versions/A/Resources/Info.plist	720	720	1
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/SearchKit.framework/Versions/A/SearchKit	8503680	846272	13
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Resources/Info.plist	710	710	1
+/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo	261184	257088	4
+/System/Library/Frameworks/CoreVideo.framework/Versions/A/Resources/Info.plist	728	728	1
+/System/Library/Frameworks/CoreWLAN.framework/Versions/A/Resources/Info.plist	790	790	1
+/System/Library/Frameworks/DVComponentGlue.framework/Versions/A/Resources/Info.plist	1052	1052	1
+/System/Library/Frameworks/DVDPlayback.framework/Versions/A/Resources/Info.plist	803	803	1
+/System/Library/Frameworks/DirectoryService.framework/Versions/A/DirectoryService	179488	175392	3
+/System/Library/Frameworks/DirectoryService.framework/Versions/A/Resources/Info.plist	759	759	1
+/System/Library/Frameworks/DiscRecording.framework/Versions/A/Resources/Info.plist	735	735	1
+/System/Library/Frameworks/DiscRecordingUI.framework/Versions/A/Resources/Info.plist	784	784	1
+/System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration	691680	65072	1
+/System/Library/Frameworks/DiskArbitration.framework/Versions/A/Resources/Info.plist	848	848	1
+/System/Library/Frameworks/DrawSprocket.framework/Versions/A/Resources/Info.plist	1137	1137	1
+/System/Library/Frameworks/ExceptionHandling.framework/Versions/A/Resources/Info.plist	739	739	1
+/System/Library/Frameworks/FWAUserLib.framework/Versions/A/Resources/Info.plist	827	827	1
+/System/Library/Frameworks/ForceFeedback.framework/Versions/A/Resources/Info.plist	842	842	1
+/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation	24328624	11794816	180
+/System/Library/Frameworks/Foundation.framework/Versions/C/Resources/Info.plist	379	379	1
+/System/Library/Frameworks/GLUT.framework/Versions/A/Resources/Info.plist	872	872	1
+/System/Library/Frameworks/ICADevices.framework/Versions/A/Resources/Info.plist	1000	1000	1
+/System/Library/Frameworks/IMCore.framework/Versions/A/Resources/Info.plist	719	719	1
+/System/Library/Frameworks/IOBluetooth.framework/Versions/A/Resources/Info.plist	952	952	1
+/System/Library/Frameworks/IOBluetoothUI.framework/Versions/A/Resources/Info.plist	958	958	1
+/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit	5431520	539056	9
+/System/Library/Frameworks/IOKit.framework/Versions/A/Resources/Info.plist	766	766	1
+/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface	64528	60432	1
+/System/Library/Frameworks/IOSurface.framework/Versions/A/Resources/Info.plist	769	769	1
+/System/Library/Frameworks/ImageCaptureCore.framework/Versions/A/Resources/Info.plist	741	741	1
+/System/Library/Frameworks/InputMethodKit.framework/Versions/A/Resources/Info.plist	731	731	1
+/System/Library/Frameworks/InstallerPlugins.framework/Versions/A/Resources/Info.plist	738	738	1
+/System/Library/Frameworks/InstantMessage.framework/Versions/A/Resources/Info.plist	750	750	1
+/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Resources/Info.plist	987	987	1
+/System/Library/Frameworks/Kerberos.framework/Versions/A/Kerberos	1754944	873376	14
+/System/Library/Frameworks/Kerberos.framework/Versions/A/Resources/Info.plist	882	882	1
+/System/Library/Frameworks/Kernel.framework/Versions/A/Resources/Info.plist	658	658	1
+/System/Library/Frameworks/LDAP.framework/Versions/A/Resources/Info.plist	810	810	1
+/System/Library/Frameworks/LatentSemanticMapping.framework/Versions/A/Resources/Info.plist	827	827	1
+/System/Library/Frameworks/Message.framework/Versions/B/Resources/Info.plist	866	866	1
+/System/Library/Frameworks/NetFS.framework/Versions/A/NetFS	1061600	102064	2
+/System/Library/Frameworks/NetFS.framework/Versions/A/Resources/Info.plist	708	708	1
+/System/Library/Frameworks/OSAKit.framework/Versions/A/Resources/Info.plist	771	771	1
+/System/Library/Frameworks/OpenAL.framework/Versions/A/Resources/Info.plist	756	756	1
+/System/Library/Frameworks/OpenCL.framework/Versions/A/OpenCL	188400	184304	3
+/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources/Info.plist	803	803	1
+/System/Library/Frameworks/OpenDirectory.framework/Versions/A/Frameworks/CFOpenDirectory.framework/Versions/A/CFOpenDirectory	193376	189280	3
+/System/Library/Frameworks/OpenDirectory.framework/Versions/A/OpenDirectory	71024	66928	2
+/System/Library/Frameworks/OpenDirectory.framework/Versions/A/Resources/Info.plist	673	673	1
+/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libCoreVMClient.dylib	38720	34624	1
+/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGFXShared.dylib	48832	44736	1
+/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.dylib	154688	150592	3
+/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGLImage.dylib	237504	233408	4
+/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGLProgrammability.dylib	1288464	1284368	20
+/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGLU.dylib	366240	362144	6
+/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL	99392	95296	2
+/System/Library/Frameworks/OpenGL.framework/Versions/A/Resources/Info.plist	784	784	1
+/System/Library/Frameworks/PCSC.framework/Versions/A/Resources/Info.plist	703	703	1
+/System/Library/Frameworks/PreferencePanes.framework/Versions/A/Resources/Info.plist	688	688	1
+/System/Library/Frameworks/PubSub.framework/Versions/A/Resources/Info.plist	711	711	1
+/System/Library/Frameworks/Python.framework/Versions/2.6/Resources/Info.plist	873	873	1
+/System/Library/Frameworks/QTKit.framework/Versions/A/Resources/Info.plist	798	798	1
+/System/Library/Frameworks/Quartz.framework/Versions/A/Resources/Info.plist	663	663	1
+/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore	5025008	5020912	77
+/System/Library/Frameworks/QuartzCore.framework/Versions/A/Resources/Info.plist	733	733	1
+/System/Library/Frameworks/QuickLook.framework/Versions/A/Resources/Info.plist	384	384	1
+/System/Library/Frameworks/QuickTime.framework/Versions/A/Resources/Info.plist	1346	1346	1
+/System/Library/Frameworks/Ruby.framework/Versions/1.8/Resources/Info.plist	942	942	1
+/System/Library/Frameworks/RubyCocoa.framework/Versions/A/Resources/Info.plist	922	922	1
+/System/Library/Frameworks/ScreenSaver.framework/Versions/A/Resources/Info.plist	554	554	1
+/System/Library/Frameworks/Scripting.framework/Versions/A/Resources/Info.plist	715	715	1
+/System/Library/Frameworks/ScriptingBridge.framework/Versions/A/Resources/Info.plist	687	687	1
+/System/Library/Frameworks/Security.framework/Versions/A/Resources/Info.plist	665	665	1
+/System/Library/Frameworks/Security.framework/Versions/A/Security	36729760	3668880	56
+/System/Library/Frameworks/SecurityFoundation.framework/Versions/A/SecurityFoundation	845488	841392	13
+/System/Library/Frameworks/SecurityInterface.framework/Versions/A/Resources/Info.plist	855	855	1
+/System/Library/Frameworks/ServerNotification.framework/Versions/A/Resources/Info.plist	751	751	1
+/System/Library/Frameworks/ServiceManagement.framework/Versions/A/Resources/Info.plist	744	744	1
+/System/Library/Frameworks/SyncServices.framework/Versions/A/Resources/Info.plist	798	798	1
+/System/Library/Frameworks/System.framework/Versions/B/Resources/Info.plist	789	789	1
+/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/Resources/Info.plist	811	811	1
+/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration	4178240	413728	7
+/System/Library/Frameworks/TWAIN.framework/Versions/A/Resources/Info.plist	1082	1082	1
+/System/Library/Frameworks/Tcl.framework/Versions/8.5/Resources/Info.plist	1234	1234	1
+/System/Library/Frameworks/Tk.framework/Versions/8.5/Resources/Info.plist	1215	1215	1
+/System/Library/Frameworks/VideoDecodeAcceleration.framework/Versions/A/Resources/Info.plist	756	756	1
+/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist	758	758	1
+/System/Library/Frameworks/XgridFoundation.framework/Versions/A/Resources/Info.plist	846	846	1
+/System/Library/Frameworks/vecLib.framework/Versions/A/Resources/Info.plist	977	977	1
+/System/Library/Frameworks/vecLib.framework/Versions/A/vecLib	17632	13536	1
+/System/Library/Keyboard Layouts/AppleKeyboardLayouts.bundle/Contents/Info.plist	1464	732	1
+/System/Library/Keyboard Layouts/AppleKeyboardLayouts.bundle/Contents/Resources/AppleKeyboardLayouts-L.dat	802460	802460	13
+/System/Library/Keyboard Layouts/AppleKeyboardLayouts.bundle/Contents/Resources/English.lproj/InfoPlist.strings	7504	7504	1
+/System/Library/LaunchAgents/com.apple.AOSNotificationOSX.plist	540	540	1
+/System/Library/LaunchAgents/com.apple.AddressBook.abd.plist	613	613	1
+/System/Library/LaunchAgents/com.apple.AppleGraphicsWarning.plist	544	544	1
+/System/Library/LaunchAgents/com.apple.BezelUI.plist	603	603	1
+/System/Library/LaunchAgents/com.apple.CoreLocationAgent.plist	578	578	1
+/System/Library/LaunchAgents/com.apple.DictionaryPanelHelper.plist	567	567	1
+/System/Library/LaunchAgents/com.apple.Dock.plist	682	682	1
+/System/Library/LaunchAgents/com.apple.FileSyncAgent.plist	1036	1036	1
+/System/Library/LaunchAgents/com.apple.Finder.plist	544	544	1
+/System/Library/LaunchAgents/com.apple.FontRegistryUIAgent.plist	579	579	1
+/System/Library/LaunchAgents/com.apple.FontValidator.plist	588	588	1
+/System/Library/LaunchAgents/com.apple.FontValidatorConduit.plist	569	569	1
+/System/Library/LaunchAgents/com.apple.FontWorker.plist	610	610	1
+/System/Library/LaunchAgents/com.apple.Kerberos.renew.plist	552	552	1
+/System/Library/LaunchAgents/com.apple.KerberosHelper.LKDCHelper.plist	683	683	1
+/System/Library/LaunchAgents/com.apple.NetworkDiagnostics.plist	585	585	1
+/System/Library/LaunchAgents/com.apple.PCIESlotCheck.plist	435	435	1
+/System/Library/LaunchAgents/com.apple.PreferenceSyncAgent.plist	588	588	1
+/System/Library/LaunchAgents/com.apple.PubSub.Agent.plist	1009	1009	1
+/System/Library/LaunchAgents/com.apple.RemoteDesktop.plist	715	715	1
+/System/Library/LaunchAgents/com.apple.RemoteUI.plist	569	569	1
+/System/Library/LaunchAgents/com.apple.ReportCrash.Self.plist	619	619	1
+/System/Library/LaunchAgents/com.apple.ReportCrash.plist	686	686	1
+/System/Library/LaunchAgents/com.apple.ReportPanic.plist	509	509	1
+/System/Library/LaunchAgents/com.apple.ScreenReaderUIServer.plist	1103	1103	1
+/System/Library/LaunchAgents/com.apple.ScreenSharing.plist	673	673	1
+/System/Library/LaunchAgents/com.apple.ServerScanner.plist	518	518	1
+/System/Library/LaunchAgents/com.apple.ServiceManagement.LoginItems.plist	514	514	1
+/System/Library/LaunchAgents/com.apple.SubmitDiagInfo.plist	584	584	1
+/System/Library/LaunchAgents/com.apple.SystemUIServer.plist	1069	1069	1
+/System/Library/LaunchAgents/com.apple.TrustEvaluationAgent.plist	667	667	1
+/System/Library/LaunchAgents/com.apple.UserEventAgent-Aqua.plist	602	602	1
+/System/Library/LaunchAgents/com.apple.UserEventAgent-LoginWindow.plist	583	583	1
+/System/Library/LaunchAgents/com.apple.VoiceOver.plist	1586	1586	1
+/System/Library/LaunchAgents/com.apple.WebKit.PluginAgent.plist	563	563	1
+/System/Library/LaunchAgents/com.apple.alf.useragent.plist	509	509	1
+/System/Library/LaunchAgents/com.apple.coredata.externalrecordswriter.plist	543	543	1
+/System/Library/LaunchAgents/com.apple.coremedia.videodecoder.plist	714	714	1
+/System/Library/LaunchAgents/com.apple.coreservices.uiagent.plist	636	636	1
+/System/Library/LaunchAgents/com.apple.cvmsCompAgent_i386.plist	776	776	1
+/System/Library/LaunchAgents/com.apple.cvmsCompAgent_ppc.plist	773	773	1
+/System/Library/LaunchAgents/com.apple.cvmsCompAgent_x86_64.plist	782	782	1
+/System/Library/LaunchAgents/com.apple.datadetectors.compiler.plist	617	617	1
+/System/Library/LaunchAgents/com.apple.familycontrols.useragent.plist	557	557	1
+/System/Library/LaunchAgents/com.apple.fontd.useragent.plist	580	580	1
+/System/Library/LaunchAgents/com.apple.gssd-agent.plist	1014	1014	1
+/System/Library/LaunchAgents/com.apple.helpd.plist	618	618	1
+/System/Library/LaunchAgents/com.apple.imklaunchagent.plist	641	641	1
+/System/Library/LaunchAgents/com.apple.installd.user.plist	508	508	1
+/System/Library/LaunchAgents/com.apple.isst.plist	501	501	1
+/System/Library/LaunchAgents/com.apple.metadata.mdwrite.plist	626	626	1
+/System/Library/LaunchAgents/com.apple.midiserver.plist	585	585	1
+/System/Library/LaunchAgents/com.apple.netauth.useragent.plist	595	595	1
+/System/Library/LaunchAgents/com.apple.parentalcontrols.check.plist	404	404	1
+/System/Library/LaunchAgents/com.apple.pboard.plist	560	560	1
+/System/Library/LaunchAgents/com.apple.pbs.plist	667	667	1
+/System/Library/LaunchAgents/com.apple.pcastuploader.plist	781	781	1
+/System/Library/LaunchAgents/com.apple.pictd.plist	404	404	1
+/System/Library/LaunchAgents/com.apple.quicklook.plist	637	637	1
+/System/Library/LaunchAgents/com.apple.scrod.plist	883	883	1
+/System/Library/LaunchAgents/com.apple.store_helper.plist	663	663	1
+/System/Library/LaunchAgents/com.apple.storeagent.plist	636	636	1
+/System/Library/LaunchAgents/com.apple.syncservices.SyncServer.plist	690	690	1
+/System/Library/LaunchAgents/com.apple.syncservices.uihandler.plist	680	680	1
+/System/Library/LaunchAgents/com.apple.tiswitcher.plist	805	805	1
+/System/Library/LaunchAgents/com.apple.unmountassistant.useragent.plist	522	522	1
+/System/Library/LaunchAgents/com.apple.warmd_agent.plist	774	774	1
+/System/Library/LaunchAgents/edu.mit.Kerberos.CCacheServer.plist	920	920	1
+/System/Library/LaunchAgents/edu.mit.Kerberos.KerberosAgent.plist	750	750	1
+/System/Library/LaunchAgents/org.openbsd.ssh-agent.plist	596	596	1
+/System/Library/LaunchDaemons/bootps.plist	678	678	1
+/System/Library/LaunchDaemons/com.apple.APNBridge.plist	484	484	1
+/System/Library/LaunchDaemons/com.apple.AppleFileServer.plist	811	811	1
+/System/Library/LaunchDaemons/com.apple.CoreRAID.plist	626	626	1
+/System/Library/LaunchDaemons/com.apple.DiagnosticReportCleanUp.plist	691	691	1
+/System/Library/LaunchDaemons/com.apple.DirectoryServices.plist	797	797	1
+/System/Library/LaunchDaemons/com.apple.DirectoryServicesLocal.plist	528	528	1
+/System/Library/LaunchDaemons/com.apple.DumpPanic.plist	352	352	1
+/System/Library/LaunchDaemons/com.apple.FileSyncAgent.sshd.plist	952	952	1
+/System/Library/LaunchDaemons/com.apple.FontWorker.plist	610	610	1
+/System/Library/LaunchDaemons/com.apple.IFCStart.plist	372	372	1
+/System/Library/LaunchDaemons/com.apple.IIDCAssistant.plist	627	627	1
+/System/Library/LaunchDaemons/com.apple.InternetSharing.plist	477	477	1
+/System/Library/LaunchDaemons/com.apple.KerberosAutoConfig.plist	525	525	1
+/System/Library/LaunchDaemons/com.apple.KernelEventAgent.plist	449	449	1
+/System/Library/LaunchDaemons/com.apple.NotificationServer.plist	959	959	1
+/System/Library/LaunchDaemons/com.apple.ODSAgent.plist	575	575	1
+/System/Library/LaunchDaemons/com.apple.PCIELaneConfigTool.plist	561	561	1
+/System/Library/LaunchDaemons/com.apple.RFBEventHelper-a.plist	678	678	1
+/System/Library/LaunchDaemons/com.apple.RFBEventHelper-b.plist	618	618	1
+/System/Library/LaunchDaemons/com.apple.RFBEventHelper.plist	618	618	1
+/System/Library/LaunchDaemons/com.apple.RFBRegisterMDNS_RemoteManagement.plist	589	589	1
+/System/Library/LaunchDaemons/com.apple.RFBRegisterMDNS_ScreenSharing.plist	583	583	1
+/System/Library/LaunchDaemons/com.apple.RemoteDesktop.PrivilegeProxy.plist	676	676	1
+/System/Library/LaunchDaemons/com.apple.ReportCrash.Root.plist	614	614	1
+/System/Library/LaunchDaemons/com.apple.SCHelper.plist	604	604	1
+/System/Library/LaunchDaemons/com.apple.SystemStarter.plist	661	661	1
+/System/Library/LaunchDaemons/com.apple.TrustEvaluationAgent.system.plist	644	644	1
+/System/Library/LaunchDaemons/com.apple.UpdateSettings.plist	406	406	1
+/System/Library/LaunchDaemons/com.apple.UserNotificationCenter.plist	620	620	1
+/System/Library/LaunchDaemons/com.apple.WindowServer.plist	650	650	1
+/System/Library/LaunchDaemons/com.apple.activitymonitord.plist	811	811	1
+/System/Library/LaunchDaemons/com.apple.afpfs_afpLoad.plist	491	491	1
+/System/Library/LaunchDaemons/com.apple.afpfs_checkafp.plist	524	524	1
+/System/Library/LaunchDaemons/com.apple.airport.wps.plist	541	541	1
+/System/Library/LaunchDaemons/com.apple.airportPrefsUpdater.plist	583	583	1
+/System/Library/LaunchDaemons/com.apple.airportd.plist	518	518	1
+/System/Library/LaunchDaemons/com.apple.alf.agent.plist	724	724	1
+/System/Library/LaunchDaemons/com.apple.alf.helper.plist	613	613	1
+/System/Library/LaunchDaemons/com.apple.appleprofilepolicyd.plist	571	571	1
+/System/Library/LaunchDaemons/com.apple.applepushserviced.plist	654	654	1
+/System/Library/LaunchDaemons/com.apple.aslmanager.plist	168	168	1
+/System/Library/LaunchDaemons/com.apple.atrun.plist	444	444	1
+/System/Library/LaunchDaemons/com.apple.audio.coreaudiod.plist	653	653	1
+/System/Library/LaunchDaemons/com.apple.auditd.plist	581	581	1
+/System/Library/LaunchDaemons/com.apple.autofsd.plist	456	456	1
+/System/Library/LaunchDaemons/com.apple.automountd.plist	624	624	1
+/System/Library/LaunchDaemons/com.apple.awacsd.plist	468	468	1
+/System/Library/LaunchDaemons/com.apple.backupd-attach.plist	659	659	1
+/System/Library/LaunchDaemons/com.apple.backupd-auto.plist	672	672	1
+/System/Library/LaunchDaemons/com.apple.backupd-wake.plist	621	621	1
+/System/Library/LaunchDaemons/com.apple.backupd.plist	688	688	1
+/System/Library/LaunchDaemons/com.apple.blued.plist	635	635	1
+/System/Library/LaunchDaemons/com.apple.bootlog.plist	156	156	1
+/System/Library/LaunchDaemons/com.apple.bsd.dirhelper.plist	758	758	1
+/System/Library/LaunchDaemons/com.apple.bsd.launchdadd.plist	470	470	1
+/System/Library/LaunchDaemons/com.apple.configd.plist	635	635	1
+/System/Library/LaunchDaemons/com.apple.configureLocalKDC.plist	593	593	1
+/System/Library/LaunchDaemons/com.apple.coreservicesd.plist	683	683	1
+/System/Library/LaunchDaemons/com.apple.cvmsServ.plist	663	663	1
+/System/Library/LaunchDaemons/com.apple.dashboard.advisory.fetch.plist	458	458	1
+/System/Library/LaunchDaemons/com.apple.diskarbitrationd.plist	624	624	1
+/System/Library/LaunchDaemons/com.apple.diskmanagementd.plist	528	528	1
+/System/Library/LaunchDaemons/com.apple.distnoted.plist	581	581	1
+/System/Library/LaunchDaemons/com.apple.dnsextd.plist	425	425	1
+/System/Library/LaunchDaemons/com.apple.docsetinstalld.plist	512	512	1
+/System/Library/LaunchDaemons/com.apple.dpd.plist	510	510	1
+/System/Library/LaunchDaemons/com.apple.dvdplayback.setregion.plist	494	494	1
+/System/Library/LaunchDaemons/com.apple.dynamic_pager.plist	226	226	1
+/System/Library/LaunchDaemons/com.apple.efax.plist	485	485	1
+/System/Library/LaunchDaemons/com.apple.eppc.plist	1117	1117	1
+/System/Library/LaunchDaemons/com.apple.familycontrols.plist	734	734	1
+/System/Library/LaunchDaemons/com.apple.firmwaresyncd.plist	461	461	1
+/System/Library/LaunchDaemons/com.apple.fontd.plist	681	681	1
+/System/Library/LaunchDaemons/com.apple.fontmover.plist	519	519	1
+/System/Library/LaunchDaemons/com.apple.fseventsd.plist	1059	1059	1
+/System/Library/LaunchDaemons/com.apple.gssd.plist	897	897	1
+/System/Library/LaunchDaemons/com.apple.hdiejectd.plist	585	585	1
+/System/Library/LaunchDaemons/com.apple.hidd.plist	607	607	1
+/System/Library/LaunchDaemons/com.apple.installd.plist	597	597	1
+/System/Library/LaunchDaemons/com.apple.kdumpd.plist	734	734	1
+/System/Library/LaunchDaemons/com.apple.kextd.plist	829	829	1
+/System/Library/LaunchDaemons/com.apple.kuncd.plist	518	518	1
+/System/Library/LaunchDaemons/com.apple.locate.plist	802	802	1
+/System/Library/LaunchDaemons/com.apple.locationd.plist	1009	1009	1
+/System/Library/LaunchDaemons/com.apple.lockd.plist	849	849	1
+/System/Library/LaunchDaemons/com.apple.loginwindow.plist	501	501	1
+/System/Library/LaunchDaemons/com.apple.loginwindow.secureerase.plist	627	627	1
+/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist	897	897	1
+/System/Library/LaunchDaemons/com.apple.mDNSResponderHelper.plist	543	543	1
+/System/Library/LaunchDaemons/com.apple.metadata.mds.plist	928	928	1
+/System/Library/LaunchDaemons/com.apple.netauth.sysagent.plist	775	775	1
+/System/Library/LaunchDaemons/com.apple.newsyslog.plist	509	509	1
+/System/Library/LaunchDaemons/com.apple.nfsd.plist	445	445	1
+/System/Library/LaunchDaemons/com.apple.nis.rpc.yppasswdd.plist	438	438	1
+/System/Library/LaunchDaemons/com.apple.nis.ypbind.plist	454	454	1
+/System/Library/LaunchDaemons/com.apple.nis.ypserv.plist	424	424	1
+/System/Library/LaunchDaemons/com.apple.notifyd.plist	206	206	1
+/System/Library/LaunchDaemons/com.apple.ocspd.plist	483	483	1
+/System/Library/LaunchDaemons/com.apple.pcastagentconfigd.plist	517	517	1
+/System/Library/LaunchDaemons/com.apple.pcastagentd.plist	571	571	1
+/System/Library/LaunchDaemons/com.apple.pcastuploader.plist	895	895	1
+/System/Library/LaunchDaemons/com.apple.periodic-daily.plist	620	620	1
+/System/Library/LaunchDaemons/com.apple.periodic-monthly.plist	664	664	1
+/System/Library/LaunchDaemons/com.apple.periodic-weekly.plist	666	666	1
+/System/Library/LaunchDaemons/com.apple.platform.ptmd.plist	335	335	1
+/System/Library/LaunchDaemons/com.apple.portmap.plist	769	769	1
+/System/Library/LaunchDaemons/com.apple.preferences.timezone.admintool.plist	618	618	1
+/System/Library/LaunchDaemons/com.apple.preferences.timezone.auto.plist	884	884	1
+/System/Library/LaunchDaemons/com.apple.printtool.plist	687	687	1
+/System/Library/LaunchDaemons/com.apple.proxyhelper.plist	589	589	1
+/System/Library/LaunchDaemons/com.apple.racoon.plist	698	698	1
+/System/Library/LaunchDaemons/com.apple.sandboxd.plist	582	582	1
+/System/Library/LaunchDaemons/com.apple.scsid.plist	453	453	1
+/System/Library/LaunchDaemons/com.apple.securityd.plist	637	637	1
+/System/Library/LaunchDaemons/com.apple.securityproxy_mail.plist	568	568	1
+/System/Library/LaunchDaemons/com.apple.service_helper.plist	483	483	1
+/System/Library/LaunchDaemons/com.apple.smb.server.preferences.plist	654	654	1
+/System/Library/LaunchDaemons/com.apple.smb.sharepoints.plist	601	601	1
+/System/Library/LaunchDaemons/com.apple.smbfs_load_kext.plist	485	485	1
+/System/Library/LaunchDaemons/com.apple.spindump.plist	490	490	1
+/System/Library/LaunchDaemons/com.apple.spindump_symbolicator.plist	531	531	1
+/System/Library/LaunchDaemons/com.apple.stackshot.plist	530	530	1
+/System/Library/LaunchDaemons/com.apple.statd.notify.plist	474	474	1
+/System/Library/LaunchDaemons/com.apple.storereceiptinstaller.plist	599	599	1
+/System/Library/LaunchDaemons/com.apple.suhelperd.plist	505	505	1
+/System/Library/LaunchDaemons/com.apple.syslogd.plist	428	428	1
+/System/Library/LaunchDaemons/com.apple.systemkeychain.plist	390	390	1
+/System/Library/LaunchDaemons/com.apple.systempreferences.installer.plist	610	610	1
+/System/Library/LaunchDaemons/com.apple.taskgated.plist	713	713	1
+/System/Library/LaunchDaemons/com.apple.uucp.plist	617	617	1
+/System/Library/LaunchDaemons/com.apple.var-db-dslocal-backup.plist	734	734	1
+/System/Library/LaunchDaemons/com.apple.var-db-shadow-backup.plist	731	731	1
+/System/Library/LaunchDaemons/com.apple.vsdbutil.plist	509	509	1
+/System/Library/LaunchDaemons/com.apple.warmd.plist	975	975	1
+/System/Library/LaunchDaemons/com.apple.webdavfs_load_kext.plist	487	487	1
+/System/Library/LaunchDaemons/com.apple.xgridagentd.plist	423	423	1
+/System/Library/LaunchDaemons/com.apple.xgridcontrollerd.plist	435	435	1
+/System/Library/LaunchDaemons/com.danga.memcached.plist	672	672	1
+/System/Library/LaunchDaemons/com.vix.cron.plist	574	574	1
+/System/Library/LaunchDaemons/comsat.plist	628	628	1
+/System/Library/LaunchDaemons/edu.mit.Kerberos.kadmind.plist	617	617	1
+/System/Library/LaunchDaemons/edu.mit.Kerberos.krb5kdc.plist	780	780	1
+/System/Library/LaunchDaemons/exec.plist	613	613	1
+/System/Library/LaunchDaemons/finger.plist	682	682	1
+/System/Library/LaunchDaemons/ftp.plist	763	763	1
+/System/Library/LaunchDaemons/login.plist	616	616	1
+/System/Library/LaunchDaemons/nmbd.plist	498	498	1
+/System/Library/LaunchDaemons/ntalk.plist	627	627	1
+/System/Library/LaunchDaemons/org.amavis.amavisd.plist	554	554	1
+/System/Library/LaunchDaemons/org.amavis.amavisd_cleanup.plist	570	570	1
+/System/Library/LaunchDaemons/org.apache.httpd.plist	516	516	1
+/System/Library/LaunchDaemons/org.cups.cups-lpd.plist	841	841	1
+/System/Library/LaunchDaemons/org.cups.cupsd.plist	1190	1190	1
+/System/Library/LaunchDaemons/org.isc.named.plist	900	900	1
+/System/Library/LaunchDaemons/org.net-snmp.snmpd.plist	495	495	1
+/System/Library/LaunchDaemons/org.ntp.ntpd.plist	625	625	1
+/System/Library/LaunchDaemons/org.postfix.master.plist	572	572	1
+/System/Library/LaunchDaemons/org.samba.winbindd.plist	941	941	1
+/System/Library/LaunchDaemons/org.x.privileged_startx.plist	631	631	1
+/System/Library/LaunchDaemons/shell.plist	238	238	1
+/System/Library/LaunchDaemons/smbd.plist	877	877	1
+/System/Library/LaunchDaemons/ssh.plist	907	907	1
+/System/Library/LaunchDaemons/telnet.plist	650	650	1
+/System/Library/LaunchDaemons/tftp.plist	715	715	1
+/System/Library/PrivateFrameworks/CommerceKit.framework/Versions/A/Frameworks/CommerceCore.framework/Versions/A/CommerceCore	64464	60368	1
+/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/CoreUI	443600	439504	7
+/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/Resources/ArtFile.bin	5946480	5946480	91
+/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/Resources/Info.plist	655	655	1
+/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/Resources/SArtFile.bin	811436	811436	13
+/System/Library/PrivateFrameworks/DataDetectorsCore.framework/Versions/A/DataDetectorsCore	619024	614928	10
+/System/Library/PrivateFrameworks/DataDetectorsCore.framework/Versions/A/Resources/Info.plist	402	402	1
+/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/DesktopServicesPriv	1271008	1266912	20
+/System/Library/PrivateFrameworks/FamilyControls.framework/Versions/A/FamilyControls	473984	469888	8
+/System/Library/PrivateFrameworks/MultitouchSupport.framework/Versions/A/MultitouchSupport	151456	147360	3
+/System/Library/PrivateFrameworks/PasswordServer.framework/Versions/A/PasswordServer	462880	458784	8
+/System/Library/PrivateFrameworks/TrustEvaluationAgent.framework/Versions/A/TrustEvaluationAgent	56960	24384	1
+/System/Library/Services/AppleSpell.service/Contents/Info.plist	4470	1490	1
+/System/Library/Services/AppleSpell.service/Contents/MacOS/AppleSpell	4313024	2155984	33
+/System/Library/Services/AppleSpell.service/Contents/PkgInfo	8	8	1
+/private/etc/group	1674	1674	1
+/private/etc/master.passwd	3929	3929	1
+/private/etc/passwd	3669	3669	1
+/private/var/root/Library/Preferences/.GlobalPreferences.plist	628	314	1
+/usr/lib/dyld	10549600	1054960	17
+/usr/lib/libSystem.B.dylib	65010944	6882544	106
+/usr/lib/libauto.dylib	3726240	368528	6
+/usr/lib/libbsm.0.dylib	1291200	125024	2
+/usr/lib/libcrypto.0.9.8.dylib	3195232	1593520	25
+/usr/lib/libcups.2.dylib	600832	296320	5
+/usr/lib/libicucore.A.dylib	22816160	2277520	35
+/usr/lib/liblangid.dylib	27872	23776	1
+/usr/lib/libobjc.A.dylib	8289440	824848	13
+/usr/lib/libresolv.9.dylib	358432	175120	3
+/usr/lib/libsasl2.2.dylib	108912	104816	2
+/usr/lib/libsqlite3.dylib	8274080	823312	13
+/usr/lib/libstdc++.6.0.9.dylib	9038880	899792	16
+/usr/lib/libxml2.2.dylib	13145920	1310496	20
+/usr/lib/libxslt.1.dylib	2286720	224576	4
+/usr/lib/libz.1.2.3.dylib	956160	91520	2
+/usr/lib/system/libkxld.dylib	816800	77584	2
+/usr/lib/system/libmathCommon.A.dylib	364160	32320	1
+/usr/share/icu/icudt40l.dat	41993856	13997952	214
+/usr/share/zoneinfo/America/New_York	1553342	1267	1
