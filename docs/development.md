@@ -68,6 +68,12 @@ mounted at `/overlay`; `CHAMPAGNE_OUTPUT` is mounted at `/out`. Other
 bounds guest runs per block (`CHAMPAGNE_BUDGET=block`) and uses the
 progress clock (`CHAMPAGNE_CLOCK=progress`).
 
+The interpreter uses 64-bit TCG registers, also on wasm32. `CHAMPAGNE_TESTS=ON
+tools/build-node-wasm.sh build-wasm` also builds the unit tests; run them
+with `node build-wasm/tests/champagne_unit_tests.js [filter]` (the CPU
+tests pass; those of the root image and the host file layer need a real
+filesystem).
+
 A first launch spends most of its time building the font and
 LaunchServices caches. `tools/make-warm-overlay.sh` builds them once with a
 native run, and each later run, native or wasm, starts from a copy:
