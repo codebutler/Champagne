@@ -178,7 +178,7 @@ Generated code compresses tenfold. The two applications together are 3.7 MB of g
 
 ### Verifying it in Chrome
 
-There is no browser build of the launcher yet, so this is the procedure, not a result.
+Done since: [browser.md](browser.md#measured-in-chrome) has the launcher running in Chrome, with trace events showing its code cache serving the packs and what that is worth there. The procedure, as it was written before:
 
 1. Serve the packs with `Content-Type: application/wasm` under URLs that never change (their names are hashes of their contents).
 2. In the worker, before the guest starts: `await Promise.all(urls.map((url) => WebAssembly.compileStreaming(fetch(url))))`, and hand the modules to `Module.tierStore.module`.

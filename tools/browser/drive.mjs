@@ -1,7 +1,7 @@
 // Run the browser host once in headless Chrome and report what it measured.
 //
 //   node tools/browser/drive.mjs --build BUILD --root ROOT.img [--seed OVERLAY.json] [--store DIR]
-//       [--store-cache] [--persist] [--profile DIR] [--out DIR] [--env NAME=VALUE]... [--trace]
+//       [--store-cache | --service-worker network|fill] [--persist] [--profile DIR] [--out DIR] [--env NAME=VALUE]... [--trace]
 //       [--chrome-flag FLAG]... [--linger MS] [--keep-worker] [--port N] -- LAUNCHER ARGUMENTS
 //
 // --linger keeps the page open after the guest exits, and --keep-worker its worker with it:
@@ -48,7 +48,7 @@ const version = await browser.send('Browser.getVersion');
 const cpu = async () => Object.fromEntries((await browser.send('SystemInfo.getProcessInfo')).processInfo.map((p) => [p.type + ' ' + p.id, p.cpuTime]));
 const config = { arguments: rest, env: options.env, seed: options.seed ? '/seed.json' : null, persist: !!options.persist,
   store: options.store || options['store-cache'] ? '/store/' : null, storeCache: !!options['store-cache'],
-  serviceWorker: !!options['store-cache'], keepWorker: !!options['keep-worker'] };
+  serviceWorker: options['service-worker'] || !!options['store-cache'], keepWorker: !!options['keep-worker'] };
 
 async function run() {
   const tab = await page(browser, origin + '/index.html');
