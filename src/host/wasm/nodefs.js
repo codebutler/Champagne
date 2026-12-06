@@ -1,6 +1,7 @@
 // Node file system for the wasm32 launcher (tools/build-node-wasm.sh).
 //
-//   CHAMPAGNE_ROOT      host directory with the 10.6 system, mounted at /guest
+//   CHAMPAGNE_ROOT      host directory with the 10.6 system, mounted at /guest,
+//                       or a root image, which /guest then names
 //   CHAMPAGNE_OVERLAY   host overlay directory, mounted at /overlay (without
 //                       it the overlay is in memory and lost at exit)
 //   CHAMPAGNE_OUTPUT    host directory mounted at /out, e.g. for --screenshot
@@ -101,8 +102,16 @@ Module.preRun = [() => {
   if (!process.env.CHAMPAGNE_ROOT) {
     throw new Error('set CHAMPAGNE_ROOT to the host directory holding the 10.6 system');
   }
-  FS.mkdir('/guest');
-  FS.mount(NODEFS, { root: process.env.CHAMPAGNE_ROOT }, '/guest');
+  const root = process.env.CHAMPAGNE_ROOT;
+  if (require('fs').statSync(root).isFile()) {
+    // A root image: its directory is mounted, and /guest names the image.
+    FS.mkdir('/guest.d');
+    FS.mount(NODEFS, { root: require('path').dirname(root) }, '/guest.d');
+    FS.symlink('/guest.d/' + require('path').basename(root), '/guest');
+  } else {
+    FS.mkdir('/guest');
+    FS.mount(NODEFS, { root }, '/guest');
+  }
   FS.mkdir('/overlay');
   if (process.env.CHAMPAGNE_OVERLAY) {
     FS.mount(NODEFS, { root: process.env.CHAMPAGNE_OVERLAY }, '/overlay');
