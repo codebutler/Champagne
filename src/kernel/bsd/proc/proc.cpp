@@ -332,7 +332,11 @@ int64_t sys_execve(Sys& s) {
         s.k.task_exit(task, 127);
         return 0;
     }
-    CHP_LOG(Task, "{} pid {} exec {}", task.name(), task.pid(), g);
+    if (log::enabled(log::Task)) {
+        std::string args;
+        for (size_t i = 1; i < task.argv.size(); i++) args += " " + task.argv[i];
+        CHP_LOG(Task, "{} pid {} exec {}{}", task.name(), task.pid(), g, args);
+    }
     cpu::ThreadState fresh;
     fresh.gpr.rip = e.pc;
     fresh.gpr.rsp = e.sp;
