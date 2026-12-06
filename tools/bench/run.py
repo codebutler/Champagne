@@ -82,10 +82,13 @@ WORKLOADS = {
         script=steps("pace 40", "mark computing",
                      *[f"type {12345 + i}*{678 + i}=; key 53" for i in range(30)], "wait 2")),
     # Font Book draws a sample for each font: scroll the list down and back
-    # up, staying inside it (a wheel event past the end draws nothing).
+    # up, staying inside it (a wheel event past the end draws nothing). It
+    # keeps working for about 10 s (wasm) after its window appears, so wait
+    # for that first: this measures scrolling, not launch.
     "fontbook-scroll": dict(
         argv=[FONTBOOK], watchdog=(600, 3600),
-        script=steps("mark scrolling", *["wheel 260,250,-2"] * 15, *["wheel 260,250,2"] * 15, "wait 2")),
+        script=steps("wait 15", "mark scrolling", *["wheel 260,250,-2"] * 15, *["wheel 260,250,2"] * 15,
+                     "wait 2")),
     # Plain CPU, no UI: 10.6's bc computing pi.
     "cli-bc": dict(argv=["/bin/sh", "-c", "echo 'scale=700; 4*a(1)' | /usr/bin/bc -l"], watchdog=(600, 3600),
                    expect="3.1415926535897932384626433832795028841971"),
