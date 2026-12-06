@@ -56,6 +56,21 @@ void check(int r) {
     if (r < 0) throw Errno{-r};
 }
 
+// A write through a descriptor changed its file: NOTE_WRITE for its
+// watchers (NOTE_EXTEND when it grew: the size is only looked at while
+// something watches vnodes) and an FSEvents event for its directory.
+int64_t size_if_watched(Sys& s, const FileDescription& f) {
+    return s.k.vfs().vnodes_watched() && f.kind == FileDescription::Kind::File ? file_size(f) : -1;
+}
+
+void wrote(Sys& s, const FileDescription& f, int64_t size_before) {
+    const std::string& p = f.current_path();
+    if (f.kind != FileDescription::Kind::File || p.empty() || p[0] != '/' || p.rfind("/dev/", 0) == 0) return;
+    uint32_t what = FsChange::Data;
+    if (size_before >= 0 && file_size(f) > size_before) what |= FsChange::Extended;
+    s.k.vfs().changed(FsChange{what, p});
+}
+
 // Writes at the description's offset (the end with O_APPEND) to a file on
 // a volume.
 int64_t volume_write(FileDescription& f, const std::vector<uint8_t>& data) {
@@ -144,6 +159,7 @@ int64_t sys_open(Sys& s) {
         // kept below): a file made with mode 0 is still the guest's to reopen
         f->host_fd = host::fs::open(h, host_flags, (mode & ~s.p.umask & 07777) | 0600);
         check(f->host_fd);
+        if (e && (flags & kO_TRUNC)) vfs.changed(FsChange{FsChange::Data | FsChange::Attrib, g});
     } else {
         host::FileStat st;
         check(vfs.lstat(g, &st));
@@ -273,21 +289,34 @@ int64_t sys_write(Sys& s) {
         return int64_t(data.size());
     }
     if (f->kind == FileDescription::Kind::Dir) throw Errno{kEISDIR};
-    if (f->vfile) return check64(volume_write(*f, data));
-    if (f->host_fd < 0 || f->windowed()) throw Errno{kEBADF};
-    int fd = f->host_fd;
-    return io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
+    int64_t before = size_if_watched(s, *f);
+    int64_t r;
+    if (f->vfile) {
+        r = check64(volume_write(*f, data));
+    } else {
+        if (f->host_fd < 0 || f->windowed()) throw Errno{kEBADF};
+        int fd = f->host_fd;
+        r = io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
+        if (s.parked) return r;
+    }
+    if (r > 0) wrote(s, *f, before);
+    return r;
 }
 
 int64_t sys_pwrite(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
     auto data = s.mem.read_bytes(s.a[1], s.a[2]);
+    int64_t before = size_if_watched(s, *f);
+    int64_t r;
     if (f->vfile) {
         if ((f->flags & kO_ACCMODE) == kO_RDONLY) throw Errno{kEBADF};
-        return check64(s.k.vfs().pwrite(*f->vfile, data.data(), data.size(), int64_t(s.a[3])));
+        r = check64(s.k.vfs().pwrite(*f->vfile, data.data(), data.size(), int64_t(s.a[3])));
+    } else {
+        if (f->host_fd < 0 || f->windowed()) throw Errno{kEBADF};
+        r = check64(host::fs::pwrite(f->host_fd, data.data(), data.size(), int64_t(s.a[3])));
     }
-    if (f->host_fd < 0 || f->windowed()) throw Errno{kEBADF};
-    return check64(host::fs::pwrite(f->host_fd, data.data(), data.size(), int64_t(s.a[3])));
+    if (r > 0) wrote(s, *f, before);
+    return r;
 }
 
 std::vector<iovec64> read_iov(Sys& s, uint64_t iov, uint32_t cnt) {
@@ -323,9 +352,16 @@ int64_t sys_writev(Sys& s) {
         syslog_message(s, data);
         return int64_t(data.size());
     }
-    if (f->vfile) return check64(volume_write(*f, data));
+    int64_t before = size_if_watched(s, *f);
+    if (f->vfile) {
+        int64_t r = check64(volume_write(*f, data));
+        if (r > 0) wrote(s, *f, before);
+        return r;
+    }
     int fd = f->host_fd;
-    return io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
+    int64_t r = io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
+    if (r > 0 && !s.parked) wrote(s, *f, before);
+    return r;
 }
 
 int64_t sys_lseek(Sys& s) {
@@ -359,13 +395,15 @@ int64_t sys_ftruncate(Sys& s) {
         shm.length = len;
         return 0;
     }
+    int64_t before = size_if_watched(s, *f);
     if (f->vfile) {
         if ((f->flags & kO_ACCMODE) == kO_RDONLY) throw Errno{kEINVAL};
         check(s.k.vfs().ftruncate(*f->vfile, int64_t(s.a[1])));
-        return 0;
+    } else {
+        if (f->host_fd < 0 || f->windowed()) throw Errno{kEINVAL};
+        check(host::fs::ftruncate(f->host_fd, int64_t(s.a[1])));
     }
-    if (f->host_fd < 0 || f->windowed()) throw Errno{kEINVAL};
-    check(host::fs::ftruncate(f->host_fd, int64_t(s.a[1])));
+    wrote(s, *f, before);
     return 0;
 }
 
@@ -722,6 +760,8 @@ int64_t sys_link(Sys& s) {
     if (s.k.vfs().on_volume(from) || s.k.vfs().on_volume(to))
         throw Errno{s.k.vfs().fs_info(from).dev == s.k.vfs().fs_info(to).dev ? kENOTSUP : kEXDEV};
     check(host::fs::link(s.k.vfs().for_write(from), s.k.vfs().for_create(to)));
+    s.k.vfs().changed(to, FsChange::Created);
+    s.k.vfs().changed(from, FsChange::Link);
     return 0;
 }
 
@@ -729,12 +769,14 @@ int64_t sys_chmod(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
     if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_mode(g, s.uarg(1) & 07777);
+    s.k.vfs().changed(g, FsChange::Attrib);
     return 0;
 }
 
 int64_t sys_fchmod(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
     if (!f->path.empty() && f->path[0] == '/' && !f->vfile) s.k.vfs().meta().set_mode(f->path, s.uarg(1) & 07777);
+    if (!f->current_path().empty() && f->current_path()[0] == '/') s.k.vfs().changed(f->current_path(), FsChange::Attrib);
     return 0;
 }
 
@@ -744,6 +786,7 @@ int64_t sys_chmod_extended(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
     if (int32_t(s.a[3]) != -1 && !s.k.vfs().on_volume(g)) s.k.vfs().meta().set_mode(g, s.uarg(3) & 07777);
+    s.k.vfs().changed(g, FsChange::Attrib);
     return 0;
 }
 
@@ -763,6 +806,7 @@ int64_t sys_chown(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
     if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
+    s.k.vfs().changed(g, FsChange::Attrib);
     return 0;
 }
 
@@ -770,6 +814,7 @@ int64_t sys_lchown(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]), false);
     s.existing(g);
     if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
+    s.k.vfs().changed(g, FsChange::Attrib);
     return 0;
 }
 

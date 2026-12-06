@@ -24,6 +24,12 @@
 //   getxattr(path, name) -> Uint8Array   setxattr(path, name, bytes)
 //   listxattr(path) -> [names]           removexattr(path, name)
 //   pathOf(id)                   -> path of the file with that id, wherever it is now
+//   watch(dirs)                  optional: the directories the guest looks at now
+//
+// Changes made other than by the guest (another tab, the network, the user
+// in the page): call the channel's notify(volume, paths) with the paths of
+// the entries created, removed or changed ("/" when it can't tell which).
+// The guest hears of them within about half a second.
 //
 // Stat: { id, dir?: boolean, mode?: number, flags?: number, size,
 //         atimeNs?, mtimeNs?, ctimeNs?, birthtimeNs? }  (or the same in *Ms)
@@ -130,6 +136,11 @@ export function serveVolumes(port, buffer, volumes) {
   const counts = {};
   let queue = Promise.resolve();
   port.onmessage = ({ data: message }) => {
+    if (message && message.type === 'volume-watch') {
+      const volume = volumes[message.volume];
+      if (volume && volume.watch) Promise.resolve(volume.watch(message.dirs)).catch((e) => console.error('volume watch', e));
+      return;
+    }
     if (!message || message.type !== 'volume') return;
     const c = counts[message.volume] ||= {};
     c[message.request.op] = (c[message.request.op] || 0) + 1;
@@ -154,13 +165,36 @@ export function serveVolumes(port, buffer, volumes) {
   return { counts };
 }
 
-// A channel for the worker's configuration: { config, transfer, counts },
-// with config = { names, port, buffer } as worker.js expects in `volumes`.
-export function createVolumeChannel(volumes, { replyBytes = 1 << 20 } = {}) {
+// A channel for the worker's configuration: { config, transfer, counts,
+// notify }, with config = { names, port, buffer, changes } as worker.js
+// expects in `volumes`, and notify(volume, paths) to push changes made by
+// others.
+export function createVolumeChannel(volumes, { replyBytes = 1 << 20, changeBytes = 1 << 16 } = {}) {
   const buffer = new SharedArrayBuffer(HEADER + replyBytes);
+  const changes = new SharedArrayBuffer(HEADER + changeBytes);
   const channel = new MessageChannel();
   const { counts } = serveVolumes(channel.port1, buffer, volumes);
-  return { config: { names: Object.keys(volumes), port: channel.port2, buffer }, transfer: [channel.port2], counts };
+  const names = Object.keys(volumes);
+  return { config: { names, port: channel.port2, buffer, changes }, transfer: [channel.port2], counts,
+    notify: (volume, paths) => pushChanges(changes, names.indexOf(volume), paths) };
+}
+
+// The ring the worker drains (browser.js): words [write, read, lost], then
+// records of u16 volume index, u16 length and the UTF-8 path, wrapping.
+export function pushChanges(changes, volume, paths) {
+  if (volume < 0) throw new Error('no such volume');
+  const words = new Int32Array(changes, 0, 4), bytes = new Uint8Array(changes, HEADER), cap = bytes.length;
+  for (const path of paths) {
+    const p = encoder.encode(path), need = 4 + p.length;
+    const w = Atomics.load(words, 0) >>> 0, r = Atomics.load(words, 1) >>> 0;
+    if (p.length > 0xFFFF || cap - ((w - r) >>> 0) < need) {
+      Atomics.store(words, 2, 1);               // full: the worker rescans everything
+      continue;
+    }
+    const rec = [volume & 0xFF, volume >> 8, p.length & 0xFF, p.length >> 8, ...p];
+    for (let i = 0; i < rec.length; i++) bytes[((w + i) >>> 0) % cap] = rec[i];
+    Atomics.store(words, 0, (w + need) | 0);
+  }
 }
 
 // ---- an in-memory volume: for tests, and the reference for the semantics ----------------
@@ -224,7 +258,11 @@ export class MemoryVolume {
     return [...this.nodes].filter(([p]) => p !== dir && p.startsWith(prefix) && !p.slice(prefix.length).includes('/'))
       .map(([p, n]) => ({ name: p.slice(prefix.length), ...this.#stat(n) }));
   }
-  async open(p, write) { this.#get(p); if (write) this.#writable(); }
+  async open(p, write) {
+    const n = this.#get(p);
+    if (write) this.#writable();
+    if (write && n.dir) throw new VolumeError(errno.EISDIR);
+  }
   async read(p, offset, length) { return this.#get(p).data.slice(offset, offset + length); }
   async write(p, offset, bytes) {
     this.#writable();
@@ -266,17 +304,20 @@ export class MemoryVolume {
   }
   async remove(p) {
     this.#writable();
+    if (p === '/') throw new VolumeError(errno.EPERM);
     if (this.#get(p).dir) throw new VolumeError(errno.EPERM);
     this.nodes.delete(p);
   }
   async rmdir(p) {
     this.#writable();
+    if (p === '/') throw new VolumeError(errno.EPERM);
     if (!this.#get(p).dir) throw new VolumeError(errno.ENOTDIR);
     if ((await this.list(p)).length) throw new VolumeError(errno.ENOTEMPTY);
     this.nodes.delete(p);
   }
   async rename(from, to) {
     this.#writable();
+    if (from === '/' || to === '/' || to.startsWith(from + '/')) throw new VolumeError(errno.EINVAL);
     const n = this.#get(from);
     this.#parent(to);
     const old = this.nodes.get(to);
@@ -315,6 +356,21 @@ export class MemoryVolume {
   async pathOf(id) {
     for (const [p, n] of this.nodes) if (BigInt(n.id) === BigInt(id)) return p;
     throw new VolumeError(errno.ENOENT);
+  }
+
+  // A change someone other than the guest makes (tests): writes `data`
+  // at `path`, making the file and its directories as needed. The page then
+  // calls the channel's notify.
+  outsideWrite(path, data) {
+    const parts = path.split('/').filter(Boolean);
+    for (let i = 1; i < parts.length; i++) {
+      const d = '/' + parts.slice(0, i).join('/');
+      if (!this.nodes.has(d)) this.nodes.set(d, this.#node(true));
+    }
+    let n = this.nodes.get(path);
+    if (!n) this.nodes.set(path, n = this.#node(false));
+    n.data = typeof data === 'string' ? encoder.encode(data) : data;
+    this.#changed(n, true);
   }
 
   // The tree as plain data: { path: { id, dir, size, text?, xattrs: [names] } }.

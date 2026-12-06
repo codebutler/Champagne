@@ -5,6 +5,7 @@
 #include <string>
 
 #include "services/asl/asl.h"
+#include "services/fsevents/fsevents.h"
 #include "services/iokit/iokit.h"
 #include "services/launchd/bootstrap.h"
 #include "services/securityd/securityd.h"
@@ -28,6 +29,7 @@ public:
 
     std::unique_ptr<Bootstrap> bootstrap;
     std::unique_ptr<SecurityServer> securityd;
+    std::unique_ptr<FsEvents> fsevents;
     std::unique_ptr<Logger> logger;
     std::unique_ptr<IoKit> iokit;
     std::unique_ptr<ws::WindowServer> windowserver;

@@ -212,19 +212,27 @@ public:
     int64_t write(const std::string& path, int64_t offset, const void* buf, size_t n) override {
         if (ro_) return -kEROFS;
         int fd = descriptor(path, true);
-        return fd < 0 ? fd : fs::pwrite(fd, buf, n, offset);
+        if (fd < 0) return fd;
+        int64_t r = fs::pwrite(fd, buf, n, offset);
+        own(path);
+        return r;
     }
 
     int truncate(const std::string& path, int64_t size) override {
         if (ro_) return -kEROFS;
         int fd = descriptor(path, true);
-        return fd < 0 ? fd : fs::ftruncate(fd, size);
+        if (fd < 0) return fd;
+        int r = fs::ftruncate(fd, size);
+        own(path);
+        return r;
     }
 
     int set_times(const std::string& path, int64_t atime_ns, int64_t mtime_ns) override {
         if (ro_) return -kEROFS;
         if (int r = entry(path); r < 0) return r;
-        return fs::utimes(host(path), atime_ns, mtime_ns);
+        int r = fs::utimes(host(path), atime_ns, mtime_ns);
+        own(path);
+        return r;
     }
 
     int create(const std::string& path, uint32_t mode) override {
@@ -236,6 +244,7 @@ public:
         int fd = fs::open(host(path), kO_RDWR | kO_CREAT | kO_EXCL | kO_NOFOLLOW, (mode & 07777) | 0600);
         if (fd < 0) return fd;
         fs::close(fd);
+        own(path);
         return 0;
     }
 
@@ -243,7 +252,9 @@ public:
         if (ro_) return -kEROFS;
         if (!valid(path) || path == "/" || hidden(leaf_of(path))) return -kEINVAL;
         if (int r = parents(path); r < 0) return r;
-        return fs::mkdir(host(path), mode & 07777);
+        int r = fs::mkdir(host(path), mode & 07777);
+        own(path);
+        return r;
     }
 
     int remove(const std::string& path) override {
@@ -255,6 +266,7 @@ public:
         if ((st.mode & kS_IFMT) == kS_IFDIR) return -kEPERM;
         if (int r = fs::unlink(host(path)); r < 0) return r;
         if (appledouble_) fs::unlink(sidecar(path));
+        own(path);
         return 0;
     }
 
@@ -265,6 +277,7 @@ public:
         dirs_.clear();
         if (int r = fs::rmdir(host(path)); r < 0) return r;
         if (appledouble_) fs::unlink(sidecar(path));
+        own(path);
         return 0;
     }
 
@@ -288,6 +301,8 @@ public:
         // the file now at `to` takes the id of the one it replaced
         if (files) swap_ids(a.ino, b.ino);
         where_[a.ino] = to;
+        own(from);
+        own(to);
         return 0;
     }
 
@@ -310,6 +325,8 @@ public:
         swap_ids(sa.ino, sb.ino);           // each path keeps its id
         where_[sa.ino] = b;
         where_[sb.ino] = a;
+        own(a);
+        own(b);
         return 0;
     }
 
@@ -386,7 +403,68 @@ public:
         return -kENOENT;
     }
 
+    // ---- changes made by others: the watched directories' listings, compared ----
+    void watch(const std::vector<std::string>& dirs) override {
+        std::map<std::string, Snapshot> next;
+        for (auto& d : dirs) {
+            auto it = watched_.find(d);
+            next[d] = it != watched_.end() ? std::move(it->second) : snapshot(d);
+        }
+        watched_ = std::move(next);
+    }
+
+    std::vector<std::string> changes() override {
+        std::vector<std::string> out;
+        for (auto& [d, before] : watched_) {
+            Snapshot now = snapshot(d);
+            if (now.exists != before.exists) out.push_back(d);
+            for (auto& [name, e] : now.entries) {
+                auto it = before.entries.find(name);
+                if (it == before.entries.end() || !(it->second == e)) out.push_back(d == "/" ? "/" + name : d + "/" + name);
+            }
+            for (auto& [name, e] : before.entries)
+                if (!now.entries.count(name)) out.push_back(d == "/" ? "/" + name : d + "/" + name);
+            before = std::move(now);
+        }
+        if (!out.empty()) close_fds();          // files someone else changed: reopen them
+        return out;
+    }
+
 private:
+    struct Seen {
+        uint64_t ino;
+        uint32_t mode;
+        int64_t size, mtime_ns;
+        bool operator==(const Seen&) const = default;
+    };
+    struct Snapshot {
+        bool exists = false;
+        std::map<std::string, Seen> entries;
+    };
+    Snapshot snapshot(const std::string& d) {
+        Snapshot s;
+        std::vector<std::string> names;
+        FileStat st;
+        if (entry(d, &st) < 0 || (st.mode & kS_IFMT) != kS_IFDIR || fs::list_dir(host(d), &names) < 0) return s;
+        s.exists = true;
+        for (auto& n : names) {
+            FileStat e;
+            if (hidden(n) || fs::lstat(host(d == "/" ? "/" + n : d + "/" + n), &e) < 0 || !shown(e)) continue;
+            s.entries[n] = {e.ino, e.mode, e.size, e.mtime_ns};
+        }
+        return s;
+    }
+    // The guest changed `p` through us: not a change by others.
+    void own(const std::string& p) {
+        if (watched_.empty() || p == "/") return;
+        std::string d = parent_of(p), name = leaf_of(p);
+        auto it = watched_.find(d);
+        if (it == watched_.end()) return;
+        FileStat e;
+        if (fs::lstat(host(p), &e) == 0 && shown(e) && !hidden(name)) it->second.entries[name] = {e.ino, e.mode, e.size, e.mtime_ns};
+        else it->second.entries.erase(name);
+    }
+
     // Canonical volume paths only: absolute, no "." or ".." and no empty names.
     static bool valid(const std::string& p) {
         if (p.empty() || p[0] != '/') return false;
@@ -585,6 +663,7 @@ private:
     std::unordered_map<uint64_t, std::string> where_;      // last path each inode was seen at
     std::vector<Fd> fds_;
     std::unordered_map<std::string, uint64_t> dirs_;      // checked directories, when
+    std::map<std::string, Snapshot> watched_;             // what the watched directories held
 };
 
 }  // namespace

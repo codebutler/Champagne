@@ -7,6 +7,8 @@ Services::Services(kernel::Kernel& k, const Options& o) {
     k.set_bootstrap_port(bootstrap->port());
     securityd = std::make_unique<SecurityServer>(k);
     bootstrap->register_name("com.apple.SecurityServer", securityd->port());
+    fsevents = std::make_unique<FsEvents>(k);
+    bootstrap->register_name("com.apple.FSEvents", fsevents->port());
     logger = std::make_unique<Logger>(k);
     bootstrap->register_name("com.apple.system.logger", logger->port());
     iokit = std::make_unique<IoKit>(k);

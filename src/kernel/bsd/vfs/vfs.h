@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -39,6 +40,24 @@ struct FsInfo {
     bool boot = false;
     bool read_only = false;
     uint64_t total_bytes = 0, free_bytes = 0;
+};
+
+// A change to the file namespace, for whoever watches it (kqueue's vnode
+// events, the FSEvents service). Changes the guest makes come from the VFS
+// and the file calls; changes others make to a volume come from the volume.
+struct FsChange {
+    enum : uint32_t {
+        Created = 1, Removed = 2, Renamed = 4,      // an entry appeared, went, moved
+        Data = 8, Extended = 16,                    // a file's contents changed; it grew
+        Attrib = 32, Link = 64,                     // metadata (mode, times, xattrs); link count
+    };
+    uint32_t what = 0;
+    std::string path;           // the entry (after a rename, its new path)
+    std::string from;           // Renamed: its old path
+    bool dir = false;           // the entry is a directory
+    int32_t dev = 0;            // its file system and id, when known (0 otherwise)
+    uint64_t id = 0;
+    bool outside = false;       // made by someone other than the guest
 };
 
 // The login user: owns their home and files they create.
@@ -135,11 +154,34 @@ public:
     int set_times(const std::string& g, int64_t atime_ns, int64_t mtime_ns);
     int setxattr(const std::string& g, const std::string& name, std::vector<uint8_t> value);
     int removexattr(const std::string& g, const std::string& name);
+    // Changes others made to volumes since the last call, reported like the
+    // guest's own (FsChange::outside). The kernel calls it twice a second.
+    // Also tells each volume which of its directories the guest is
+    // looking at: listed in the last minute, or watched with kqueue.
+    void poll_volumes();
+    bool has_volumes() const { return !mounts_.empty(); }
+
     // exchangedata: swaps the data of two files; each keeps its id.
     int exchange(const std::string& a, const std::string& b);
     // Whether g may be written: 0, or -EROFS / -EACCES from its volume
     // (the system and its overlay always may).
     int check_write(const std::string& g);
+
+    // ---- change notifications ----
+    // Called for every change; returns a handle for unwatch.
+    int watch(std::function<void(const FsChange&)> fn);
+    void unwatch(int handle);
+    // Reports a change made other than through the VFS's own calls (a write
+    // through a descriptor, chmod). The id is looked up if 0.
+    void changed(FsChange c);
+    void changed(const std::string& g, uint32_t what);
+    // kqueue's vnode events: fn(NOTE_* bits) for changes to the entry
+    // (dev, id), and to the directory itself when it is one (an entry made,
+    // removed or renamed in it: NOTE_WRITE, plus NOTE_LINK for a
+    // subdirectory). fn returns false to stop watching.
+    int watch_vnode(int32_t dev, uint64_t id, std::function<bool(uint32_t notes)> fn, std::string path = "");
+    void unwatch_vnode(int handle);
+    bool vnodes_watched() const { return !vnodes_.empty(); }
 
     // Host character devices the guest opens by their own names.
     static bool is_host_device(const std::string& g);
@@ -173,8 +215,14 @@ private:
         int stat(const std::string& rel, host::VolumeStat* st) const;
         void remember(const std::string& rel, const host::VolumeStat& st) const;
         void changed() const { stats.clear(); }
+        // Directories the guest listed recently (volume paths -> when), and
+        // what the volume was last told to watch.
+        mutable std::unordered_map<std::string, uint64_t> listed;
+        std::vector<std::string> watching;
     };
     Mount* mount_of(const std::string& g) const;
+    int remove_entry(const std::string& g, bool dir);
+    int rename_entry(const std::string& from, const std::string& to);
     host::FileStat host_stat(Mount& m, const host::VolumeStat& v);
     std::string spell_volume(Mount& m, const std::string& g);
     void moved(const std::string& from, const std::string& to);     // open volume files follow
@@ -210,6 +258,17 @@ private:
     // one (a case-sensitive host) is also kept as "\1" + name.
     mutable std::unordered_map<std::string, std::unordered_map<std::string, std::string>> folded_;
     std::vector<std::unique_ptr<Mount>> mounts_;
+    std::vector<std::pair<int, std::function<void(const FsChange&)>>> watchers_;
+    struct VnodeWatch {
+        int handle;
+        int32_t dev;
+        uint64_t id;
+        std::function<bool(uint32_t)> fn;
+        std::string path;           // where it was when watched (for volumes' watch hints)
+    };
+    std::vector<VnodeWatch> vnodes_;
+    void notify_vnodes(const FsChange& c);
+    int next_watch_ = 1;
     std::vector<std::weak_ptr<VolumeFile>> open_files_;
 };
 

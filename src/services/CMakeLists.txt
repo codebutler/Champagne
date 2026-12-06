@@ -3,6 +3,7 @@ champagne_layer(services SOURCES
     services.cpp
     launchd/bootstrap.cpp
     securityd/securityd.cpp
+    fsevents/fsevents.cpp
     asl/asl.cpp
     iokit/iokit.cpp
     windowserver/windowserver.cpp

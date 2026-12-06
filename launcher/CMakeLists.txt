@@ -24,11 +24,12 @@ if(EMSCRIPTEN)
         -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB -sENVIRONMENT=worker -sEXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1
         -sEXPORT_NAME=createChampagne --pre-js ${PROJECT_SOURCE_DIR}/src/host/wasm/browser.js)
     set_property(TARGET champagne_browser APPEND PROPERTY LINK_DEPENDS ${PROJECT_SOURCE_DIR}/src/host/wasm/browser.js)
-    # The embedder's halves of the display, next to the launcher.
+    # The embedder's halves of the display and of volumes, next to the launcher.
     add_custom_command(TARGET champagne_browser POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/src/host/wasm/input-ring.mjs
                 ${PROJECT_SOURCE_DIR}/src/host/wasm/input-ring.d.mts ${PROJECT_SOURCE_DIR}/src/host/wasm/display-painter.mjs
                 ${PROJECT_SOURCE_DIR}/src/host/wasm/display-painter.d.mts
+                ${PROJECT_SOURCE_DIR}/src/host/wasm/volume-host.mjs ${PROJECT_SOURCE_DIR}/src/host/wasm/volume-host.d.mts
                 ${PROJECT_SOURCE_DIR}/src/host/wasm/champagne-browser.d.mts $<TARGET_FILE_DIR:champagne_browser>)
     if(CHAMPAGNE_ATTRIBUTION)
         target_link_options(champagne_browser PRIVATE --profiling-funcs)
