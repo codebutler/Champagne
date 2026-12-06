@@ -520,6 +520,34 @@ int64_t sys_access(Sys& s) {
     return 0;
 }
 
+// access_extended(entries, size, results, uid): an array of accessx_descriptor
+// {name offset, flags, pad[2]} followed by the names; an offset of 0 reuses
+// the previous name. Writes one errno per entry; NSFileManager asks it
+// before a safe save.
+int64_t sys_access_extended(Sys& s) {
+    uint64_t base = s.a[0], size = s.a[1], results = s.a[2];
+    if (size < 16 || size > 65536) throw Errno{kEINVAL};
+    uint32_t first = s.mem.r32(base);
+    if (first < 16 || first >= size) throw Errno{kEINVAL};
+    std::string name;
+    for (uint32_t i = 0; i < first / 16; i++) {
+        uint32_t off = s.mem.r32(base + 16 * i);
+        if (off) {
+            if (off >= size) throw Errno{kEINVAL};
+            name = s.mem.read_cstr(base + off, size_t(size - off));
+        }
+        int err = 0;
+        try {
+            host::FileStat st;
+            check(s.k.vfs().stat(s.resolve(name), &st));
+        } catch (const Errno& e) {
+            err = e.e;
+        }
+        s.mem.w32(results + 4 * i, uint32_t(err));
+    }
+    return 0;
+}
+
 int64_t sys_statfs64(Sys& s) {
     s.mem.store(s.a[1], make_statfs64());
     return 0;
@@ -585,7 +613,15 @@ int64_t sys_unlink(Sys& s) {
 
 int64_t sys_rename(Sys& s) {
     std::string from = s.resolve(s.path(s.a[0]), false);
-    std::string to = s.resolve(s.path(s.a[1]), false);
+    std::string raw = s.path(s.a[1]);
+    std::string to = s.resolve(raw, false);
+    if (from == to) {
+        // the same entry: a change of case only (names compare ignoring case)
+        while (raw.size() > 1 && raw.back() == '/') raw.pop_back();
+        std::string name = basename(raw);
+        if (name == basename(to)) return 0;
+        to = join(dirname(to), name);
+    }
     check(s.k.vfs().rename(from, to));
     return 0;
 }
@@ -869,7 +905,8 @@ void add_file_calls(Registry& r) {
     r["stat64"] = r["stat"] = r["stat64_extended"] = r["stat_extended"] = sys_stat64;
     r["lstat64"] = r["lstat"] = r["lstat64_extended"] = r["lstat_extended"] = sys_lstat64;
     r["fstat64"] = r["fstat"] = r["fstat64_extended"] = r["fstat_extended"] = sys_fstat64;
-    r["access"] = r["access_extended"] = sys_access;
+    r["access"] = sys_access;
+    r["access_extended"] = sys_access_extended;
     r["statfs64"] = r["statfs"] = r["fstatfs64"] = r["fstatfs"] = sys_statfs64;
     r["getfsstat64"] = r["getfsstat"] = sys_getfsstat64;
     r["readlink"] = sys_readlink;

@@ -6,6 +6,7 @@
 
 #include "core/abi/bsd.h"
 #include "core/abi/errno.h"
+#include "kernel/bsd/vfs/fold.h"
 #include "kernel/bsd/vfs/image/root_image.h"
 
 namespace champagne::kernel::bsd {
@@ -202,9 +203,10 @@ int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, s
             if (!cur.empty()) cur.pop_back();
             continue;
         }
-        std::string cand;
-        for (auto& x : cur) cand += "/" + x;
-        cand += "/" + c;
+        std::string dir;
+        for (auto& x : cur) dir += "/" + x;
+        c = spell(dir.empty() ? "/" : dir, c);
+        std::string cand = dir + "/" + c;
         if (!todo.empty() || follow) {
             const Layer* l = is_host_device(cand) ? nullptr : layer_of(cand);
             bool link = false;
@@ -241,6 +243,7 @@ std::string Vfs::for_write(const std::string& g) {
     upper_cache_.clear();
     bool hidden = meta_.whited_out(g);
     meta_.restore(g);
+    if (hidden) names_changed(dirname(g));
     if (!upper_.exists(g)) {
         host::fs::mkdirs(upper_.host_path(dirname(g)));
         host::FileStat st;
@@ -254,6 +257,7 @@ std::string Vfs::for_write(const std::string& g) {
 
 std::string Vfs::for_create(const std::string& g) {
     upper_cache_.clear();
+    names_changed(dirname(g));
     meta_.restore(g);
     host::fs::mkdirs(upper_.host_path(dirname(g)));
     return upper_.host_path(g);
@@ -262,6 +266,8 @@ std::string Vfs::for_create(const std::string& g) {
 int Vfs::remove(const std::string& g, bool dir) {
     std::string ov = upper_.host_path(g);
     upper_cache_.clear();
+    names_changed(dirname(g));
+    if (dir) subtree_changed(g);
     bool had = false;
     if (upper_.exists(g)) {
         int r = dir ? host::fs::rmdir(ov) : host::fs::unlink(ov);
@@ -281,6 +287,10 @@ int Vfs::remove(const std::string& g, bool dir) {
 int Vfs::rename(const std::string& from, const std::string& to) {
     if (!layer_of(from)) return -kENOENT;
     upper_cache_.clear();
+    names_changed(dirname(from));
+    names_changed(dirname(to));
+    subtree_changed(from);
+    subtree_changed(to);
     bool dir = is_dir(from);
     std::string src;
     if (dir) {
@@ -301,7 +311,8 @@ int Vfs::rename(const std::string& from, const std::string& to) {
         src = for_write(from);
     }
     std::string dst = for_create(to);
-    if (dir && host::fs::is_dir(dst)) host::fs::rmdir(dst);
+    // over an empty directory (not the same one spelled differently)
+    if (dir && host::fs::is_dir(dst) && fold_name(from) != fold_name(to)) host::fs::rmdir(dst);
     if (int r = host::fs::rename(src, dst); r < 0) return r;
     meta_.renamed(from, to);
     if (root_->exists(from)) meta_.white_out(from);
@@ -337,7 +348,7 @@ int Vfs::stat(const std::string& g, host::FileStat* st) {
 }
 
 int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
-    std::set<std::string> seen;
+    std::set<std::string> seen;            // folded: a name in the overlay hides the root's in any case
     bool any = false;
     if (meta_.whited_out(g)) return -kENOENT;
     for (const Layer* l : {static_cast<const Layer*>(&upper_), static_cast<const Layer*>(root_.get())}) {
@@ -346,12 +357,34 @@ int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
         any = true;
         for (auto& n : v) {
             if (g == "/" && l == &upper_ && n.rfind(kMetaFile, 0) == 0) continue;
-            if (seen.count(n) || meta_.whited_out(join(g, n))) continue;
-            seen.insert(n);
+            if (meta_.whited_out(join(g, n)) || !seen.insert(fold_name(n)).second) continue;
             names->push_back(n);
         }
     }
     return any ? 0 : -kENOTDIR;
+}
+
+std::string Vfs::spell(const std::string& dir, const std::string& name) const {
+    auto it = folded_.find(dir);
+    if (it == folded_.end()) {
+        std::unordered_map<std::string, std::string> names;
+        std::vector<std::string> v;
+        if (!is_host_device(dir) && list(dir, &v) == 0)
+            for (auto& n : v)
+                if (!names.emplace(fold_name(n), n).second) names.emplace("\1" + n, n);
+        it = folded_.emplace(dir, std::move(names)).first;
+    }
+    const auto& names = it->second;
+    auto f = names.find(fold_name(name));
+    if (f == names.end() || f->second == name) return name;
+    return names.count("\1" + name) ? name : f->second;     // an exact match wins
+}
+
+void Vfs::names_changed(const std::string& dir) const { folded_.erase(dir); }
+
+void Vfs::subtree_changed(const std::string& dir) const {
+    for (auto it = folded_.begin(); it != folded_.end();)
+        it = at_or_under(it->first, dir) ? folded_.erase(it) : std::next(it);
 }
 
 int Vfs::vol_path(uint64_t id, std::string* out) {

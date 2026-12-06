@@ -140,9 +140,9 @@ void MetaStore::load() {
         } else if (k == "X" && f.size() == 4) {
             xattrs_[unescape(f[1])][unescape(f[2])] = unhex(f[3]);
         } else if (k == "W" && f.size() == 2) {
-            whiteouts_.insert(unescape(f[1]));
+            whiteouts_[fold_name(unescape(f[1]))] = unescape(f[1]);
         } else if (k == "w" && f.size() == 2) {
-            whiteouts_.erase(unescape(f[1]));
+            whiteouts_.erase(fold_name(unescape(f[1])));
         } else if (k == "x" && f.size() == 3) {
             auto it = xattrs_.find(unescape(f[1]));
             if (it != xattrs_.end()) it->second.erase(unescape(f[2]));
@@ -158,7 +158,7 @@ void MetaStore::compact() {
     for (auto& [p, o] : owners_) out += "O\t" + escape(p) + "\t" + opt(o.uid) + "\t" + opt(o.gid) + "\t" + opt(o.mode, 8) + "\n";
     for (auto& [p, xs] : xattrs_)
         for (auto& [n, v] : xs) out += "X\t" + escape(p) + "\t" + escape(n) + "\t" + hex(v) + "\n";
-    for (auto& p : whiteouts_) out += "W\t" + escape(p) + "\n";
+    for (auto& [k, p] : whiteouts_) out += "W\t" + escape(p) + "\n";
     std::string tmp = file_ + ".new";
     if (host::fs::write_file(tmp, std::span(reinterpret_cast<const uint8_t*>(out.data()), out.size())) == 0)
         host::fs::rename(tmp, file_);
@@ -269,11 +269,11 @@ void MetaStore::set_xattr(const std::string& g, const std::string& name, std::ve
 }
 
 void MetaStore::white_out(const std::string& g) {
-    if (whiteouts_.insert(g).second) append("W\t" + escape(g));
+    if (whiteouts_.emplace(fold_name(g), g).second) append("W\t" + escape(g));
 }
 
 void MetaStore::restore(const std::string& g) {
-    if (whiteouts_.erase(g)) append("w\t" + escape(g));
+    if (whiteouts_.erase(fold_name(g))) append("w\t" + escape(g));
 }
 
 bool MetaStore::remove_xattr(const std::string& g, const std::string& name) {

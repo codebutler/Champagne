@@ -1,7 +1,9 @@
 // The guest file namespace: the 10.6 system (read-only: a host directory or
 // a root image) under a writable overlay directory. Symlinks resolve inside
 // the guest root, so absolute links on the 10.6 volume never escape to the
-// host's /.
+// host's /. Names are looked up as HFS+ does, ignoring case: resolve returns
+// each name as the directory spells it, whatever case the host's own file
+// system or the guest used.
 #pragma once
 
 #include <cstdint>
@@ -36,7 +38,8 @@ public:
     bool root_is_image() const { return root_image_; }
 
     // Canonical guest path with every symlink resolved (the last only when
-    // `follow`). Relative paths start at `cwd`. Returns -errno on failure.
+    // `follow`) and every existing name spelled as stored. Relative paths
+    // start at `cwd`. Returns -errno on failure.
     int resolve(const std::string& path, const std::string& cwd, bool follow, std::string* out);
 
     // ---- existing entries (canonical guest paths, a final link not followed) ----
@@ -61,7 +64,10 @@ public:
     std::string for_create(const std::string& g);
     // Call after creating overlay entries other than through for_write and
     // for_create.
-    void overlay_changed() { upper_cache_.clear(); }
+    void overlay_changed() {
+        upper_cache_.clear();
+        folded_.clear();
+    }
     // Removes `g` from the overlay and hides the root's copy.
     int remove(const std::string& g, bool dir);
     // Merged directory listing (overlay first), without "." and "..".
@@ -98,6 +104,14 @@ private:
     const UpperEntry& upper_entry(const std::string& g) const;
     bool in_overlay(const std::string& g) const { return g == "/" || upper_entry(g).exists; }
 
+    // The name directory `dir` has for `name` ignoring case, or `name` if
+    // it has none. The folded names of each directory are kept; those of
+    // the read-only root never change, and every change to a directory's
+    // entries goes through the VFS, which then forgets them (names_changed).
+    std::string spell(const std::string& dir, const std::string& name) const;
+    void names_changed(const std::string& dir) const;
+    void subtree_changed(const std::string& dir) const;
+
     std::string overlay_;
     User user_;
     HostLayer upper_;
@@ -105,6 +119,9 @@ private:
     std::unique_ptr<Layer> root_;
     MetaStore meta_;
     mutable std::unordered_map<std::string, UpperEntry> upper_cache_;
+    // dir -> folded name -> stored name. A name that folds like an earlier
+    // one (a case-sensitive host) is also kept as "\1" + name.
+    mutable std::unordered_map<std::string, std::unordered_map<std::string, std::string>> folded_;
 };
 
 std::string dirname(const std::string& g);
