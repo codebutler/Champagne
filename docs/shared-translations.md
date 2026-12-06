@@ -13,6 +13,10 @@ libraries differently. Under WebAssembly, translation is about 5 % of CPU
 ([wasm-attribution.md](wasm-attribution.md)), so sharing is worth **about
 2 % of CPU**: roughly 1 s of a 55 s TextEdit launch.
 
+**Measured again on the WebAssembly build** (below): what sharing could save
+is about half a CPU second of a launch, not the 1.6 s that the time spent in
+`tb_gen_code` suggests.
+
 **Not prototyped.** Neither route below fits in a few days for a 2 % win.
 The persistent cache in [code-cache.md](https://github.com/codebutler/Champagne/blob/code-cache/docs/code-cache.md)
 needs the same machinery as route A, so the two should be built together.
@@ -71,3 +75,45 @@ automatically, as in a real kernel.
 * **Cost:** two to four weeks, plus risk in fault handling and
   context-switch overhead. Worth reconsidering if linear memory, not CPU,
   becomes the limit.
+
+## What sharing would save under WebAssembly, measured
+
+A scratch build timed every call of `tb_gen_code` and looked each finished
+block up in a process-wide set keyed like the tier's share table (address,
+`cs_base`, flags, translation flags, guest bytes). Warm TextEdit to its first
+document under Node, on the tree of
+[#14](https://github.com/codebutler/Champagne/pull/14), three launches:
+
+| | Blocks | In `tb_gen_code` | Of that, translating |
+| --- | --- | --- | --- |
+| Every translation | 269,000–307,000 | 1.45–1.64 s | 1.10–1.24 s |
+| Repeats of a block some engine translated before | 139,000–171,000 | 0.71–0.87 s | 0.55–0.67 s |
+| Repeats first translated by *another* engine | 107,000–133,000 | | 0.42–0.52 s |
+
+"Translating" is from `tcg_func_start` to the end of `encode_search`: what a
+copy would skip. The rest of `tb_gen_code` (the page lookup, allocating the
+block, linking it into its page, the tree insert) a copy still pays. Over
+half of all translations are repeats, as the study above found natively.
+
+Against that, a copy costs: the key for every translation, 40 ms a launch;
+copying the bytecode and restore data of every repeat and visiting each of
+its ops to relocate it, 25 ms; and keeping one copy of every distinct
+translation, because the engines that made them (`lsregister`, `lssave`)
+exit within seconds: 45–55 MB of bytecode in a linear memory that is already
+at 3.1 of 4 GiB.
+
+**So route A is worth 0.45 to 0.57 CPU s of a launch of 11 to 16 s, for about
+50 MB.** It was not built: the gain is a third of what was assumed, the
+change is in the function #14 is also changing, and a larger prize in the
+same launch is not in the emulator at all
+([the two regimes](wasm-emitter.md#the-two-regimes): the guest cleans its
+LaunchServices database three or four times, 2.2 s of guest CPU for
+`lsregister` alone).
+
+If it is built, the order would be: a compare-only mode first (translate
+normally, also make the relocated copy, compare bytecode, restore data and
+block fields over every translation of TextEdit and Calculator, warm and
+cold), relocating by position (the `exit_tb` operand, the `goto_tb` slot
+address, the engine-pointer loads feeding `check_exit_request` and
+`uc_tracecode`) and never by value, with any other host pointer making a
+block unshareable; then the install path.
