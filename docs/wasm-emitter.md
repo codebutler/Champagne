@@ -173,11 +173,11 @@ The count of dispatcher entries at the first document falls in clusters: about 5
 | --- | --- | --- |
 | 1.3 s | TextEdit, as the user | asks for the user's database: none. Loads and cleans it, sets it at 4.9 s |
 | 1.8 s | `lsregister`, twice, as root | ask for the system database: none. Load and clean it, set it at 6.2 s |
-| 5.7 s | `lssave`, as root, started 0.8 s after TextEdit set its database | asks for the system database at 6.0 s: **none yet**. Loads and cleans it too, sets and saves it at 15.4 s |
+| 5.7 s | `lssave`, as root, started 0.8 s after TextEdit set its database (0.73 s in the fast launch) | asks for the system database at 6.0 s: **none yet**. Loads and cleans it too, sets and saves it at 15.4 s |
 
 In the fast launch `lsregister` set the system database at 4.95 s and `lssave` asked at 5.09 s: it got it, saved it and exited after 50 ms of CPU. In the slow one `lssave` asked 0.2 s too early and spent 1.26 s of guest CPU in `_LSDatabaseClean` (`_LSSave` → `_LSContextInit` → `_LSDatabaseClean` → `_LSFindOrRegisterBundleNode` → property-list parsing, in both stack dumps), spread over the nine seconds until the document appeared, because it shares one CPU with everything else. LaunchServices' own code says the same: `_LSContextInit` falls back to the file and `_LSDatabaseClean` exactly when `_LSCopyServerStore` returns nothing.
 
-**Why speed decides it.** `lssave` is started a fixed time after TextEdit registers, and `lsregister`'s cleaning is CPU work. Guest time advances with the emulator's CPU time, so the faster the emulation, the more of its cleaning `lsregister` gets done before `lssave` asks. With the store and V8's cache it wins nearly every time; without them it wins only on a quiet machine. Six launches in a row without a store at load 4–5 all lost: `lssave` took 1,053–1,158 ms each time, 62.6 M entries.
+**Why speed decides it.** `lsregister`'s cleaning is CPU work, and it shrinks with a faster emulation; `lssave`'s start came 0.80 and 0.73 s after TextEdit registered in the two traces, which shrank less. Whether that delay is a guest timer was not established (guest time advances with the emulator's CPU time, so a timer would behave this way). With the store and V8's cache it wins nearly every time; without them it wins only on a quiet machine. Six launches in a row without a store at load 4–5 all lost: `lssave` took 1,053–1,158 ms each time, 62.6 M entries.
 
 **The clusters.** 62–63 M: `lssave` cleaned. 52.6–53.3 M: it did not, and the spell-checking service was launched about a second before the document appeared, as it is in most launches. 51.2–51.9 M: neither.
 
@@ -209,7 +209,7 @@ Open questions for that test: whether Chrome caches code for responses a service
 
 ### Limits of the store
 
-- **Unicorn still translates every block** at every launch: a function needs its block's bytecode for the jump slots. That is about 1.6 s of a launch.
+- **Unicorn still translates every block** at every launch: a function needs its block's bytecode for the jump slots. That is about 1.6 s of a launch in `tb_gen_code`; sharing translations between engines could save about 0.5 s of it ([shared-translations.md](shared-translations.md#what-sharing-would-save-under-webassembly-measured)).
 - **A store only grows.** Each launch adds a pack for what was new; nothing merges small packs or removes code no longer used.
 - **The store is trusted** like the launcher itself: a pack is code.
 - **The build hash does not cover the compiler** or its flags; a toolchain change that altered a structure layout would need the store cleared by hand. Option 16 would show it.
