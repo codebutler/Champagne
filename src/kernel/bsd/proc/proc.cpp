@@ -38,10 +38,48 @@ int64_t sys_exit(Sys& s) {
 
 int64_t sys_getpid(Sys& s) { return s.task.pid(); }
 int64_t sys_getppid(Sys& s) { return s.task.ppid; }
-int64_t sys_getuid(Sys& s) { return s.task.uid; }
-int64_t sys_getgid(Sys& s) { return s.task.gid; }
+int64_t sys_getuid(Sys& s) { return s.task.ruid; }
+int64_t sys_geteuid(Sys& s) { return s.task.uid; }
+int64_t sys_getgid(Sys& s) { return s.task.rgid; }
+int64_t sys_getegid(Sys& s) { return s.task.gid; }
 int64_t sys_getpgrp(Sys& s) { return s.task.pid(); }
 int64_t sys_getdtablesize(Sys&) { return 256; }
+
+// The set*id calls with Darwin's rules: root sets all three ids; anyone else
+// may only switch the effective id to its real or saved id (seteuid lets a
+// root daemon drop privileges and take them back). coreservicesd starts each
+// user's lsregister with setuid(uid); without it LaunchServices saw a second,
+// root session and started a second seeder.
+int64_t sys_setuid(Sys& s) {
+    uint32_t id = s.uarg(0);
+    Task& t = s.task;
+    if (t.uid == 0) t.ruid = t.svuid = id;
+    else if (id != t.ruid && id != t.svuid) throw Errno{kEPERM};
+    t.uid = id;
+    return 0;
+}
+int64_t sys_seteuid(Sys& s) {
+    uint32_t id = s.uarg(0);
+    Task& t = s.task;
+    if (t.uid != 0 && id != t.ruid && id != t.svuid) throw Errno{kEPERM};
+    t.uid = id;
+    return 0;
+}
+int64_t sys_setgid(Sys& s) {
+    uint32_t id = s.uarg(0);
+    Task& t = s.task;
+    if (t.uid == 0) t.rgid = t.svgid = id;
+    else if (id != t.rgid && id != t.svgid) throw Errno{kEPERM};
+    t.gid = id;
+    return 0;
+}
+int64_t sys_setegid(Sys& s) {
+    uint32_t id = s.uarg(0);
+    Task& t = s.task;
+    if (t.uid != 0 && id != t.rgid && id != t.svgid) throw Errno{kEPERM};
+    t.gid = id;
+    return 0;
+}
 
 int64_t sys_getgroups(Sys& s) {
     uint32_t n = s.uarg(0);
@@ -380,13 +418,19 @@ void add_proc_calls(Registry& r) {
     r["exit"] = sys_exit;
     r["getpid"] = sys_getpid;
     r["getppid"] = sys_getppid;
-    r["getuid"] = r["geteuid"] = sys_getuid;
-    r["getgid"] = r["getegid"] = sys_getgid;
+    r["getuid"] = sys_getuid;
+    r["geteuid"] = sys_geteuid;
+    r["getgid"] = sys_getgid;
+    r["getegid"] = sys_getegid;
     r["getpgrp"] = r["getpgid"] = r["getsid"] = r["setsid"] = sys_getpgrp;
     r["issetugid"] = zero;
     r["getgroups"] = sys_getgroups;
     r["getlogin"] = sys_getlogin;
-    for (const char* n : {"setuid", "seteuid", "setgid", "setegid", "setreuid", "setregid", "initgroups",
+    r["setuid"] = sys_setuid;
+    r["seteuid"] = sys_seteuid;
+    r["setgid"] = sys_setgid;
+    r["setegid"] = sys_setegid;
+    for (const char* n : {"setreuid", "setregid", "initgroups",
                           "setpriority", "kdebug_trace", "setrlimit", "setitimer", "setprivexec", "setpgid",
                           "iopolicysys", "settid", "audit", "setauid", "setaudit", "setaudit_addr", "setlogin",
                           "auditon", "sigaltstack", "__pthread_markcancel", "__pthread_canceled",

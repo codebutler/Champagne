@@ -124,6 +124,10 @@ Task* Kernel::fork_task(Task& parent, Thread& caller) {
     auto child = std::make_unique<Task>(*this, next_pid_++, parent.name(), parent.uid);
     Task* c = child.get();
     c->gid = parent.gid;
+    c->ruid = parent.ruid;
+    c->rgid = parent.rgid;
+    c->svuid = parent.svuid;
+    c->svgid = parent.svgid;
     c->ppid = parent.pid();
     c->argv = parent.argv;
     c->env = parent.env;

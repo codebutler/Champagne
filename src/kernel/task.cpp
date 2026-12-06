@@ -15,7 +15,7 @@
 namespace champagne::kernel {
 
 Task::Task(Kernel& k, int pid, std::string name, uint32_t uid_)
-    : uid(uid_), gid(uid_ ? k.config().gid : 0), k_(k), pid_(pid), name_(std::move(name)), ipc_(this) {
+    : uid(uid_), gid(uid_ ? k.config().gid : 0), ruid(uid), rgid(gid), svuid(uid), svgid(gid), k_(k), pid_(pid), name_(std::move(name)), ipc_(this) {
     cpu_ = k.backend().create_cpu();
     vm_ = std::make_unique<vm::AddressSpace>(*cpu_);
     task_port_ = std::make_shared<mach::Port>("task:" + name_);

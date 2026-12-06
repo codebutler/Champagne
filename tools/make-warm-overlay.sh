@@ -11,8 +11,10 @@
 #
 # The overlay then holds what a first launch otherwise spends most of its
 # time building: the ATS font database and annex (Users/alpine/Library/
-# Caches/TemporaryItems/ATS-501), the font registry, and the LaunchServices
-# database (private/var/folders/.../com.apple.LaunchServices-*.csstore),
+# Caches/TemporaryItems/ATS-501), the font registry, and the user's
+# LaunchServices database (Library/Caches/com.apple.LaunchServices-*501.csstore:
+# LaunchServices falls back there because the per-user cache directory under
+# /var/folders needs Directory Services, which the guest does not run),
 # along with the metadata store (.champagne-meta) that describes them. It
 # matches this ROOT and the default user (--uid 501).
 #
@@ -62,8 +64,8 @@ fail() {
 fonts=$(sed -n 's/.*FontObjects generated = \([0-9][0-9]*\).*/\1/p' "$log" | tail -n 1)
 [ -n "$fonts" ] && [ "$fonts" -gt 0 ] || fail "the font database was not generated"
 [ -s "$out/Users/alpine/Library/Caches/TemporaryItems/ATS-501/annex_aux" ] || fail "no ATS annex"
-ls "$out"/private/var/folders/*/*/-Caches-/com.apple.LaunchServices-*.csstore >/dev/null 2>&1 ||
-  fail "no LaunchServices database"
+ls "$out"/Library/Caches/com.apple.LaunchServices-*501.csstore >/dev/null 2>&1 ||
+  fail "no LaunchServices database for user 501"
 # Seeded and saved: an lsregister has exited, and an lssave after the last of them.
 awk '/\[task\] lsregister pid [0-9]+ exits with 0/ { seeded = 1; saved = 0 }
      /\[task\] lssave pid [0-9]+ exits with 0/ { if (seeded) saved = 1 }
