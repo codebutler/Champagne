@@ -25,11 +25,13 @@
  * of it (TW_OPT_CHAIN), found through that block's TranslationBlock, which
  * sits at a fixed distance before its bytecode.
  *
- * Helpers are called through the main module's table with the adapters'
- * uniform signature. Before such a call the code stores the op's bytecode
- * address in tci_tb_ptr (GETPC()); a softmmu helper gets the address after
- * its op as its return-address argument: the interpreter's values in both
- * cases. Guest state is written to env by the same stores in the same
+ * Helpers are the module's imports, by name, with the adapters' uniform
+ * signature; the address of tci_tb_ptr is an imported constant. So a module
+ * holds nothing of the build that made it, and the same bytes serve another
+ * process or another link of the same sources (the store, below). Before a
+ * helper call the code stores the op's bytecode address in tci_tb_ptr
+ * (GETPC()); a softmmu helper gets the address after its op as its
+ * return-address argument: the interpreter's values in both cases. Guest state is written to env by the same stores in the same
  * order as when interpreted, so a helper that leaves by longjmp (a wasm
  * exception here) unwinds through the function and cpu_restore_state()
  * finds the guest instruction exactly as it does for interpreted code.
@@ -66,7 +68,28 @@ static unsigned tw_compiled, tw_rejected, tw_modules, tw_bytes_total;
 static uint64_t tw_entries, tw_interp_cold, tw_interp_queued, tw_interp_never;
 static double tw_emit_ms, tw_install_ms;
 static unsigned tw_shared_n, tw_share_hits, tw_share_probes;   /* the shared-function table, below */
-static unsigned tw_verified, tw_verify_differ;
+/* The store, below. */
+#if defined(__has_include) && __has_include("tci-wasm-build.h")
+#include "tci-wasm-build.h"     /* TCI_WASM_BUILD: what the sources of this build hash to */
+#else
+#define TCI_WASM_BUILD "dev"
+#endif
+static int tw_store = -1;       /* -1: not looked for yet, 0: none, 1: open */
+/*
+ * A pack is written once its code is this large. V8 hands the embedder a
+ * module's optimized code for caching at once only when 1 MB of it is new;
+ * packs of this size reach that during a launch.
+ */
+unsigned tci_wasm_pack_size = 8u << 20;
+
+/* What the store is keyed on, for an embedder that prepares the store's modules before the first run. */
+EMSCRIPTEN_KEEPALIVE const char *uc_tci_wasm_build(void)
+{
+    return TCI_WASM_BUILD;
+}
+static unsigned tw_npacks, tw_pack_functions, tw_packs_used, tw_pack_bytes, tw_pack_hits, tw_packs_written,
+    tw_functions_written;
+static unsigned tw_verified, tw_verify_differ, tw_unverified;
 /* Wasm the tier may keep compiled, in bytes (0: no limit). Past it, everything
  * compiled is dropped at the next safe point and hot blocks compile again. */
 unsigned tci_wasm_budget = 32u << 20;
@@ -78,8 +101,10 @@ static TCGOpDef *tw_names;
 unsigned uc_tci_wasm_tier(unsigned threshold);
 void uc_tci_wasm_options(unsigned options);
 void uc_tci_wasm_batch(unsigned blocks);
+void uc_tci_wasm_pack(unsigned bytes);
 unsigned uc_tci_wasm_memory(unsigned bytes);
 void uc_tci_wasm_safepoint(void *uc, int idle);
+void uc_tci_wasm_store_restart(void);
 void uc_tci_wasm_block_budget(void *uc, int64_t *left);
 unsigned uc_tci_wasm_stat(int which);
 void uc_tci_wasm_report(void);
@@ -98,6 +123,12 @@ unsigned uc_tci_wasm_tier(unsigned threshold)
 void uc_tci_wasm_options(unsigned options)
 {
     tci_wasm_options = options;
+}
+
+/* The size of the store's packs, from 64 KiB to 64 MiB; set it before the first block is compiled. */
+void uc_tci_wasm_pack(unsigned bytes)
+{
+    tci_wasm_pack_size = bytes < (64u << 10) ? 64u << 10 : bytes > (64u << 20) ? 64u << 20 : bytes;
 }
 
 /* Blocks per module, up to 512. */
@@ -130,7 +161,9 @@ unsigned uc_tci_wasm_stat(int which)
     case 8: return tw_verified;
     case 9: return tw_verify_differ;
     case 10: return tw_flushes;
-    default: return tw_live_bytes;
+    case 11: return tw_live_bytes;
+    case 12: return tw_pack_hits;
+    default: return tw_packs_written;
     }
 }
 
@@ -144,10 +177,17 @@ void uc_tci_wasm_report(void)
             (unsigned long long)tw_entries, tw_emit_ms, tw_install_ms);
     fprintf(stderr, "TIER memory: %u bytes of wasm live (peak %u), budget %u, dropped %u times\n", tw_live_bytes,
             tw_live_peak, tci_wasm_budget, tw_flushes);
+    if (tw_store > 0) {
+        fprintf(stderr, "TIER store %s: %u packs read with %u functions, %u instantiated (%u bytes), %u blocks "
+                "took a function from one; %u packs written with %u functions\n", TCI_WASM_BUILD, tw_npacks,
+                tw_pack_functions, tw_packs_used, tw_pack_bytes, tw_pack_hits, tw_packs_written,
+                tw_functions_written);
+    }
     fprintf(stderr, "TIER sharing: %u functions known, %u blocks reused one (%u probes)\n", tw_shared_n,
             tw_share_hits, tw_share_probes);
     if (tci_wasm_options & TW_OPT_VERIFY) {
-        fprintf(stderr, "TIER verify: %u reuses translated again, %u differ\n", tw_verified, tw_verify_differ);
+        fprintf(stderr, "TIER verify: %u reuses translated again, %u differ; %u not checked\n", tw_verified,
+                tw_verify_differ, tw_unverified);
     }
     fprintf(stderr, "TIER interpreted entries: %llu below the threshold, %llu queued, %llu untranslatable\n",
             (unsigned long long)tw_interp_cold, (unsigned long long)tw_interp_queued,
@@ -173,17 +213,32 @@ void uc_tci_wasm_block_budget(void *uc, int64_t *left)
 }
 
 /*
- * Instantiate a module of `count` functions. Its element segment writes
- * them into the main table at env.base. Returns 0 on failure.
+ * Instantiate a module of `count` functions: the bytes given, or pack
+ * `pack` of the store (pack >= 0, `len` its size). Its element segment
+ * writes the functions into the main table at env.base; `helpers` are the
+ * table indices of the helpers it imports, in the order it imports them.
+ * Returns 0 on failure.
  */
-EM_JS_DEPS(tci_wasm_deps, "$wasmTable");
-EM_JS(int, tci_wasm_install, (const uint8_t *bytes, int len, int base, int count), {
+EM_JS_DEPS(tci_wasm_deps, "$wasmTable,$UTF8ToString");
+EM_JS(int, tci_wasm_install, (const uint8_t *bytes, int len, int pack, int base, int count,
+                              const uint32_t *helpers, int tbptr), {
     try {
-        var code = HEAPU8.slice(bytes, bytes + len);
-        if (Module['onTierModule']) Module['onTierModule'](code);      /* for inspection */
-        var module = new WebAssembly.Module(code);
-        new WebAssembly.Instance(module, { env: { memory: wasmMemory, table: wasmTable,
-            base: new WebAssembly.Global({ value: 'i32', mutable: false }, base) } });
+        var module;
+        if (pack >= 0) {
+            module = Module['tierStore'].module(pack, len);
+        } else {
+            bytes >>>= 0;               /* a pointer above 2 GiB arrives negative */
+            var code = HEAPU8.slice(bytes, bytes + len);
+            if (Module['onTierModule']) Module['onTierModule'](code);      /* for inspection */
+            module = new WebAssembly.Module(code);
+        }
+        var h = {}, k = helpers >>> 2, imports = WebAssembly.Module.imports(module);
+        for (var i = 0; i < imports.length; i++) {
+            if (imports[i].module === 'h') h[imports[i].name] = wasmTable.get(HEAPU32[k++]);
+        }
+        var konst = function(v) { return new WebAssembly.Global({ value: 'i32', mutable: false }, v); };
+        new WebAssembly.Instance(module, { env: { memory: wasmMemory, table: wasmTable, base: konst(base),
+            tbptr: konst(tbptr) }, h: h });
         return 1;
     } catch (e) {
         err('tci-wasm: ' + e);
@@ -273,7 +328,8 @@ static uintptr_t tw_hdr;
 
 enum {
     W_unreachable = 0x00, W_block = 0x02, W_loop = 0x03, W_if = 0x04, W_end = 0x0b, W_br = 0x0c,
-    W_br_if = 0x0d, W_return = 0x0f, W_call_indirect = 0x11, W_return_call_indirect = 0x13, W_else = 0x05,
+    W_br_if = 0x0d, W_return = 0x0f, W_call = 0x10, W_call_indirect = 0x11, W_return_call_indirect = 0x13, W_else = 0x05,
+    W_global_get = 0x23,
     W_local_get = 0x20, W_local_set = 0x21, W_local_tee = 0x22,
     W_i32_load = 0x28, W_i64_load = 0x29, W_i64_load8_u = 0x31, W_i64_load16_u = 0x33,
     W_i64_load32_s = 0x34, W_i64_load32_u = 0x35, W_i32_store = 0x36, W_i64_store = 0x37,
@@ -307,10 +363,23 @@ enum { TY_F, TY_HELPER, TY_LD, TY_ST32, TY_ST64 };
 #define L_T32B 21
 
 #define TW_MAX_DEAD 8
+/*
+ * The helpers a module calls are its imports, by name: a module holds no
+ * table index and no address of the build that made it. A call names the
+ * import's position, which is its function index.
+ */
+#define TW_MAX_IMPORTS 512
+typedef struct {
+    uintptr_t fn[TW_MAX_IMPORTS];
+    const char *name[TW_MAX_IMPORTS];
+    uint8_t type[TW_MAX_IMPORTS];
+    unsigned n;
+} TwImports;
 typedef struct {
     uint8_t *buf;
     size_t pos, cap;
     bool ok;                    /* false: unsupported bytecode or no room */
+    TwImports *imp;             /* of the module the function is for */
     /* The block being translated, and its engine. */
     uint8_t *start;
     struct uc_struct *uc;
@@ -376,12 +445,68 @@ static void tw_base(Tw *w, uintptr_t addr)
         tw8(w, W_i32_add);
     }
 }
+/* The entry of tcg.c's helper table (TCGHelperInfo, private to it). */
+typedef struct {
+    void *func;
+    const char *name;
+} TwHelperInfo;
+
+static const struct {
+    const char *name;
+    uint8_t type;
+} tw_mmu_names[] = {
+    { "mmu_ldub", TY_LD }, { "mmu_lduw", TY_LD }, { "mmu_ldul", TY_LD }, { "mmu_ldq", TY_LD },
+    { "mmu_stb", TY_ST32 }, { "mmu_stw", TY_ST32 }, { "mmu_stl", TY_ST32 }, { "mmu_stq", TY_ST64 },
+};
+static uintptr_t tw_mmu_fn(unsigned i)
+{
+    switch (i) {
+    case 0: return (uintptr_t)helper_ret_ldub_mmu;
+    case 1: return (uintptr_t)helper_le_lduw_mmu;
+    case 2: return (uintptr_t)helper_le_ldul_mmu;
+    case 3: return (uintptr_t)helper_le_ldq_mmu;
+    case 4: return (uintptr_t)helper_ret_stb_mmu;
+    case 5: return (uintptr_t)helper_le_stw_mmu;
+    case 6: return (uintptr_t)helper_le_stl_mmu;
+    default: return (uintptr_t)helper_le_stq_mmu;
+    }
+}
+
+/* The name a module imports a helper by; NULL if it has none. */
+static const char *tw_helper_name(struct uc_struct *uc, uintptr_t fn)
+{
+    TwHelperInfo *info;
+    unsigned i;
+
+    for (i = 0; i < ARRAY_SIZE(tw_mmu_names); i++) {
+        if (tw_mmu_fn(i) == fn) {
+            return tw_mmu_names[i].name;
+        }
+    }
+    info = g_hash_table_lookup(uc->tcg_ctx->helper_table, (gpointer)fn);
+    return info ? info->name : NULL;
+}
+
 static void tw_call(Tw *w, unsigned type, uintptr_t fn)
 {
-    tw_k32(w, fn);
-    tw8(w, W_call_indirect);
-    tw_uleb(w, type);
-    tw_uleb(w, 0);
+    TwImports *m = w->imp;
+    unsigned i;
+
+    for (i = 0; i < m->n && m->fn[i] != fn; i++) {
+    }
+    if (i == m->n) {
+        const char *name = tw_helper_name(w->uc, fn);
+        if (!name || m->n == TW_MAX_IMPORTS) {
+            w->ok = false;
+            return;
+        }
+        m->fn[i] = fn;
+        m->name[i] = name;
+        m->type[i] = type;
+        m->n++;
+    }
+    tw8(w, W_call);
+    tw_uleb(w, i);
 }
 
 /* ---- bytecode operands (the readers of tci.c, at translation time) ---- */
@@ -721,7 +846,8 @@ static void tw_goto(Tw *w)
 /* Call a helper through its adapter: GETPC() is this op, as tcg_qemu_tb_exec sets it. */
 static void tw_call_helper(Tw *w, uintptr_t fn, uint8_t *op_start)
 {
-    tw_k32(w, (uintptr_t)&tci_tb_ptr);
+    tw8(w, W_global_get);               /* env.tbptr: &tci_tb_ptr */
+    tw_uleb(w, 1);
     tw_base(w, (uintptr_t)op_start);
     tw_mem(w, W_i32_store, 2);
     tw_get(w, L_REG(TCG_REG_R0));
@@ -1239,9 +1365,10 @@ typedef struct {
     target_ulong pc, cs_base;
     uint32_t flags, cflags, config;
     uint32_t size;
-    uint32_t fn;
-    uint8_t *bytes;
-    uint64_t body;              /* TW_OPT_VERIFY: hash of the function body */
+    uint32_t fn;                /* its table slot; of a pack's function, its number in the pack */
+    uint32_t pack;              /* 0, or 1 + the pack of the store it is in */
+    const uint8_t *bytes;       /* the guest code: the table's own, or in the pack's index */
+    uint64_t body;              /* tw_solo_hash of the function, 0 if not taken */
 } TwShared;
 static TwShared *tw_shared;
 static unsigned tw_shared_cap;
@@ -1251,7 +1378,7 @@ static uint8_t tw_guest[65536];
 /*
  * What a translation depends on besides the guest code: which hooks the
  * engine has (they add calls to the bytecode, and decide what is inlined),
- * and the tier's own options.
+ * the CPU features it models, and the tier's own options.
  */
 static uint32_t tw_config(struct uc_struct *uc)
 {
@@ -1261,8 +1388,16 @@ static uint32_t tw_config(struct uc_struct *uc)
     for (i = 0; i < UC_HOOK_MAX; i++) {
         h = (h ^ (uint32_t)uc->hooks_count[i]) * 16777619u;
     }
+#ifdef TARGET_I386
+    {
+        CPUArchState *env = uc->cpu->env_ptr;
+        for (i = 0; i < FEATURE_WORDS; i++) {
+            h = (h ^ (uint32_t)env->features[i] ^ (uint32_t)(env->features[i] >> 32)) * 16777619u;
+        }
+    }
+#endif
     h = (h ^ (uc->cpu->wasm_budget ? 1 : 0)) * 16777619u;
-    return (h ^ tci_wasm_options) * 16777619u;
+    return (h ^ (tci_wasm_options & ~TW_OPT_VERIFY)) * 16777619u;
 }
 
 /* The key of tb: its guest bytes in tw_guest, and their hash with the rest. 0 if unreadable. */
@@ -1283,85 +1418,38 @@ static uint64_t tw_share_key(TranslationBlock *tb, CPUArchState *env, uint32_t c
     return h ? h : 1;
 }
 
-static TwShared *tw_share_slot(TranslationBlock *tb, uint64_t hash, uint32_t config, const uint8_t *bytes)
+/* The entry with k's key (its fn, pack and body are not looked at), or the free one where it would go. */
+static TwShared *tw_share_slot(const TwShared *k)
 {
-    unsigned i = (unsigned)(hash >> 20) & (tw_shared_cap - 1);
+    unsigned i = (unsigned)(k->hash >> 20) & (tw_shared_cap - 1);
 
     for (;; i = (i + 1) & (tw_shared_cap - 1)) {
         TwShared *e = &tw_shared[i];
-        if (!e->hash || (e->hash == hash && e->pc == tb->pc && e->cs_base == tb->cs_base &&
-                         e->flags == tb->flags && e->cflags == (tb->cflags & CF_HASH_MASK) &&
-                         e->config == config && e->size == tb->size &&
-                         memcmp(e->bytes, bytes, tb->size) == 0)) {
+        if (!e->hash || (e->hash == k->hash && e->pc == k->pc && e->cs_base == k->cs_base &&
+                         e->flags == k->flags && e->cflags == k->cflags && e->config == k->config &&
+                         e->size == k->size && memcmp(e->bytes, k->bytes, k->size) == 0)) {
             return e;
         }
     }
 }
 
-static uint8_t tw_body[512 * 1024];      /* the largest blocks reach a few hundred KiB */
-static bool tw_function(Tw *body, TranslationBlock *tb, CPUArchState *env);
-
-static uint64_t tw_body_hash(const Tw *body)
+static void tw_key_of(TwShared *k, TranslationBlock *tb, uint64_t hash, uint32_t config, const uint8_t *bytes)
 {
-    uint64_t h = 1469598103934665603ull ^ body->pos;
-    size_t i;
-    for (i = 0; i < body->pos; i++) {
-        h = (h ^ body->buf[i]) * 1099511628211ull;
-    }
-    return h;
+    k->hash = hash;
+    k->pc = tb->pc;
+    k->cs_base = tb->cs_base;
+    k->flags = tb->flags;
+    k->cflags = tb->cflags & CF_HASH_MASK;
+    k->config = config;
+    k->size = tb->size;
+    k->bytes = bytes;
 }
 
-/*
- * The key of the block tw_share_find last looked for: 0 if its guest bytes
- * could not be read, otherwise they are in tw_guest. A block is looked for
- * when it is entered, so it is valid and these are the bytes it was
- * translated from; later the guest may have written over them.
- */
-static uint64_t tw_key_hash;
-static uint32_t tw_key_config;
-
-/* Give tb, which is being entered, the function another block of the same guest code already has. */
-static bool tw_share_find(TranslationBlock *tb, CPUArchState *env)
+/* Add an entry; false if its key is there already. */
+static bool tw_share_put(const TwShared *k)
 {
     TwShared *e;
 
-    tw_share_probes++;
-    tw_key_config = tw_config(env_cpu(env)->uc);
-    tw_key_hash = tw_share_key(tb, env, tw_key_config);
-    if (!tw_shared_n || !tw_key_hash) {
-        return false;
-    }
-    e = tw_share_slot(tb, tw_key_hash, tw_key_config, tw_guest);
-    if (!e->hash) {
-        return false;
-    }
-    if (tci_wasm_options & TW_OPT_VERIFY) {
-        /* The key must determine the code: this block's own translation is the one it reuses. */
-        Tw body = { tw_body, 0, sizeof(tw_body), true };
-        tw_verified++;
-        if (!tw_function(&body, tb, env) || tw_body_hash(&body) != e->body) {
-            if (tw_verify_differ++ < 8) {
-                fprintf(stderr, "tci-wasm: the block at %#" PRIx64 " translates differently from the one it would reuse\n",
-                        (uint64_t)tb->pc);
-            }
-            return false;
-        }
-    }
-    tb->wasm_fn = e->fn;
-    tw_share_hits++;
-    return true;
-}
-
-/* Publish tb's function under the key taken when tb was queued; `bytes` becomes the table's or is freed. */
-static void tw_share_add(TranslationBlock *tb, uint64_t hash, uint32_t config, uint8_t *bytes, uint32_t fn,
-                         uint64_t body)
-{
-    TwShared *e;
-
-    if (!hash) {
-        g_free(bytes);
-        return;
-    }
     if (tw_shared_n * 2 >= tw_shared_cap) {     /* grow: keep the table at most half full */
         TwShared *old = tw_shared;
         unsigned i, cap = tw_shared_cap;
@@ -1378,22 +1466,415 @@ static void tw_share_add(TranslationBlock *tb, uint64_t hash, uint32_t config, u
         }
         g_free(old);
     }
-    e = tw_share_slot(tb, hash, config, bytes);
+    e = tw_share_slot(k);
     if (e->hash) {
-        g_free(bytes);          /* two blocks of the same code in one batch: the first stays */
+        return false;
+    }
+    *e = *k;
+    tw_shared_n++;
+    return true;
+}
+
+static uint8_t tw_body[512 * 1024];      /* the largest blocks reach a few hundred KiB */
+static bool tw_function(Tw *body, TranslationBlock *tb, CPUArchState *env);
+static void tw_module_build(Tw *mod, const Tw *code, unsigned n, const TwImports *imp);
+
+/* ---- the store: packs of functions that outlive the process ---- */
+
+/*
+ * A pack is a module of up to TW_PACK_MAX functions and an index: the
+ * names of the helpers the module imports, then for each function the key
+ * it is shared under. The embedder provides the store as Module.tierStore:
+ *   open(build) -> number of packs      index(i) -> Uint8Array
+ *   module(i, bytes) -> WebAssembly.Module (compiled however it likes)
+ *   put(wasm, index)
+ * Packs are read when the first block looks for a shared function, and a
+ * pack is instantiated when one of its functions is first wanted.
+ * Functions compiled in this process are also written to new packs.
+ */
+#define TW_PACK_MAGIC 0x324b5754u       /* the index format */
+#define TW_PACK_MAX 32768               /* functions in a pack */
+#define TW_RECORD 56                    /* bytes of an index record before the guest code */
+
+typedef struct {
+    uint32_t base;              /* its first table slot while instantiated, else 0 */
+    uint32_t count;             /* functions; 0: unusable */
+    uint32_t bytes;             /* size of the module */
+    uint32_t *helpers;          /* table indices of its imports */
+    uint8_t *index;
+} TwPackIn;
+static TwPackIn *tw_packs;
+
+static struct {
+    Tw code, index;
+    TwImports imp;
+    unsigned n;
+    unsigned limit;             /* tci_wasm_pack_size when the buffers were made */
+} tw_out;
+
+EM_JS(int, tci_wasm_store_open, (const char *build), {
+    var store = Module['tierStore'];
+    if (!store) return -1;
+    try {
+        return store.open(UTF8ToString(build >>> 0));
+    } catch (e) {
+        err('tci-wasm: ' + e);
+        return -1;
+    }
+});
+EM_JS(int, tci_wasm_store_index, (int pack, uint8_t *to), {
+    try {
+        var store = Module['tierStore'];
+        if (!to) return (store.read = store.index(pack)).length;
+        HEAPU8.set(store.read, to >>> 0);
+        store.read = null;
+        return 1;
+    } catch (e) {
+        err('tci-wasm: ' + e);
+        return 0;
+    }
+});
+EM_JS(void, tci_wasm_store_put, (const uint8_t *wasm, int wasm_len, const uint8_t *index, int index_len), {
+    try {
+        wasm >>>= 0;                    /* pointers above 2 GiB arrive negative */
+        index >>>= 0;
+        Module['tierStore'].put(HEAPU8.slice(wasm, wasm + wasm_len), HEAPU8.slice(index, index + index_len));
+    } catch (e) {
+        err('tci-wasm: ' + e);
+    }
+});
+
+static uint32_t tw_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static uint64_t tw_rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static void tw_wr32(Tw *w, uint32_t v) { tw_bytes(w, (const uint8_t *)&v, 4); }
+static void tw_wr64(Tw *w, uint64_t v) { tw_bytes(w, (const uint8_t *)&v, 8); }
+
+typedef struct {
+    const char *name;
+    TwHelperInfo *info;
+} TwHelperSearch;
+
+static void tw_helper_find(gpointer key, gpointer value, gpointer data)
+{
+    TwHelperInfo *info = value;
+    TwHelperSearch *search = data;
+    if (strcmp(info->name, search->name) == 0) {
+        search->info = info;
+    }
+}
+
+/* The table index of the helper a pack imports as `name` with type `type`; 0 if this build has none. */
+static uint32_t tw_helper_fn(struct uc_struct *uc, const char *name, unsigned type)
+{
+    TwHelperSearch search = { name, NULL };
+    unsigned i;
+
+    for (i = 0; i < ARRAY_SIZE(tw_mmu_names); i++) {
+        if (strcmp(tw_mmu_names[i].name, name) == 0) {
+            return tw_mmu_names[i].type == type ? tw_mmu_fn(i) : 0;
+        }
+    }
+    g_hash_table_foreach(uc->tcg_ctx->helper_table, tw_helper_find, &search);
+    return search.info && type == TY_HELPER ? (uintptr_t)search.info->func : 0;
+}
+
+/* Read pack i's index: resolve its imports and enter its functions in the table. */
+static void tw_pack_read(struct uc_struct *uc, unsigned i)
+{
+    TwPackIn *pk = &tw_packs[i];
+    uint32_t len = tci_wasm_store_index(i, NULL), nimp, count, k;
+    uint8_t *p, *end;
+
+    if (len < 16) {
         return;
     }
-    e->hash = hash;
-    e->pc = tb->pc;
-    e->cs_base = tb->cs_base;
-    e->flags = tb->flags;
-    e->cflags = tb->cflags & CF_HASH_MASK;
-    e->config = config;
-    e->size = tb->size;
-    e->fn = fn;
-    e->body = body;
-    e->bytes = bytes;
-    tw_shared_n++;
+    pk->index = p = g_malloc(len);
+    end = p + len;
+    if (!tci_wasm_store_index(i, p) || tw_rd32(p) != TW_PACK_MAGIC) {
+        return;
+    }
+    nimp = tw_rd32(p + 4);
+    count = tw_rd32(p + 8);
+    pk->bytes = tw_rd32(p + 12);
+    p += 16;
+    if (nimp > TW_MAX_IMPORTS || count > TW_PACK_MAX) {
+        return;
+    }
+    pk->helpers = g_malloc(sizeof(uint32_t) * (nimp ? nimp : 1));
+    for (k = 0; k < nimp; k++) {
+        uint8_t *nul = p < end ? memchr(p + 1, 0, end - p - 1) : NULL;
+        if (!nul || !(pk->helpers[k] = tw_helper_fn(uc, (const char *)p + 1, p[0]))) {
+            return;             /* a helper this build does not have: the pack is another build's */
+        }
+        p = nul + 1;
+    }
+    for (k = 0; k < count; k++) {
+        TwShared e;
+        if (end - p < TW_RECORD || (uint32_t)(end - p - TW_RECORD) < tw_rd32(p + 36)) {
+            break;
+        }
+        e.hash = tw_rd64(p);
+        e.pc = tw_rd64(p + 8);
+        e.cs_base = tw_rd64(p + 16);
+        e.flags = tw_rd32(p + 24);
+        e.cflags = tw_rd32(p + 28);
+        e.config = tw_rd32(p + 32);
+        e.size = tw_rd32(p + 36);
+        e.body = tw_rd64(p + 40);
+        e.fn = k;
+        e.pack = i + 1;
+        e.bytes = p + TW_RECORD;
+        p += TW_RECORD + e.size;
+        if (e.hash && tw_share_put(&e)) {
+            tw_pack_functions++;
+        }
+    }
+    pk->count = count;
+}
+
+static void tw_out_write(void);
+
+static void tw_store_open(struct uc_struct *uc)
+{
+    static bool registered;
+    int n = tci_wasm_store_open(TCI_WASM_BUILD), i;
+
+    tw_store = n >= 0;
+    if (n > 0) {
+        tw_packs = g_malloc0(sizeof(TwPackIn) * n);
+        tw_npacks = n;
+        for (i = 0; i < n; i++) {
+            tw_pack_read(uc, i);
+        }
+    }
+    if (tw_store && !registered) {
+        registered = true;
+        atexit(tw_out_write);
+    }
+}
+
+/*
+ * Instantiate the pack: its functions get slots of their own, which they
+ * keep. The memory budget is for what this process compiles: a pack stays
+ * through a drop, so a store larger than the budget cannot make the tier
+ * drop and reload it over and over.
+ */
+static bool tw_pack_use(TwPackIn *pk)
+{
+    uint32_t base;
+    double t0 = emscripten_get_now();
+
+    if (!pk->count || !(base = tci_wasm_slots(pk->count))) {
+        return false;
+    }
+    if (!tci_wasm_install(NULL, pk->bytes, pk - tw_packs, base, pk->count, pk->helpers, (uintptr_t)&tci_tb_ptr)) {
+        pk->count = 0;
+        return false;
+    }
+    tw_install_ms += emscripten_get_now() - t0;
+    pk->base = base;
+    tw_packs_used++;
+    tw_pack_bytes += pk->bytes;
+    return true;
+}
+
+/* Whether table slot fn holds a function of a pack. */
+static bool tw_pack_slot(uint32_t fn)
+{
+    unsigned i;
+    for (i = 0; i < tw_npacks; i++) {
+        if (tw_packs[i].base && fn - tw_packs[i].base < tw_packs[i].count) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Write the pack being filled, if it has functions, and start another. */
+static void tw_out_write(void)
+{
+    Tw mod, index;
+    unsigned i;
+
+    if (!tw_out.n) {
+        return;
+    }
+    mod.cap = tw_out.code.pos + 320 * 1024;
+    mod.buf = g_malloc(mod.cap);
+    mod.pos = 0;
+    mod.ok = true;
+    tw_module_build(&mod, &tw_out.code, tw_out.n, &tw_out.imp);
+    index.cap = tw_out.index.pos + 16;
+    for (i = 0; i < tw_out.imp.n; i++) {
+        index.cap += strlen(tw_out.imp.name[i]) + 2;
+    }
+    index.buf = g_malloc(index.cap);
+    index.pos = 0;
+    index.ok = true;
+    tw_wr32(&index, TW_PACK_MAGIC);
+    tw_wr32(&index, tw_out.imp.n);
+    tw_wr32(&index, tw_out.n);
+    tw_wr32(&index, mod.pos);
+    for (i = 0; i < tw_out.imp.n; i++) {
+        tw8(&index, tw_out.imp.type[i]);
+        tw_bytes(&index, (const uint8_t *)tw_out.imp.name[i], strlen(tw_out.imp.name[i]) + 1);
+    }
+    tw_bytes(&index, tw_out.index.buf, tw_out.index.pos);
+    if (mod.ok && index.ok) {
+        tci_wasm_store_put(mod.buf, mod.pos, index.buf, index.pos);
+        tw_packs_written++;
+        tw_functions_written += tw_out.n;
+    }
+    g_free(mod.buf);
+    g_free(index.buf);
+    tw_out.n = 0;
+    tw_out.code.pos = 0;
+    tw_out.index.pos = 0;
+    tw_out.imp.n = 0;
+}
+
+/* Add tb's function, published under the key k, to the pack being filled. */
+static void tw_out_add(TranslationBlock *tb, CPUArchState *env, const TwShared *k)
+{
+    Tw body = { tw_body, 0, sizeof(tw_body), true };
+
+    if (!tw_out.code.buf) {
+        tw_out.limit = tci_wasm_pack_size;
+        tw_out.code.cap = tw_out.limit + sizeof(tw_body) + 16;
+        tw_out.code.buf = g_malloc(tw_out.code.cap);
+        tw_out.index.cap = tw_out.limit / 4 + (1u << 20);
+        tw_out.index.buf = g_malloc(tw_out.index.cap);
+    }
+    tw_out.code.ok = tw_out.index.ok = true;
+    body.imp = &tw_out.imp;
+    if (!tw_function(&body, tb, env) || tw_out.index.pos + TW_RECORD + k->size > tw_out.index.cap) {
+        return;
+    }
+    tw_uleb(&tw_out.code, body.pos);
+    tw_bytes(&tw_out.code, body.buf, body.pos);
+    tw_wr64(&tw_out.index, k->hash);
+    tw_wr64(&tw_out.index, k->pc);
+    tw_wr64(&tw_out.index, k->cs_base);
+    tw_wr32(&tw_out.index, k->flags);
+    tw_wr32(&tw_out.index, k->cflags);
+    tw_wr32(&tw_out.index, k->config);
+    tw_wr32(&tw_out.index, k->size);
+    tw_wr64(&tw_out.index, k->body);
+    tw_wr64(&tw_out.index, 0);
+    tw_bytes(&tw_out.index, k->bytes, k->size);
+    tw_out.n++;
+    if (tw_out.n == TW_PACK_MAX || tw_out.code.pos >= tw_out.limit ||
+        tw_out.index.pos + TW_RECORD + sizeof(tw_guest) > tw_out.index.cap) {
+        tw_out_write();
+    }
+}
+
+/*
+ * What identifies a block's translation whatever module it is in: the hash
+ * of its function translated alone, with the names of the helpers it
+ * calls. 0 if it cannot be translated.
+ */
+static uint64_t tw_solo_hash(TranslationBlock *tb, CPUArchState *env)
+{
+    static TwImports solo;
+    Tw body = { tw_body, 0, sizeof(tw_body), true };
+    uint64_t h = 1469598103934665603ull;
+    const char *c;
+    size_t i;
+
+    solo.n = 0;
+    body.imp = &solo;
+    if (!tw_function(&body, tb, env)) {
+        return 0;
+    }
+    for (i = 0; i < body.pos; i++) {
+        h = (h ^ body.buf[i]) * 1099511628211ull;
+    }
+    for (i = 0; i < solo.n; i++) {
+        for (c = solo.name[i]; *c; c++) {
+            h = (h ^ (uint8_t)*c) * 1099511628211ull;
+        }
+        h = (h ^ 0xff) * 1099511628211ull;
+    }
+    return h ? h : 1;
+}
+
+/*
+ * The key of the block tw_share_find last looked for: 0 if its guest bytes
+ * could not be read, otherwise they are in tw_guest. A block is looked for
+ * when it is entered, so it is valid and these are the bytes it was
+ * translated from; later the guest may have written over them.
+ */
+static uint64_t tw_key_hash;
+static uint32_t tw_key_config;
+
+/* Give tb, which is being entered, the function another block of the same guest code already has. */
+static bool tw_share_find(TranslationBlock *tb, CPUArchState *env)
+{
+    TwShared k, *e;
+    uint32_t fn;
+
+    tw_share_probes++;
+    if (unlikely(tw_store < 0)) {
+        tw_store_open(env_cpu(env)->uc);
+    }
+    tw_key_config = tw_config(env_cpu(env)->uc);
+    tw_key_hash = tw_share_key(tb, env, tw_key_config);
+    if (!tw_shared_n || !tw_key_hash) {
+        return false;
+    }
+    tw_key_of(&k, tb, tw_key_hash, tw_key_config, tw_guest);
+    e = tw_share_slot(&k);
+    if (!e->hash) {
+        return false;
+    }
+    if ((tci_wasm_options & TW_OPT_VERIFY) && !e->body) {
+        tw_unverified++;        /* published without the check on: nothing to compare with */
+    } else if (tci_wasm_options & TW_OPT_VERIFY) {
+        /* The key must determine the code: this block's own translation is the one it reuses. */
+        tw_verified++;
+        if (tw_solo_hash(tb, env) != e->body) {
+            if (tw_verify_differ++ < 8) {
+                fprintf(stderr, "tci-wasm: the block at %#" PRIx64 " translates differently from the one it would reuse\n",
+                        (uint64_t)tb->pc);
+            }
+            return false;
+        }
+    }
+    fn = e->fn;
+    if (e->pack) {
+        TwPackIn *pk = &tw_packs[e->pack - 1];
+        if (!pk->base && !tw_pack_use(pk)) {
+            return false;
+        }
+        fn += pk->base;
+        tw_pack_hits++;
+    }
+    tb->wasm_fn = fn;
+    tw_share_hits++;
+    return true;
+}
+
+/*
+ * Publish tb's function under the key taken when tb was queued, and add it
+ * to the store; `bytes` becomes the table's or is freed.
+ */
+static void tw_share_add(TranslationBlock *tb, CPUArchState *env, uint64_t hash, uint32_t config, uint8_t *bytes,
+                         uint32_t fn, uint64_t body)
+{
+    TwShared k;
+
+    tw_key_of(&k, tb, hash, config, bytes);
+    k.fn = fn;
+    k.pack = 0;
+    k.body = body;
+    if (!hash || !tw_share_put(&k)) {
+        g_free(bytes);          /* not shared, or two blocks of the same code in one batch: the first stays */
+        return;
+    }
+    if (tw_store > 0) {
+        tw_out_add(tb, env, &k);
+    }
 }
 
 /* ---- batches ---- */
@@ -1438,8 +1919,25 @@ static bool tw_function(Tw *body, TranslationBlock *tb, CPUArchState *env)
     return body->ok;
 }
 
-/* Translate the queued blocks into one module and install it. */
-static void tw_compile_pending(void)
+static void tw_name(Tw *w, const char *name)
+{
+    size_t n = strlen(name);
+    tw_uleb(w, n);
+    tw_bytes(w, (const uint8_t *)name, n);
+}
+
+static void tw_section(Tw *mod, uint8_t id, const Tw *sec)
+{
+    tw8(mod, id);
+    tw_uleb(mod, sec->pos);
+    tw_bytes(mod, sec->buf, sec->pos);
+    if (!sec->ok) {
+        mod->ok = false;
+    }
+}
+
+/* Assemble the module of n functions whose bodies, each after its size, are in `code`. */
+static void tw_module_build(Tw *mod, const Tw *code, unsigned n, const TwImports *imp)
 {
     static const uint8_t head[] = {
         0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
@@ -1450,12 +1948,52 @@ static void tw_compile_pending(void)
         0x60, 0x04, W_i32, W_i64, W_i32, W_i32, 0x01, W_i64,                     /* TY_LD */
         0x60, 0x05, W_i32, W_i64, W_i32, W_i32, W_i32, 0x00,                     /* TY_ST32 */
         0x60, 0x05, W_i32, W_i64, W_i64, W_i32, W_i32, 0x00,                     /* TY_ST64 */
-        /* imports: env.memory, env.table, env.base (the first table slot of this module) */
-        0x02, 41, 0x03,
-        0x03, 'e', 'n', 'v', 0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, 0x00, 0x00,
-        0x03, 'e', 'n', 'v', 0x05, 't', 'a', 'b', 'l', 'e', 0x01, 0x70, 0x00, 0x00,
-        0x03, 'e', 'n', 'v', 0x04, 'b', 'a', 's', 'e', 0x03, W_i32, 0x00,
     };
+    static uint8_t scratch[256 * 1024];         /* the largest section but the code: a pack's elements */
+    Tw sec = { scratch, 0, sizeof(scratch), true };
+    unsigned i;
+
+    tw_bytes(mod, head, sizeof(head));
+    /* imports: memory, table, two constants (the first table slot of this
+     * module; the address of tci_tb_ptr), then the helpers */
+    tw_uleb(&sec, 4 + imp->n);
+    tw_name(&sec, "env"); tw_name(&sec, "memory"); tw_bytes(&sec, (const uint8_t[]){ 0x02, 0x00, 0x00 }, 3);
+    tw_name(&sec, "env"); tw_name(&sec, "table"); tw_bytes(&sec, (const uint8_t[]){ 0x01, 0x70, 0x00, 0x00 }, 4);
+    tw_name(&sec, "env"); tw_name(&sec, "base"); tw_bytes(&sec, (const uint8_t[]){ 0x03, W_i32, 0x00 }, 3);
+    tw_name(&sec, "env"); tw_name(&sec, "tbptr"); tw_bytes(&sec, (const uint8_t[]){ 0x03, W_i32, 0x00 }, 3);
+    for (i = 0; i < imp->n; i++) {
+        tw_name(&sec, "h");
+        tw_name(&sec, imp->name[i]);
+        tw8(&sec, 0x00);
+        tw_uleb(&sec, imp->type[i]);
+    }
+    tw_section(mod, 0x02, &sec);
+    sec.pos = 0;                        /* functions: n of TY_F */
+    tw_uleb(&sec, n);
+    for (i = 0; i < n; i++) {
+        tw8(&sec, TY_F);
+    }
+    tw_section(mod, 0x03, &sec);
+    sec.pos = 0;                        /* one element segment: the functions, at env.base */
+    tw_bytes(&sec, (const uint8_t[]){ 0x01, 0x00, 0x23, 0x00, 0x0b }, 5);
+    tw_uleb(&sec, n);
+    for (i = 0; i < n; i++) {
+        tw_uleb(&sec, imp->n + i);
+    }
+    tw_section(mod, 0x09, &sec);
+    sec.pos = 0;                        /* code */
+    tw_uleb(&sec, n);
+    tw8(mod, 0x0a);
+    tw_uleb(mod, sec.pos + code->pos);
+    tw_bytes(mod, sec.buf, sec.pos);
+    tw_bytes(mod, code->buf, code->pos);
+}
+
+/* Translate the queued blocks into one module and install it. */
+static void tw_compile_pending(void)
+{
+    static TwImports imp;
+    static uint32_t helpers[TW_MAX_IMPORTS];
     TwPending done[TW_BATCH];
     uint64_t hashes[TW_BATCH];
     Tw code = { tw_payload, 0, sizeof(tw_payload), true };
@@ -1463,11 +2001,16 @@ static void tw_compile_pending(void)
     unsigned i, n = 0, base;
     double t0 = emscripten_get_now(), t1;
 
+    imp.n = 0;
+
     for (i = 0; i < tw_npending; i++) {
         TranslationBlock *tb = tw_pending[i].tb;
         Tw body = { tw_body, 0, sizeof(tw_body), true };
         size_t mark = code.pos;
+        /* The store keeps the hash, so that a later process can check what it takes from it. */
+        uint64_t solo = ((tci_wasm_options & TW_OPT_VERIFY) || tw_store > 0) ? tw_solo_hash(tb, tw_pending[i].env) : 0;
 
+        body.imp = &imp;
         if (tw_function(&body, tb, tw_pending[i].env)) {
             tw_uleb(&code, body.pos);
             tw_bytes(&code, body.buf, body.pos);
@@ -1480,7 +2023,7 @@ static void tw_compile_pending(void)
             g_free(tw_pending[i].bytes);
             continue;
         }
-        hashes[n] = (tci_wasm_options & TW_OPT_VERIFY) ? tw_body_hash(&body) : 0;
+        hashes[n] = solo;
         done[n] = tw_pending[i];
         if (body.private) {
             done[n].hash = 0;
@@ -1492,28 +2035,14 @@ static void tw_compile_pending(void)
     if (n == 0) {
         return;
     }
-    tw_bytes(&mod, head, sizeof(head));
-    tw8(&mod, 0x03);                    /* functions: n of TY_F */
-    tw_uleb(&mod, (n > 127 ? 2 : 1) + n);
-    tw_uleb(&mod, n);
-    for (i = 0; i < n; i++) {
-        tw8(&mod, TY_F);
+    tw_module_build(&mod, &code, n, &imp);
+    for (i = 0; i < imp.n; i++) {
+        helpers[i] = imp.fn[i];
     }
-    tw8(&mod, 0x09);                    /* one element segment: the functions, at env.base */
-    tw_uleb(&mod, 5 + (n > 127 ? 2 : 1) + n + (n > 128 ? n - 128 : 0));
-    tw_bytes(&mod, (const uint8_t[]){ 0x01, 0x00, 0x23, 0x00, 0x0b }, 5);
-    tw_uleb(&mod, n);
-    for (i = 0; i < n; i++) {
-        tw_uleb(&mod, i);
-    }
-    tw8(&mod, 0x0a);                    /* code */
-    tw_uleb(&mod, (n > 127 ? 2 : 1) + code.pos);
-    tw_uleb(&mod, n);
-    tw_bytes(&mod, code.buf, code.pos);
     t1 = emscripten_get_now();
     tw_emit_ms += t1 - t0;
     base = mod.ok ? tw_slots(n) : 0;
-    if (base && !tci_wasm_install(mod.buf, mod.pos, base, n)) {
+    if (base && !tci_wasm_install(mod.buf, mod.pos, -1, base, n, helpers, (uintptr_t)&tci_tb_ptr)) {
         tw_chunk_used -= n;             /* the slots are still empty */
         base = 0;
     }
@@ -1531,7 +2060,7 @@ static void tw_compile_pending(void)
     for (i = 0; i < n; i++) {
         if (base) {
             done[i].tb->wasm_fn = base + i;
-            tw_share_add(done[i].tb, done[i].hash, done[i].config, done[i].bytes, base + i, hashes[i]);
+            tw_share_add(done[i].tb, done[i].env, done[i].hash, done[i].config, done[i].bytes, base + i, hashes[i]);
         } else {
             done[i].tb->wasm_count = TW_NEVER;
             g_free(done[i].bytes);
@@ -1565,6 +2094,9 @@ void tci_wasm_reset(void)
 static gboolean tw_forget(gpointer key, gpointer value, gpointer data)
 {
     TranslationBlock *tb = value;
+    if (tb->wasm_fn && tw_pack_slot(tb->wasm_fn)) {
+        return false;           /* a pack's function: still there */
+    }
     tb->wasm_fn = 0;
     if (tb->wasm_count != TW_NEVER) {
         tb->wasm_count = 0;
@@ -1578,21 +2110,56 @@ static gboolean tw_forget(gpointer key, gpointer value, gpointer data)
  */
 static void tw_drop_all(void)
 {
-    unsigned i;
+    TwShared *old = tw_shared;
+    unsigned i, cap = tw_shared_cap;
 
     tci_wasm_reset();
-    for (i = 0; i < tw_shared_cap; i++) {
-        g_free(tw_shared[i].bytes);
-    }
-    if (tw_shared_cap) {
-        memset(tw_shared, 0, sizeof(TwShared) * tw_shared_cap);
-    }
+    /* The table keeps what the store holds: those functions come back when wanted. */
+    tw_shared = cap ? g_malloc0(sizeof(TwShared) * cap) : NULL;
     tw_shared_n = 0;
+    for (i = 0; i < cap; i++) {
+        if (old[i].hash && old[i].pack) {
+            tw_share_put(&old[i]);
+        } else {
+            g_free((void *)old[i].bytes);
+        }
+    }
+    g_free(old);
     tw_slots_release();
     tci_wasm_dropped();
     tw_live_bytes = 0;
     tw_flushes++;
     tw_epoch++;
+}
+
+/*
+ * For tests: what ending the process and starting another does to the
+ * tier. The pack being filled is written, every function dropped and the
+ * store read again when a block next looks for a function.
+ */
+void uc_tci_wasm_store_restart(void)
+{
+    unsigned i;
+
+    tw_out_write();
+    for (i = 0; i < tw_shared_cap; i++) {
+        if (tw_shared[i].hash && tw_shared[i].pack) {
+            tw_shared[i].pack = 0;
+            tw_shared[i].bytes = NULL;          /* in the pack's index, freed below */
+        }
+    }
+    for (i = 0; i < tw_npacks; i++) {
+        if (tw_packs[i].base) {
+            tci_wasm_release(tw_packs[i].base, tw_packs[i].count);
+        }
+        g_free(tw_packs[i].helpers);
+        g_free(tw_packs[i].index);
+    }
+    g_free(tw_packs);
+    tw_packs = NULL;
+    tw_npacks = 0;
+    tw_drop_all();
+    tw_store = -1;
 }
 
 /*

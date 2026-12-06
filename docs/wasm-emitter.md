@@ -1,6 +1,8 @@
 # The WebAssembly tier above the interpreter
 
-**Warm TextEdit's first document takes 16.8 CPU s (15.2 s of wall time) with the tier, against 39.6 s on the interpreter alone, pixel-identical to native. The target is 15 CPU s (3× native).** The tier by itself reached 20–21 s; compiling each piece of guest code once for all of an app's processes, instead of once per process and per retranslation, took off another 4.6 s ([below](#one-function-per-piece-of-guest-code)).
+**Warm TextEdit's first document takes 11.0 to 12.1 CPU s (10.3 to 11.3 s of wall time), 2.4 to 2.9× native in the same session, when the tier's compiled code is kept in a store between launches and V8's optimized code for it is cached the way a browser caches it. Without V8's cache the store gives 13.6 s, and the tier with nothing kept 16.5 to 16.8 s; the interpreter alone took 39.6 s. The target was 15 CPU s, 3× native. Calculator goes from 17.0–18.2 to 12.5–13.7 CPU s, 2.4 to 3.0× native; in its like-for-like session 17.8 to 13.6, 2.8×.** With no store, the default, a launch costs what it did: 13.2 to 16.8 s depending on the regime. Every figure is pixel-identical to native.
+
+Two cautions, both explained [below](#reading-these-numbers). The V8 cache was measured in Node through an addon that drives V8's embedder API, a stand-in for Chrome's code cache, not Chrome. And 3 to 4 s of the gap between 16.8 and 12 for TextEdit is a change of regime: something starts about 12 s into a launch, and a launch that has shown its document by then does not pay for it. Within a regime the store and the cache together are worth 2 to 2.7 s for TextEdit and 3.5 s for Calculator.
 
 | Warm TextEdit first document | CPU s | × native |
 | --- | --- | --- |
@@ -10,10 +12,14 @@
 | Interpreter, `main` at `3304383` (pinned libraries, growable buffer) | 39.55 [39.43–39.92] | 8.1 |
 | The same with the tier, block threshold 50 | 20.23 [19.67–20.25] | 4.1 |
 | `main` at `737d14c`, the same tier | 21.39 [19.40–21.42] | 4.4 |
-| One function per piece of guest code | **16.83 [16.58–17.24]** | **3.4** |
-| Native | 4.88 | 1 |
+| One function per piece of guest code | 16.83 [16.58–17.24] | 3.4 |
+| `main` at `9b1269c`, the same with a memory budget | 16.80 [16.10–17.08] | 4.1 |
+| The tier's code kept in a store | 13.57 [13.40–14.17] | 3.3 |
+| The store, with V8's cache of its optimized code | **12.11 [12.04–12.14]** | **2.9** |
+| The same on the merged build, another session | **11.27 [11.25–11.80]** | **2.4** |
+| Native | 4.88; 4.14 in the three rows before the last, 4.62 in the last | 1 |
 
-All figures are from one Apple M1 Pro under Node 26.13.1, `nice 10`, trials interleaved within a session; CPU seconds are median [range] of process CPU at the first-document mark (`tools/attribution/run.py`, warm overlay, block budget). CPU seconds are the gate; wall time is the elapsed time of the same runs, reported beside it from here on. The machine was shared, and repeated cells differ by up to ±1.5 s. The sections from "What each part contributes" to "What would get under 15" were measured on the tier before functions were shared, against `314b898`.
+All figures are from one Apple M1 Pro under Node 26.13.1, `nice 10`, trials interleaved within a session; CPU seconds are median [range] of process CPU at the first-document mark (`tools/attribution/run.py`, warm overlay, block budget). CPU seconds are the gate; wall time is the elapsed time of the same runs, reported beside it from here on. Ratios to native in the last four rows use native runs of the same session: the machine's load moves every CPU figure, native included. The machine was shared, and repeated cells differ by up to ±1.5 s. The sections from "What each part contributes" to "What would get under 15" were measured on the tier before functions were shared, against `314b898`.
 
 ## How it works
 
@@ -51,11 +57,150 @@ Peak RSS falls from 3.46 to 3.28 GiB warm and from 3.64 to 3.41 GiB cold. With s
 
 
 
+## Compiled code that outlives the process
+
+With `CHAMPAGNE_WASM_TIER_STORE=DIR` the tier writes what it compiles to `DIR`, and a later launch starts from it: no block is translated to wasm again, and every block of known code has its function from its third entry.
+
+**Modules hold nothing of the build that made them.** A module used to call helpers through the main module's table, by index, and to store into `tci_tb_ptr` at its address: constants of one link. Now the helpers are the module's imports, by name (`h.cc_compute_all`, `h.mmu_ldq`, ...), each called directly, and the address is an imported constant. Any link of the same sources resolves the names to its own functions. The replay and loop fixtures cost the same as before (0.257 against 0.258 CPU s, 0.021 against 0.020).
+
+**A pack** is one module of many functions (8 MiB of code by default, `CHAMPAGNE_WASM_TIER_PACK_MB`) and an index: the helper names the module imports, then for each function the key it is shared under, guest bytes included, and the hash of its translation. Packs are filled as blocks are compiled; a full one is written at once, the last at exit. A store is one directory per build of the tier, named by a hash of what the Unicorn tree is made from: Champagne's patches, the tier's source and the pinned commits of Unicorn and of the port. Packs of another build are not looked at.
+
+**Reading.** When the first block looks for a shared function the indexes are read and their keys join the share table. A pack is instantiated when one of its functions is first wanted, into table slots of its own, and stays: the memory budget is for code compiled in this process, so a store larger than the budget cannot make the tier drop and reload it in a cycle. (With a 1 MB budget and a Calculator-trained store, TextEdit dropped its own code twice, kept the 21 packs, and cost what it costs without a budget.)
+
+**The store is `Module.tierStore`,** four functions an embedder provides: `open(build)`, `index(i)`, `module(i, bytes)`, `put(wasm, index)`. The Node launcher's is a directory ([nodefs.js](../src/host/wasm/nodefs.js)). A page would serve packs as static `.wasm` files and return modules it compiled with `WebAssembly.compileStreaming(fetch(url))` before starting the guest.
+
+### What was checked
+
+- **The key determines the code, across launches.** With option 16 a block that takes a function from the store is translated again and its hash compared with the one in the index. TextEdit from its own store: 97,028 reuses, none different. Calculator and a cold TextEdit from the store of a warm TextEdit: 87,898 and 108,702, none different.
+- **Across links.** Packs written by the attribution build's launcher (a 2.78 MB binary) were read by the plain launcher (2.13 MB, other table indices throughout): 97,263 blocks took functions from them, none different.
+- **Across applications.** Calculator, on the store a TextEdit launch left, compiles 10,839 functions instead of 35,527; TextEdit on Calculator's compiles 3,449 instead of 28,137. Most of what either runs is the libraries.
+- **Unit tests**: after a simulated restart the same guest code compiles nothing, takes every function from the pack with the check on, and raises its faults exactly; packs stay through a drop of what the process compiled.
+- **Pixels**: TextEdit identical to native from the store, warm and cold, with and without V8's cache below; Calculator identical to `main`'s.
+
+### What it buys, and where V8's code cache comes in
+
+A pack saves the tier's own work, which was small (0.1 s of translation), and the interpreted entries before a block's 50th. What a launch still pays is V8 compiling the modules: baseline code on first call, optimized code after that. A browser keeps the optimized code of a `.wasm` resource it compiled with the streaming API and loads it next time; that is the part that needs packs at all, because by [V8's account](https://v8.dev/blog/wasm-code-caching) it only caches resources of 128 kB or more that were fetched and compiled by `compileStreaming`, and only their optimized code.
+
+Node has no such cache, so [tools/v8cache](../tools/v8cache/addon.cc) adds one: a small addon that drives the same V8 embedder API a browser uses (`v8::WasmStreaming` with cached module bytes, `CompiledWasmModule::Serialize`). With `CHAMPAGNE_WASM_TIER_V8CACHE` the launcher compiles the packs through it before the guest starts and keeps V8's serialized code beside each pack.
+
+**Warm TextEdit, first document**, three interleaved runs each at load 2–4; native in the same session 4.14 [3.99–4.66] CPU s:
+
+| | CPU s | Wall s | × native | Dispatcher entries |
+| --- | --- | --- | --- | --- |
+| `main` at `9b1269c` | 16.80 [16.10–17.08] | 15.2 | 4.1 | 62 M |
+| Store: packs | 13.57 [13.40–14.17] | 12.4 | 3.3 | 52–53 M |
+| Store: 8 MB packs with V8's cache, V8's trigger | **12.11 [12.04–12.14]** | 11.3 | **2.9** | 52 M |
+| Store: 8 MB packs with V8's cache, at exit | 11.62 [11.50–11.77] | 10.6 | 2.8 | 52 M |
+| Store: 1 MB packs with V8's cache, at exit | 11.91 [11.78–11.98] | 11.0 | 2.9 | 52 M |
+
+In a later session (native 4.62 [4.58–4.69]): `main` 16.46 [16.32–16.53] CPU s, 14.9 s wall; 8 MB packs with V8's cache and V8's trigger **11.27 [11.25–11.80]**, 10.6 s wall, 2.4× native.
+
+**On the merged tree against `main` at `4524bd1`**, three interleaved runs each on a quiet machine (load 2; native 4.38 [4.08–4.58]), where `main` itself finished early enough to be in the low regime twice:
+
+| | CPU s | Wall s | × native | Dispatcher entries |
+| --- | --- | --- | --- | --- |
+| `main` at `4524bd1` | 13.67 [13.67–16.07] | 12.4 | 3.1 | 51 M, 51 M, 62 M |
+| This tree, no store (the default) | 13.22 [13.19–13.59] | 12.1 | 3.0 | 51 M |
+| Store: 8 MB packs with V8's cache, V8's trigger | **10.99 [10.86–11.63]** | 10.3 | **2.5** | 52 M |
+
+Here all rows but one run are in one regime: the store and V8's cache are worth 2.7 s of 13.7, and the tree without a store is no slower than `main` (helpers called as imports cost a little less than through the table). A cold TextEdit without a store took 23.30 CPU s against 24.38.
+
+**And against `main` at `767dc81`**, which the tree was rebased onto before it merged (load 2–5; native 4.57 [4.33–4.93]): `main` 16.36 [13.81–17.99] CPU s; this tree without a store 13.64 [13.12–16.99]; with the store and V8's cache **11.24 [11.24–11.94]**, 10.6 s wall, 2.5× native. Cold without a store: 24.72 against 25.96.
+
+With the cache the launch compiles nothing in the tier, loads optimized code for 1 or 2 of the 2 large packs (14 of 17 at 1 MB) and is pixel-identical to native. Pack size decides whether V8's trigger captures the code: with 1 MB packs a launch optimizes 0.3–0.5 MB in each, V8 asked to cache 1 pack of 16, and the same row read 15.37 [14.90–16.78] in a busier session where at-exit read 13.50. With 8 MB packs V8 asks during the launch, and its trigger is within 0.5 s of at-exit. The default pack size is therefore 8 MB.
+
+**The two earlier sessions**, on the build before the pack size became a setting (1 MB packs):
+
+| | Load 5–11, native 5.09 | Load 2–3, native 3.91 |
+| --- | --- | --- |
+| `main` | 19.19 [18.02–19.84] | 16.85 [13.92–17.85] |
+| Store present but unused | 19.81 [17.24–19.98] | |
+| First launch, filling an empty store | 20.29 [17.88–21.22] | 16.21 and 16.25 in later sessions, `main` 16.80 and 16.57 |
+| Packs | 17.64 [16.83–17.85] | 12.64 [12.45–16.50] |
+| Packs compiled by streaming, no cached code | | 12.41 [12.32–15.56] |
+| Packs with V8's cache, V8's trigger | 15.37 [14.90–16.78] | 12.15 [11.89–13.69] |
+| Packs with V8's cache, at exit | 13.50 [13.49–15.71] | 11.11 [10.66–12.33] |
+
+**By regime**, all three sessions together (median, number of runs):
+
+| | About 62 M dispatcher entries | About 52 M |
+| --- | --- | --- |
+| `main` | 17.5 (8) | 13.9 (1) |
+| Packs | 17.2 (4) | 13.4 (5) |
+| Packs with V8's cache, V8's trigger | 15.8 (2) | 12.1 (7) |
+| Packs with V8's cache, at exit | 15.7 (1) | 11.8 (11) |
+
+Within a regime packs alone are worth 0.3–0.5 s and V8's cache another 1.3–1.6 s. The rest of the difference between the first table's rows is the regime: with the store nearly every launch is of the second kind. In the first regime the rows with V8's cache read 14.9 to 16.8 s (three runs, all in the busiest session), so whether TextEdit is under 15 depends on the regime.
+
+**Warm Calculator**, all in one regime (67–68 M entries) but for one run, three interleaved runs each at load 4, native 5.44 [4.46–5.49]:
+
+| | CPU s | Wall s | × native |
+| --- | --- | --- | --- |
+| `main` | 18.86 [18.58–19.89] | 17.2 | 3.5 |
+| Store: packs | 16.30 [16.28–16.95] | 15.1 | 3.0 |
+| Store: 1 MB packs with V8's cache, V8's trigger | 16.42 [15.44–16.55] | 15.3 | 3.0 |
+| Store: 1 MB packs with V8's cache, at exit | 14.49 [12.53–15.46] | 13.4 | 2.7 |
+
+On the merged build, at load 2–3, native 4.54 [4.51–5.32]:
+
+| | CPU s | Wall s | × native |
+| --- | --- | --- | --- |
+| `main` | 18.22 [17.20–18.47] | 16.5 | 4.0 |
+| Store: 8 MB packs with V8's cache, V8's trigger | **13.68 [13.54–14.19]** | 12.9 | **3.0** |
+
+Both rows make 67–68 M dispatcher entries, so here the 4.5 s is like for like. Peak RSS is 3,337 MiB with the store against 3,315 MiB.
+
+On the merged tree against `main` at `4524bd1` (load 2; native 5.22 [5.19–5.34]): `main` 17.00 [16.74–17.36] CPU s, 15.5 s wall; this tree without a store 16.04 [16.03–16.17]; with the store and V8's cache **12.45 [12.11–13.53]**, 11.6 s wall, 2.4× native. The 13.53 is the run in `main`'s regime; the other two finished inside 11.7 s and made 58 M entries.
+
+Against `main` at `767dc81` (native 4.85 [4.60–5.17]), every run in the one regime: `main` 17.81 [17.02–18.60] CPU s, 16.2 s wall; this tree without a store 17.18 [16.26–17.63]; with the store and V8's cache **13.60 [13.41–14.49]**, 12.9 s wall, 2.8× native.
+
+On the store and cache a TextEdit launch left, without ever having run itself, Calculator took 17.16 [17.05–17.51] against 19.70 on `main` in that session. A cold TextEdit on the same store took 27.06 CPU s (25.3 s wall) against 30.11 (27.6), compiling 4,817 functions instead of 31,861; native took 8.34.
+
+
+### Reading these numbers
+
+- **A launch has two regimes, decided by how long it takes.** The tier's count of entries from the dispatcher at the first-document mark falls in clusters: for TextEdit about 62.3–62.9 M, or about 51.2, 51.8 or 53.2 M; for Calculator 67–68 M or 58 M. A launch of the first kind costs 3 to 4 CPU s more. Over 109 TextEdit runs of every configuration, all but two of the 51 in the low clusters finished within 12.9 s of wall time and all 58 in the high one took 13.8 s or more; Calculator's three low runs took under 11.7 s, its 48 high ones 12.6 s or more. So about 12 to 13 s after the launcher starts something begins that is not part of bringing up the window, and a launch that is still running pays for it. What it is was not found (the spell-checking service is launched during TextEdit's launch and is one candidate). Native launches finish in 5 s and never include it. The consequence for these tables: a configuration fast enough to finish first gains twice, and on a quiet machine `main` itself sometimes does. Rows are compared within a regime where the text says so.
+- **CPU seconds on this machine depend on its load.** The same native TextEdit launch took 3.9 CPU s in one session and 5.1 in another an hour apart; every row is from interleaved runs, and ratios to native use the native runs of the same session.
+- **V8's cache was measured through a stand-in.** The addon is not Chrome. In particular Chrome stores a module's code when V8 asks it to: at once when 1 MB of newly optimized code has accumulated, otherwise only after 2 s without new code, on an event loop the launcher never returns to. "At exit" rows serialize everything optimized by the end of the run, which is what a tab that stays open would reach; "V8's trigger" rows keep only what V8 asked for during the run.
+
+### Ahead of time
+
+`tools/build-tier-packs.sh BUILD STORE OVERLAY PROGRAM...` launches programs with the store on and reports what it then holds: packs to ship with a page, so that a first visit starts where a second would.
+
+| Store, as the tool left it | Functions | Packs | Modules | gzip | Indexes | gzip |
+| --- | --- | --- | --- | --- | --- | --- |
+| TextEdit | 28,625 | 3 | 17.1 MB | 1.68 MB | 2.1 MB | 1.00 MB |
+| TextEdit, then Calculator | 39,445 | 4 | 24.0 MB | 2.34 MB | 3.0 MB | 1.39 MB |
+
+A warm TextEdit first document needs 28,018 of those functions and Calculator's 35,398; a cold TextEdit adds 4,816 to TextEdit's. TextEdit launched from a copy of the second store compiled nothing, and all 89,605 functions it took passed the check.
+
+Generated code compresses tenfold. The two applications together are 3.7 MB of gzip, inside the 1.4–5 MB the study estimated for a hot set; brotli takes the modules to 1.4 MB and the whole to 2.7 MB. A third of that is the indexes, which carry the guest bytes of every block; a strong hash in their place would shrink them to a fraction. What ships would still be only baseline-compiled on a first visit: the optimized code is the browser's to cache.
+
+### Verifying it in Chrome
+
+There is no browser build of the launcher yet, so this is the procedure, not a result.
+
+1. Serve the packs with `Content-Type: application/wasm` under URLs that never change (their names are hashes of their contents).
+2. In the worker, before the guest starts: `await Promise.all(urls.map((url) => WebAssembly.compileStreaming(fetch(url))))`, and hand the modules to `Module.tierStore.module`.
+3. With a fresh profile, record `chrome://tracing` with the `v8.wasm` and `devtools.timeline` categories. A first load shows `v8.wasm.streamFromResponseCallback` and, once code has been optimized, `v8.wasm.cachedModule` per pack. A second load shows `v8.wasm.moduleCacheHit` per pack and no optimizing compilation of the functions it covers.
+4. Compare CPU and wall time to the first document between the two loads, and count the packs that hit. If few packs are cached, raise the pack size so that a launch optimizes 1 MB in each: V8's immediate trigger.
+
+Open questions for that test: whether Chrome caches code for responses a service worker serves from Cache Storage (needed for packs made in the browser, not shipped), and how much of a launch's optimized code its triggers capture.
+
+### Limits of the store
+
+- **Unicorn still translates every block** at every launch: a function needs its block's bytecode for the jump slots. That is about 1.6 s of a launch.
+- **A store only grows.** Each launch adds a pack for what was new; nothing merges small packs or removes code no longer used.
+- **The store is trusted** like the launcher itself: a pack is code.
+- **The build hash does not cover the compiler** or its flags; a toolchain change that altered a structure layout would need the store cleared by hand. Option 16 would show it.
+- **The default pack size is tuned to this V8** (14.6), whose immediate caching trigger is 1 MB of new optimized code. A browser may set its own thresholds.
+- **One configuration per key.** Hooks, CPU features and tier options are part of the key, so a launcher configured differently fills its own entries.
+
 ## Memory
 
-The tier keeps at most 32 MB of generated wasm (`CHAMPAGNE_WASM_TIER_MB`, 0 for no limit). Past that it drops every function it has compiled: their table slots are emptied, so the modules become garbage, the share table is cleared, and blocks go back to the interpreter and count again. That happens only at a safe point, before a CPU runs and when no CPU is running, so no compiled function is on the stack; each engine forgets its blocks' functions when it next runs. TextEdit and Calculator stay under the default and never drop.
+The tier keeps at most 32 MB of the wasm it generates in this process (`CHAMPAGNE_WASM_TIER_MB`, 0 for no limit); packs of a [store](#compiled-code-that-outlives-the-process) are outside this budget. Past that it drops every function it has compiled: their table slots are emptied, so the modules become garbage, the share table is cleared, and blocks go back to the interpreter and count again. That happens only at a safe point, before a CPU runs and when no CPU is running, so no compiled function is on the stack; each engine forgets its blocks' functions when it next runs. TextEdit and Calculator stay under the default and never drop.
 
-**What a drop gives back.** Under Node's `--expose-gc` the tier collects right after a drop and prints the process RSS on both sides: 36–39 MiB per drop with an 8 MB budget, 17–20 MiB with 4 MB. That is 4.4 MiB of RSS per MiB of live wasm (V8's baseline and optimized code, its copy of the module, metadata), so the default bounds the code the tier keeps alive at about 140 MiB.
+**What a drop gives back.** Under Node's `--expose-gc` the tier collects right after a drop and prints the process RSS on both sides: 36–39 MiB per drop with an 8 MB budget, 17–20 MiB with 4 MB. That is 4.4 MiB of RSS per MiB of live wasm (V8's baseline and optimized code, its copy of the module, metadata), so the default bounds the code compiled in the process at about 140 MiB. A store's packs are not bounded by it: each pack that is used stays instantiated, 8 MB of wasm at a time, for as long as the process runs. That gives up part of the bound to keep a large store from being dropped and reloaded in a cycle; evicting single packs would restore it and was not built.
 
 **What it costs**, warm TextEdit, two interleaved runs each:
 
@@ -149,19 +294,18 @@ Region compilation would pool the heat of related blocks, so more of them are op
 
 | Lever | Why | Expected |
 | --- | --- | --- |
-| Compiled code that persists between launches | A cached module skips TCG translation, wasm generation and both V8 compilers. | Towards the 12–14 s of the early-optimizing runs, if what is cached is optimized code; an estimate |
+| Compiled code that persists between launches | A cached module skips wasm generation and both V8 compilers. | Towards the 12–14 s of the early-optimizing runs, if what is cached is optimized code; an estimate. **Done, [above](#compiled-code-that-outlives-the-process): 12.1 s with V8's cache, 13.6 without. It does not skip TCG translation.** |
 | One translation per guest block | In the published block data the 95 K hot block instances are 56 K distinct (engine, address) pairs and 47 K distinct addresses: most duplicates are blocks translated again within one engine after an invalidation, the rest the same library code in another of TextEdit's 11 engines. | Up to a third less wasm: that share of term 1 and part of term 2. **Done for compiled code, above: 58% less wasm, 4.6 CPU s.** |
 | Less wasm per block | Slow paths (helper calls, the TLB miss, the transfer sequence) are about half of the 600 bytes and could be functions shared by a module | 30–40% of term 1 |
 
 The first two are the ground of the persistent cache studied on the `code-cache` branch. This tier is built to fit them:
 
 - **Block base passed in.** Functions take the bytecode address as a parameter and use it for jump slots, `GETPC` values and `exit_tb`'s block pointer. The same wasm serves a block wherever its bytecode sits.
-- **Still absolute, to change for a cache:** helper table indices and the address of `tci_tb_ptr`, which are constants of one build.
 - **The bytecode is not position-independent** (helper addresses, the engine pointer, hook user data), so a cache cannot be validated against it. With library addresses pinned, the guest PC plus CPU flags is the key, checked against the guest bytes.
 
 ## Correctness
 
-- **CPU unit tests** under wasm: 18 of 18. Seven are the existing tests, `cpu_fault_mid_block_resumes_exactly` and the two write-fault tests of [#5](https://github.com/codebutler/Champagne/pull/5); seven run them again with every block compiled at its first entry and fail unless compiled code ran and no block was rejected.
+- **CPU unit tests** under wasm: 18 of 18, and 13 of 13 of the tier's own (the store and the memory budget among them). Seven are the existing tests, `cpu_fault_mid_block_resumes_exactly` and the two write-fault tests of [#5](https://github.com/codebutler/Champagne/pull/5); seven run them again with every block compiled at its first entry and fail unless compiled code ran and no block was rejected.
 - **Reuse between CPUs**: four tests run a test twice, on two CPUs one after the other with their memory at different host addresses. The second must compile nothing, take every function from the first, pass the reuse check on each, and raise its read fault, write fault and budget stop exactly as the first.
 - **A fault inside compiled code**: a read fault raised on iteration 513 of a compiled loop stops with `rip` at the faulting load, the instructions before it applied and those after it not, and resumes at the same instruction after the page is made readable. The check that the fault came from compiled code is made right after the fault, before any other block has run.
 - **Ten guest programs** (`sw_vers`, `ls`, `plutil`, `defaults`, `cksum`, `openssl md5` and `sha1`, `bc -l`, `awk` with floating point, `echo`) print identical output with the tier off, at its default, with every block compiled eagerly, and eagerly with the reuse check.
@@ -203,12 +347,20 @@ With the tier off the two loops cost 6–13% more CPU than on `main` at equal or
 ```sh
 CHAMPAGNE_TESTS=ON tools/build-node-wasm.sh build-wasm
 node build-wasm/tests/champagne_unit_tests.js cpu          # 18 tests
+node build-wasm/tests/champagne_unit_tests.js wasm_tier    # 13 tests
 
 CHAMPAGNE_ROOT=/path/to/root CHAMPAGNE_METRICS=1 node build-wasm/launcher/champagne.js \
     --root /guest --overlay /overlay /usr/bin/sw_vers       # prints a TIER report at exit
 CHAMPAGNE_WASM_TIER=0 ...                                   # interpreter only
 CHAMPAGNE_WASM_TIER=50:5 ...                                # threshold 50, options 1 + 4
 CHAMPAGNE_WASM_TIER_MB=8 ...                                # keep at most 8 MB of generated wasm
+CHAMPAGNE_WASM_TIER_STORE=/path/to/store ...                # keep compiled code for later launches
+CHAMPAGNE_WASM_TIER=50:31 CHAMPAGNE_WASM_TIER_STORE=...     # and check everything taken from the store
+
+tools/v8cache/build.sh build-wasm                           # the addon: V8's code cache under Node
+CHAMPAGNE_WASM_TIER_STORE=... CHAMPAGNE_WASM_TIER_V8CACHE=$PWD/build-wasm/v8cache.node ...
+CHAMPAGNE_ROOT=/path/to/root tools/build-tier-packs.sh build-wasm /path/to/store /path/to/overlay \
+    /Applications/TextEdit.app/Contents/MacOS/TextEdit      # fill a store ahead of time
 
 mkdir fixtures && cd fixtures                               # macOS host
 ../docs/wasm-emitter/build-fixtures.sh ../build-wasm head tier

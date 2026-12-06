@@ -39,10 +39,11 @@ if [ ! -e "$port/.git" ]; then
 fi
 
 # Materialize the patched tree in a fresh directory named after the patches
-# (CMake adds the Unicorn ones), so a changed patch gives a new tree and a
-# failed run leaves nothing half patched behind for CMake.
-digest=$(cat "$src"/third_party/patches/wasm/*.patch "$src"/third_party/wasm-tier/* \
-  "$src"/third_party/patches/unicorn/*.patch |
+# and the pinned commits (CMake adds the Unicorn patches), so a changed patch
+# gives a new tree and a failed run leaves nothing half patched behind for
+# CMake. The same hash names the build in the tier's store of compiled code.
+digest=$({ cat "$src"/third_party/patches/wasm/*.patch "$src"/third_party/wasm-tier/* \
+  "$src"/third_party/patches/unicorn/*.patch; echo "$unicorn_commit $port_commit"; } |
   shasum | cut -d' ' -f1)
 uc=$out/unicorn-tci-$digest
 if [ ! -d "$uc" ]; then
@@ -53,6 +54,8 @@ if [ ! -d "$uc" ]; then
   cp -R "$port/externals/qemu-5.0.1/tcg/." "$stage/qemu/tcg/"
   cp "$port/src/qemu/helper-adapter.h" "$stage/qemu/include/exec/"
   cp "$src"/third_party/wasm-tier/*.inc.c "$stage/qemu/tcg/"
+  # What the tier's persistent store is keyed on: everything this tree is made from.
+  printf '#define TCI_WASM_BUILD "%s"\n' "$digest" > "$stage/qemu/tcg/tci-wasm-build.h"
   for patch in "$port/src/patches/unicorn-tci.patch" "$port/src/patches/unicorn-adapters.patch" \
                "$src"/third_party/patches/wasm/*.patch; do
     git -C "$stage" apply "$patch"
