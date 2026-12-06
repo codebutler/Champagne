@@ -242,9 +242,7 @@ void Kernel::reap() {
 }
 
 bool Kernel::slice_over() const {
-#ifdef CHAMPAGNE_ATTRIBUTION
     if (stop_requested_) return true;
-#endif
     return sched_.other_runnable(current_) && now() >= slice_end_;
 }
 
@@ -364,9 +362,7 @@ int Kernel::run() {
     const uint64_t watchdog = uint64_t(cfg_.watchdog_s * 1e9);
 
     while (!session_over()) {
-#ifdef CHAMPAGNE_ATTRIBUTION
         if (stop_requested_) break;
-#endif
         reap();
         if (tasks_.empty() || sched_.threads().empty()) break;
         fire_callouts();
@@ -407,6 +403,7 @@ int Kernel::run() {
             int64_t timeout = 10'000'000;
             if (wake) timeout = std::min<int64_t>(timeout, int64_t(wake) - int64_t(now()));
             idle_wait(std::max<int64_t>(timeout, 0));
+            last_poll = 0;              // a host event may have ended the wait: deliver it now
             continue;
         }
         if (idle_from) {

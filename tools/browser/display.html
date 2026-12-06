@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Champagne live</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #3a6ea5; font: 12px system-ui, sans-serif; }
+  #desktop { position: absolute; inset: 0; }
+  canvas { position: absolute; image-rendering: pixelated; }
+  #status { position: absolute; right: 4px; bottom: 4px; color: #fff; }
+</style>
+<div id="desktop"></div>
+<div id="status">Start with champagneLive(config), or ?program=/path/in/guest.</div>
+<script type="module">
+// Live guest windows in a page: the launcher's worker posts window updates to
+// a painter worker (painter.js) over a MessageChannel; this page places one
+// canvas per window, transfers it to the painter, and writes input into the
+// ring. The guest display is the page's viewport, (0, 0) at its top-left.
+import { createInputRing, LEFT_DOWN, LEFT_UP, MOVED, LEFT_DRAGGED, RIGHT_DOWN, RIGHT_UP, SHIFT, CONTROL, OPTION, COMMAND }
+  from '/launcher/input-ring.mjs';
+
+// KeyboardEvent.code -> Mac virtual key code (ANSI layout).
+const KEYS = { KeyA: 0, KeyS: 1, KeyD: 2, KeyF: 3, KeyH: 4, KeyG: 5, KeyZ: 6, KeyX: 7, KeyC: 8, KeyV: 9, KeyB: 11, KeyQ: 12,
+  KeyW: 13, KeyE: 14, KeyR: 15, KeyY: 16, KeyT: 17, Digit1: 18, Digit2: 19, Digit3: 20, Digit4: 21, Digit6: 22, Digit5: 23,
+  Equal: 24, Digit9: 25, Digit7: 26, Minus: 27, Digit8: 28, Digit0: 29, BracketRight: 30, KeyO: 31, KeyU: 32,
+  BracketLeft: 33, KeyI: 34, KeyP: 35, Enter: 36, KeyL: 37, KeyJ: 38, Quote: 39, KeyK: 40, Semicolon: 41, Backslash: 42,
+  Comma: 43, Slash: 44, KeyN: 45, KeyM: 46, Period: 47, Tab: 48, Space: 49, Backquote: 50, Backspace: 51, Escape: 53,
+  ArrowLeft: 123, ArrowRight: 124, ArrowDown: 125, ArrowUp: 126, Delete: 117, Home: 115, End: 119, PageUp: 116, PageDown: 121 };
+// Characters the guest expects for keys that type none.
+const CHARS = { Enter: 13, Tab: 9, Backspace: 127, Escape: 27, ArrowLeft: 0xf702, ArrowRight: 0xf703, ArrowDown: 0xf701,
+  ArrowUp: 0xf700, Delete: 0xf728, Home: 0xf729, End: 0xf72b, PageUp: 0xf72c, PageDown: 0xf72d };
+const flagsOf = (e) => 0x100 | (e.shiftKey ? SHIFT : 0) | (e.ctrlKey ? CONTROL : 0) | (e.altKey ? OPTION : 0) | (e.metaKey ? COMMAND : 0);
+
+const desktop = document.getElementById('desktop'), status = document.getElementById('status');
+window.champagneWindows = new Map();       // id -> { canvas, info, frames }
+
+window.champagneLive = (config) => {
+  const ring = createInputRing();
+  const channel = new MessageChannel();
+  const painter = new Worker('/painter.js', { type: 'module' });
+  painter.postMessage({ type: 'port', port: channel.port2 }, [channel.port2]);
+  painter.onmessage = ({ data }) => {
+    if (data.type === 'window') place(data.info);
+    else if (data.type === 'close') { champagneWindows.get(data.id)?.canvas.remove(); champagneWindows.delete(data.id); }
+    else if (data.type === 'drawn') { const w = champagneWindows.get(data.id); if (w) w.frames++; }
+  };
+  function place(info) {
+    let w = champagneWindows.get(info.id);
+    if (!w) {
+      const canvas = document.createElement('canvas');
+      desktop.append(canvas);
+      const offscreen = canvas.transferControlToOffscreen();
+      painter.postMessage({ type: 'attach', id: info.id, canvas: offscreen }, [offscreen]);
+      w = { canvas, info, frames: 0 };
+      champagneWindows.set(info.id, w);
+    }
+    w.info = info;
+    const s = w.canvas.style;
+    s.left = info.x + 'px'; s.top = info.y + 'px'; s.width = info.width + 'px'; s.height = info.height + 'px';
+    s.display = info.visible ? '' : 'none';
+    s.opacity = info.alpha;
+    s.zIndex = String(1000 + info.level * 10 + (info.restack > 0 ? 5 : 0));
+    if (info.restack > 0) desktop.append(w.canvas);
+    else if (info.restack < 0) desktop.prepend(w.canvas);
+  }
+  let buttons = 0;
+  addEventListener('pointerdown', (e) => {
+    buttons = e.buttons;
+    document.body.setPointerCapture(e.pointerId);
+    ring.mouse(e.button === 2 ? RIGHT_DOWN : LEFT_DOWN, e.clientX, e.clientY, e.detail || 1, flagsOf(e));
+    e.preventDefault();
+  });
+  addEventListener('pointermove', (e) => ring.mouse(e.buttons & 1 ? LEFT_DRAGGED : MOVED, e.clientX, e.clientY, 0, flagsOf(e)));
+  addEventListener('pointerup', (e) => ring.mouse(e.button === 2 ? RIGHT_UP : LEFT_UP, e.clientX, e.clientY, e.detail || 1, flagsOf(e)));
+  addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('wheel', (e) => { ring.scroll(e.clientX, e.clientY, -e.deltaY / 40, -e.deltaX / 40, -e.deltaY, -e.deltaX, e.deltaMode === 0); e.preventDefault(); }, { passive: false });
+  const key = (down) => (e) => {
+    const code = KEYS[e.code];
+    if (code === undefined) return;
+    const ch = CHARS[e.code] ?? (e.key.length === 1 ? e.key.charCodeAt(0) : 0);
+    ring.key(code, e.metaKey || e.ctrlKey ? e.key.toLowerCase().charCodeAt(0) : ch, down, flagsOf(e));
+    e.preventDefault();
+  };
+  addEventListener('keydown', key(true));
+  addEventListener('keyup', key(false));
+
+  const worker = new Worker('/worker.js', { type: 'module' });
+  const result = { marks: {}, stdout: [], stderr: [], overlay: 0 };
+  status.textContent = 'Running ' + config.arguments.join(' ');
+  window.champagneEnd = () => ring.end();
+  return new Promise((resolve) => {
+    worker.onerror = (event) => resolve({ ...result, status: 125, error: event.message });
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'stdout' || data.type === 'stderr') result[data.type].push(data.text);
+      else if (data.type === 'mark') result.marks[data.label] = data.at;
+      else if (data.type === 'progress') status.textContent = `Fetching ${data.done}/${data.total}`;
+      else if (data.type === 'overlay') result.overlay += data.changes.length;
+      else if (data.type === 'exit') {
+        status.textContent = 'Exited with status ' + data.status;
+        worker.terminate();
+        painter.terminate();
+        resolve({ ...result, ...data, type: undefined });
+      }
+    };
+    const display = { port: channel.port1, input: ring.buffer, width: innerWidth, height: innerHeight };
+    worker.postMessage({ ...config, display, arguments: ['--root', '/guest', '--overlay', '/overlay', '--window', ...config.arguments] },
+      [channel.port1]);
+  });
+};
+const query = new URLSearchParams(location.search);
+if (query.has('program')) {
+  window.champagneResult = champagneLive({ root: query.get('root') || '/root.img', rootFormat: query.get('format') || undefined,
+    seed: query.get('seed'), arguments: [query.get('program')] });
+}
+</script>

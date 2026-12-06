@@ -58,6 +58,307 @@ function champagneRangeFile(directory, name, url, size) {
   return fetched;
 }
 
+// A root image packed in pieces (tools/browser/pack-image.mjs): a 64-byte
+// header ("CHPIECE1", u32 piece size, u32 piece count, u64 image size), then
+// a table of (u64 offset, u32 length) per piece, then each piece as a zlib
+// stream. A piece is fetched (with its neighbours that are missing too) when
+// first read, and kept in the origin-private file system under `cache`, so
+// later runs, and runs offline, read it locally. Without that file system (or
+// when another tab holds the cache) pieces are kept in memory only.
+async function champagnePieceImage(url, cache) {
+  var head = new DataView(await (await fetch(url, { headers: { Range: 'bytes=0-63' } })).arrayBuffer());
+  var magic = String.fromCharCode.apply(null, new Uint8Array(head.buffer, 0, 8));
+  if (magic !== 'CHPIECE1') throw new Error('root: not a piece image');
+  var pieceSize = head.getUint32(8, true), count = head.getUint32(12, true), size = Number(head.getBigUint64(16, true));
+  if (pieceSize < 4096 || pieceSize > (16 << 20) || count !== Math.ceil(size / pieceSize)) throw new Error('root: damaged piece image header');
+  var tableBytes = new Uint8Array(await (await fetch(url, { headers: { Range: 'bytes=64-' + (64 + count * 12 - 1) } })).arrayBuffer());
+  var table = new DataView(tableBytes.buffer);
+  function where(k) { return Number(table.getBigUint64(k * 12, true)); }
+  function clen(k) { return table.getUint32(k * 12 + 8, true); }
+  function plen(k) { return Math.min(pieceSize, size - k * pieceSize); }
+  // The inflate buffer at its largest now: growing wasm memory while the
+  // guest reads would detach the view of it the file system handed us.
+  var largest = 0;
+  for (var c = 0; c < count; c++) largest = Math.max(largest, clen(c));
+  if (largest > 2 * pieceSize + 4096 || !_champagne_piece_buffer(largest, pieceSize)) throw new Error('root: damaged piece table');
+
+  // The local store: `data` holds pieces appended as they arrive, `index` the
+  // data offset + 1 of each piece (0: not here).
+  var data = null, index = null, offsets = new Float64Array(count), dataEnd = 0, unflushed = 0;
+  if (cache && self.navigator && navigator.storage && navigator.storage.getDirectory) {
+    try {
+      var dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(cache, { create: true });
+      data = await (await dir.getFileHandle('data', { create: true })).createSyncAccessHandle();
+      index = await (await dir.getFileHandle('index', { create: true })).createSyncAccessHandle();
+      if (index.getSize() === count * 8) index.read(new Uint8Array(offsets.buffer), { at: 0 });
+      else { index.truncate(0); index.write(new Uint8Array(offsets.buffer), { at: 0 }); }
+      dataEnd = data.getSize();
+      for (var i = 0; i < count; i++) if (offsets[i] - 1 + plen(i) > dataEnd) offsets[i] = 0;   // torn writes
+    } catch (e) {
+      if (data) data.close();
+      if (index) index.close();
+      data = index = null;
+      champagneHost.post({ type: 'stderr', text: 'champagne host: root pieces kept in memory (' + e + ')' });
+    }
+  }
+  var memory = new Map(), KEEP = data ? 32 : 4096;      // pieces in memory: a cache, or the whole store
+  var stats = { requests: 0, bytes: 0, pieces: 0, local: 0, size: size, pieceSize: pieceSize, count: count };
+
+  function inflate(compressed, k) {
+    var n = plen(k), at = _champagne_piece_buffer(compressed.length, n) >>> 0;
+    if (!at) throw new Error('root: piece ' + k + ' is damaged');
+    HEAPU8.set(compressed, at);
+    if (_champagne_piece_inflate(compressed.length, n) !== 0) throw new Error('root: piece ' + k + ' is damaged');
+    return HEAPU8.slice(at + compressed.length, at + compressed.length + n);
+  }
+  function remember(k, bytes) {
+    if (memory.size >= KEEP) memory.delete(memory.keys().next().value);
+    memory.set(k, bytes);
+  }
+  function store(k, bytes) {
+    stats.pieces++;
+    if (data && !offsets[k]) {
+      data.write(bytes, { at: dataEnd });
+      offsets[k] = dataEnd + 1;
+      dataEnd += bytes.length;
+      index.write(new Uint8Array(offsets.buffer, k * 8, 8), { at: k * 8 });
+      if (++unflushed >= 64) flush();
+    }
+    remember(k, bytes);
+  }
+  function flush() {
+    if (!data || !unflushed) return;
+    data.flush();
+    index.flush();
+    unflushed = 0;
+  }
+  // Fetches pieces first..last (all missing) in one request.
+  function fetchSync(first, last) {
+    var from = where(first), to = where(last) + clen(last) - 1;
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', url, false);
+    xhr.responseType = 'arraybuffer';
+    xhr.setRequestHeader('Range', 'bytes=' + from + '-' + to);
+    xhr.send();
+    if (xhr.status !== 206) throw new FS.ErrnoError(29);       // EIO: the server must honour ranges
+    stats.requests++;
+    stats.bytes += to - from + 1;
+    var all = new Uint8Array(xhr.response);
+    for (var k = first; k <= last; k++) store(k, inflate(all.subarray(where(k) - from, where(k) - from + clen(k)), k));
+  }
+  var touched = new Set();
+  function piece(k) {
+    touched.add(k);
+    var bytes = memory.get(k);
+    if (bytes) {
+      memory.delete(k);
+      memory.set(k, bytes);
+      return bytes;
+    }
+    if (offsets[k]) {
+      bytes = new Uint8Array(plen(k));
+      data.read(bytes, { at: offsets[k] - 1 });
+      stats.local++;
+      remember(k, bytes);
+      return bytes;
+    }
+    fetchSync(k, k);
+    return memory.get(k);
+  }
+  // Fetches the missing pieces of first..last, each run of them in one request.
+  function fill(first, last) {
+    for (var k = first; k <= last; k++) {
+      if (offsets[k] || memory.has(k)) continue;
+      var end = k;
+      while (end < last && end - k < 63 && !offsets[end + 1] && !memory.has(end + 1)) end++;
+      fetchSync(k, end);
+      k = end;
+    }
+  }
+  return {
+    size: size,
+    stats: stats,
+    flush: flush,
+    have: function(k) { return !!offsets[k] || memory.has(k); },
+    // The pieces this run read, in order: a prefetch list for the next.
+    touched: function() { return Array.from(touched).sort(function(a, b) { return a - b; }); },
+    // Reads into buffer[offset..]; returns the number of bytes read.
+    read: function(buffer, offset, length, position) {
+      if (position >= size) return 0;
+      length = Math.min(length, size - position);
+      var first = Math.floor(position / pieceSize), last = Math.floor((position + length - 1) / pieceSize);
+      if (last > first) fill(first, last);
+      for (var done = 0; done < length;) {
+        var at = position + done, k = Math.floor(at / pieceSize), bytes = piece(k), from = at - k * pieceSize;
+        if (!buffer.byteLength && buffer.buffer !== HEAP8.buffer) buffer = HEAP8;       // memory grew: the new view
+        var n = Math.min(length - done, bytes.length - from);
+        buffer.set(bytes.subarray(from, from + n), offset + done);
+        done += n;
+      }
+      return length;
+    },
+    // Fetches the listed pieces (all of them when `list` is null) that are not
+    // here yet, several requests at a time; progress(done, total) after each.
+    prefetch: async function(list, progress) {
+      var want = [];
+      for (var k = 0; k < count; k++) if ((!list || list.has(k)) && !offsets[k] && !memory.has(k)) want.push(k);
+      var runs = [];
+      for (var i = 0; i < want.length;) {
+        var j = i;
+        while (j + 1 < want.length && want[j + 1] === want[j] + 1 && j - i < 63) j++;
+        runs.push([want[i], want[j]]);
+        i = j + 1;
+      }
+      var done = 0, next = 0;
+      async function lane() {
+        while (next < runs.length) {
+          var run = runs[next++], from = where(run[0]), to = where(run[1]) + clen(run[1]) - 1;
+          var response = await fetch(url, { headers: { Range: 'bytes=' + from + '-' + to } });
+          if (response.status !== 206) throw new Error('root: HTTP ' + response.status);
+          var all = new Uint8Array(await response.arrayBuffer());
+          stats.requests++;
+          stats.bytes += all.length;
+          for (var k = run[0]; k <= run[1]; k++) store(k, inflate(all.subarray(where(k) - from, where(k) - from + clen(k)), k));
+          done += run[1] - run[0] + 1;
+          if (progress) progress(done, want.length);
+        }
+      }
+      await Promise.all([lane(), lane(), lane(), lane(), lane(), lane()]);
+      flush();
+      return want.length;
+    },
+    close: function() {
+      flush();
+      if (data) { data.close(); index.close(); }
+    },
+  };
+}
+
+// A read-only file in the guest file system backed by a piece image.
+function champagnePieceFile(directory, name, image) {
+  var node = FS.createFile(directory, name, {}, true, false);
+  Object.defineProperty(node, 'usedBytes', { get: function() { return image.size; } });
+  node.stream_ops = Object.assign({}, node.stream_ops, {
+    read: function(stream, buffer, offset, length, position) { return image.read(buffer, offset, length, position); },
+    write: function() { throw new FS.ErrnoError(69); },         // EROFS
+  });
+}
+
+// The overlay's changes, for an embedder that keeps them itself (persist:
+// 'embedder'). The worker can't run asynchronous storage while the guest
+// runs, so the overlay is in memory and every couple of seconds (and at exit)
+// what changed in it since is posted as { type: 'overlay', changes }: each
+// change { path, kind: 'file' | 'dir' | 'link' | 'delete', mode, mtime, data
+// (a Uint8Array, files), target (links) }, parents before children,
+// deletions last. Paths are relative to the overlay, with a leading '/'. The
+// same list, given back as config.overlay, restores it before the guest runs.
+var champagneOverlay = (function() {
+  var known = new Map(), lastScan = 0;
+  function key(node) { return node.mode + ':' + node.mtime + ':' + node.ctime + ':' + (FS.isFile(node.mode) ? node.usedBytes : ''); }
+  function walk(path, node, seen, changes) {
+    for (var name in node.contents) {
+      var child = node.contents[name], at = path + '/' + name, k = key(child);
+      seen.add(at);
+      if (known.get(at) !== k) {
+        known.set(at, k);
+        var change = { path: at, mode: child.mode & 4095, mtime: child.mtime };
+        if (FS.isDir(child.mode)) change.kind = 'dir';
+        else if (FS.isLink(child.mode)) { change.kind = 'link'; change.target = child.link; }
+        else { change.kind = 'file'; change.data = FS.readFile('/overlay' + at); }
+        changes.push(change);
+      }
+      if (FS.isDir(child.mode)) walk(at, child, seen, changes);
+    }
+  }
+  return {
+    restore: function(changes) {
+      changes.forEach(function(c) {
+        var path = '/overlay' + c.path;
+        if (c.kind === 'delete') { try { FS.isDir(FS.stat(path).mode) ? FS.rmdir(path) : FS.unlink(path); } catch (e) {} return; }
+        if (c.kind === 'dir') { FS.mkdirTree(path); }
+        else if (c.kind === 'link') { try { FS.unlink(path); } catch (e) {} FS.symlink(c.target, path); return; }
+        else FS.writeFile(path, c.data);
+        FS.chmod(path, c.mode);
+        FS.utime(path, c.mtime, c.mtime);
+      });
+    },
+    // What changed since the last scan (the first scan only learns the state).
+    scan: function(report) {
+      var changes = [], seen = new Set();
+      walk('', FS.lookupPath('/overlay').node, seen, changes);
+      known.forEach(function(_, path) {
+        if (!seen.has(path)) { known.delete(path); changes.push({ path: path, kind: 'delete' }); }
+      });
+      return report ? changes : [];
+    },
+    // Posts the changes, at most every `ms` milliseconds (always with ms 0).
+    tick: function(ms) {
+      var now = performance.now();
+      if (now - lastScan < ms) return;
+      lastScan = now;
+      var changes = this.scan(true);
+      if (!changes.length) return;
+      changes.sort(function(a, b) { return (a.kind === 'delete') - (b.kind === 'delete'); });
+      var transfer = [];
+      changes.forEach(function(c) { if (c.data) transfer.push(c.data.buffer); });
+      champagneHost.post({ type: 'overlay', changes: changes }, transfer);
+    },
+  };
+})();
+
+// The display (display.cpp): config.display is { port, input, width, height }.
+// Window updates go to `port` (or with post() when there is none) as
+//   { type: 'window', id, x, y, width, height, level, visible, alpha, restack,
+//     shadow: { std, density, dx, dy }, frame?: { width, height, rowbytes,
+//     alpha, pixels } }
+//   { type: 'close', id }
+// in guest display coordinates (top-left origin); pixels are big-endian ARGB
+// words, alpha-premultiplied when frame.alpha (display-painter.mjs draws them).
+// `input` is the SharedArrayBuffer of an input ring (input-ring.mjs).
+var champagneDisplay = (function() {
+  var cfg = champagneHost && champagneHost.display, words = null, records = null, capacity = 0;
+  if (cfg && cfg.input) {
+    words = new Int32Array(cfg.input, 0, 16);
+    capacity = words[3];
+    records = new Float64Array(cfg.input, 64, capacity * 8);
+  }
+  function send(message, transfer) {
+    if (cfg.port) cfg.port.postMessage(message, transfer || []);
+    else champagneHost.post(message, transfer);
+  }
+  return {
+    present: function() { return !!cfg; },
+    width: function() { return cfg.width | 0; },
+    height: function() { return cfg.height | 0; },
+    update: function(id, x, y, width, height, level, visible, alpha, restack, sstd, sdensity, sdx, sdy,
+                      frame, length, rowbytes, fwidth, fheight, falpha) {
+      var message = { type: 'window', id: id >>> 0, x: x, y: y, width: width, height: height, level: level,
+        visible: !!visible, alpha: alpha, restack: restack, shadow: { std: sstd, density: sdensity, dx: sdx, dy: sdy } };
+      length >>>= 0;
+      if (!length) return send(message);
+      frame >>>= 0;
+      var pixels = HEAPU8.slice(frame, frame + length).buffer;
+      message.frame = { width: fwidth, height: fheight, rowbytes: rowbytes >>> 0, alpha: !!falpha, pixels: pixels };
+      send(message, [pixels]);
+    },
+    close: function(id) { send({ type: 'close', id: id >>> 0 }); },
+    // On the kernel's thread, often: input records, and the overlay's changes.
+    take: function(out, max) {
+      if (champagneHost.persist === 'embedder') champagneOverlay.tick(2000);
+      if (!words) return 0;
+      Atomics.store(words, 0, 0);                               // the idle wait sleeps again
+      var head = Atomics.load(words, 1), tail = words[2], n = Math.min(head - tail, max);
+      out >>>= 0;
+      for (var i = 0; i < n; i++) {
+        var slot = ((tail + i) % capacity) * 8;
+        HEAPF64.set(records.subarray(slot, slot + 8), out / 8 + i * 8);
+      }
+      Atomics.store(words, 2, tail + n);
+      return n;
+    },
+  };
+})();
+
 // The tier's store (Module.tierStore in tci-wasm.inc.c): packs are .wasm
 // resources compiled by streaming before the guest starts, so that the
 // browser's code cache keeps their optimized code; new packs are saved
@@ -199,6 +500,8 @@ if (champagneHost) {
   Module.print = champagneLine('stdout');
   Module.printErr = champagneLine('stderr');
   if (champagneHost.store) Module.tierStore = champagneStore(champagneHost.store, champagneHost.storeCache);
+  // Fetch the root's pieces for offline use, then stop (preRun posts the exit).
+  if (champagneHost.prefetchOnly) Module.noInitialRun = true;
 
   Module.preRun = [function() {
     if (!self.crossOriginIsolated) throw new Error('the page must be cross-origin isolated (COOP and COEP)');
@@ -207,14 +510,47 @@ if (champagneHost) {
     FS.mkdir('/guest.d');
     FS.mkdir('/overlay');
     addRunDependency('champagne-host');
+    if (champagneHost.display && champagneHost.display.input) {
+      // Input wakes the kernel's idle wait (host::poll's Atomics.wait).
+      Module.champagneIdleWord = new Int32Array(champagneHost.display.input, 0, 1);
+    }
     (async function() {
-      var head = await fetch(champagneHost.root, { method: 'HEAD' });
-      if (!head.ok) throw new Error('root image: HTTP ' + head.status);
-      Module.champagneRoot = champagneRangeFile('/guest.d', 'root.img', champagneHost.root, Number(head.headers.get('Content-Length')));
+      if (champagneHost.rootFormat === 'pieces') {
+        var image = await champagnePieceImage(champagneHost.root, champagneHost.rootCache || null);
+        Module.champagneRoot = image.stats;
+        Module.champagneImage = image;
+        champagnePieceFile('/guest.d', 'root.img', image);
+        if (champagneHost.prefetch !== undefined) {
+          var want = champagneHost.prefetch === null ? null : new Set(champagneHost.prefetch);
+          var fetched = await image.prefetch(want, function(done, total) {
+            champagneHost.post({ type: 'progress', done: done, total: total });
+          });
+          champagneHost.post({ type: 'mark', label: 'prefetched', at: performance.now(), pieces: fetched });
+        }
+        if (champagneHost.prefetchOnly) {
+          image.close();
+          champagneHost.post({ type: 'exit', status: 0, files: {}, at: performance.now(), root: image.stats });
+          return;
+        }
+      } else {
+        var head = await fetch(champagneHost.root, { method: 'HEAD' });
+        if (!head.ok) throw new Error('root image: HTTP ' + head.status);
+        Module.champagneRoot = champagneRangeFile('/guest.d', 'root.img', champagneHost.root, Number(head.headers.get('Content-Length')));
+      }
       FS.symlink('/guest.d/root.img', '/guest');
-      var kept = champagneHost.persist ? await champagneKept(false) : null;
-      if (kept) champagneUnbundle(kept, '/overlay');
-      else if (champagneHost.seed) champagneUnbundle(await (await fetch(champagneHost.seed)).json(), '/overlay');
+      if (champagneHost.persist === 'embedder') {
+        // The embedder keeps the overlay: what it gives back is not a change; a seed is.
+        if (champagneHost.overlay && champagneHost.overlay.length) {
+          champagneOverlay.restore(champagneHost.overlay);
+          champagneOverlay.scan(false);
+        } else if (champagneHost.seed) {
+          champagneUnbundle(await (await fetch(champagneHost.seed)).json(), '/overlay');
+        }
+      } else {
+        var kept = champagneHost.persist ? await champagneKept(false) : null;
+        if (kept) champagneUnbundle(kept, '/overlay');
+        else if (champagneHost.seed) champagneUnbundle(await (await fetch(champagneHost.seed)).json(), '/overlay');
+      }
       if (Module.tierStore) await Module.tierStore.preload(UTF8ToString(_uc_tci_wasm_build() >>> 0));
       champagneHost.post({ type: 'mark', label: 'ready', at: performance.now() });
     })().then(function() { removeRunDependency('champagne-host'); }, function(e) {
@@ -225,13 +561,18 @@ if (champagneHost) {
 
   // After main: the worker has its event loop back.
   Module.onExit = function(status) {
+    if (champagneHost.persist === 'embedder') champagneOverlay.tick(0);
+    if (Module.champagneImage) {
+      Module.champagneImage.close();
+      Module.champagneRoot = Object.assign({ touched: Module.champagneImage.touched() }, Module.champagneImage.stats);
+    }
     var files = {};
     FS.readdir('/out').forEach(function(name) {
       if (name !== '.' && name !== '..') files[name] = FS.readFile('/out/' + name);
     });
     var store = Module.tierStore;
     var last = [store ? store.saved_all() : null];
-    if (champagneHost.persist) last.push(champagneKept(true, champagneBundle('/overlay')));
+    if (champagneHost.persist === true) last.push(champagneKept(true, champagneBundle('/overlay')));
     Promise.all(last).catch(function(e) { champagneHost.post({ type: 'stderr', text: 'champagne host: ' + champagneError(e) }); }).then(function() {
       champagneHost.post({ type: 'exit', status: status, files: files, at: performance.now(), root: Module.champagneRoot,
         store: store ? { packs: store.packs.length, saved: store.saved } : null });

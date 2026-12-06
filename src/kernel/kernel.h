@@ -89,10 +89,9 @@ public:
     Task* fork_task(Task& parent, Thread& caller);
     void thread_exit(Thread& t);        // may be the current thread
     bool slice_over() const;            // the running thread should yield at this trap
-#ifdef CHAMPAGNE_ATTRIBUTION
-    // Ends run() at the next trap (the attribution runner's document mark).
+    // Ends run() at the next trap: the host ended the session (its window
+    // closed), or the attribution runner reached its document mark.
     void request_stop() { stop_requested_ = true; }
-#endif
     void task_exit(Task& task, int status);
     uint64_t next_tid() { return next_tid_++; }
     struct Zombie {
@@ -205,9 +204,7 @@ private:
     std::vector<ImageObserver> image_observers_;
     std::vector<ExitObserver> exit_observers_;
     bool session_over() const;
-#ifdef CHAMPAGNE_ATTRIBUTION
     bool stop_requested_ = false;
-#endif
 
     uint64_t boot_sec_ = 0;
     uint64_t start_ns_ = 0;

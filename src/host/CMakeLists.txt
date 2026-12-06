@@ -6,6 +6,8 @@ else()
     if(CHAMPAGNE_HOST STREQUAL "macos")
         enable_language(OBJCXX)
         list(APPEND _host_sources macos/display.mm)
+    elseif(EMSCRIPTEN)
+        list(APPEND _host_sources wasm/display.cpp)     # the browser host's; none under Node
     else()
         list(APPEND _host_sources none/display.cpp)
     endif()
