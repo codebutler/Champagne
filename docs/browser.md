@@ -100,7 +100,7 @@ Trace events (`v8.wasm.cachedModule` when V8 hands Chrome code to store, `v8.was
 | Cache Storage, filled by the service worker from the server's response (`sw.js?mode=fill`) | yes | **yes**, from the second launch that was served from Cache Storage, and with the first hand-over only (1.3 MB, not the 5.6 MB reached later) |
 | Cache Storage, where the worker put packs it had just compiled (`storeCache`) | yes | **no**, in five launches |
 
-So packs that are shipped, or uploaded and fetched back, keep V8's optimized code between launches. Packs that only ever existed in the browser are stored and reused (97,000 blocks took their function from them, and the launch was 1.5 s shorter), but V8 compiles them again every time. Putting a pass-through service worker in front of the store loses the code cache altogether.
+So packs that are shipped, or uploaded and fetched back, keep V8's optimized code between launches. Packs that only ever existed in the browser are stored and reused (97,000 blocks took their function from them, and the launch was about 2 s shorter), but V8 compiles them again every time. Putting a pass-through service worker in front of the store loses the code cache altogether.
 
 ## Not here yet
 
