@@ -276,12 +276,20 @@ an engine added a commit for every region still mapped, 2,100 more.
   got a TLB entry that let later stores through (patch 0003's fast path for
   data pages skips the permission check; `uc_mem_protect` did mark it). And
   a store that faulted on a page with no read permission left a TLB entry
-  that let later loads through.
+  that let later loads through. A fault ends the guest process (nothing in
+  the kernel resolves one), and no run here, of `main` or of this, has one:
+  the launches and workloads below, and the GUI tests, which fail on one.
+* **A page map changed in place does not give nodes back.** It grows with
+  the address space a process has ever mapped (2 KB per 2 MiB touched,
+  less where whole spans were mapped at once) until a view is next rendered
+  from scratch.
 
-Time in commits, from counters in Unicorn (`CHAMPAGNE_UNICORN_TIMES`), for
-that launch: 317–350 ms natively and 380–460 ms under wasm before; 3.5 ms
-and 7–11 ms now. So this cost was nearly the same natively, not an excess
-of the wasm build.
+Time in commits to the first document, from counters in Unicorn
+(`CHAMPAGNE_UNICORN_TIMES`): 3.5 ms natively and 7–11 ms under wasm, against
+317–350 ms and 380–460 ms for the same build with `CHAMPAGNE_MEMMAP=rebuild`
+(which still closes an engine with one commit: with a commit per region, as
+on `main`, a native launch measured 371 ms). So this cost was nearly the
+same natively, not an excess of the wasm build.
 
 Warm TextEdit to its first document against `main` `9e2aa72`, interleaved,
 stores and Chrome profiles made afresh for both builds and trained alike
