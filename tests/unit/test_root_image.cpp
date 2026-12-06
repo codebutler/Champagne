@@ -43,9 +43,12 @@ std::string make_tree() {
     host::fs::chmod(src + "/usr/bin/tool", 0751);
     put(src + "/usr/bin/empty", "");
     put(src + "/private/etc/passwd", "root:*:0:0::0:0:System Administrator:/var/root:/bin/sh\n");
-    host::fs::link(src + "/usr/bin/tool", src + "/usr/bin/tool2");
+    // Node's file systems have neither hard links nor extended attributes:
+    // the packer runs natively, so those parts are checked natively only.
+    if (test::kNativeHostFs) host::fs::link(src + "/usr/bin/tool", src + "/usr/bin/tool2");
     host::fs::symlink("private/etc", src + "/etc");
-    host::fs::setxattr(src + "/usr/bin/tool", "com.apple.FinderInfo", std::vector<uint8_t>(32, 7));
+    if (test::kNativeHostFs)
+        host::fs::setxattr(src + "/usr/bin/tool", "com.apple.FinderInfo", std::vector<uint8_t>(32, 7));
     return src;
 }
 
@@ -88,17 +91,19 @@ TEST(root_image_lookups) {
 
     std::vector<std::string> names;
     CHECK_EQ(img->list("/usr/bin", &names), 0);
-    CHECK_EQ(names.size(), size_t(3));
+    CHECK_EQ(names.size(), size_t(test::kNativeHostFs ? 3 : 2));
     CHECK_EQ(names[0], std::string("empty"));
     CHECK_EQ(img->list("/usr/bin/tool", &names), -kENOTDIR);
 
     std::vector<uint8_t> v;
-    CHECK_EQ(img->getxattr("/usr/bin/tool", "com.apple.FinderInfo", &v), 0);
-    CHECK_EQ(v.size(), size_t(32));
     CHECK_EQ(img->getxattr("/usr/bin/tool", "com.apple.ResourceFork", &v), -kENOATTR);
-    std::vector<std::string> xn;
-    CHECK_EQ(img->listxattr("/usr/bin/tool", &xn), 0);
-    CHECK_EQ(xn.size(), size_t(1));
+    if (test::kNativeHostFs) {                  // no extended attributes to pack under Node
+        CHECK_EQ(img->getxattr("/usr/bin/tool", "com.apple.FinderInfo", &v), 0);
+        CHECK_EQ(v.size(), size_t(32));
+        std::vector<std::string> xn;
+        CHECK_EQ(img->listxattr("/usr/bin/tool", &xn), 0);
+        CHECK_EQ(xn.size(), size_t(1));
+    }
 }
 
 TEST(root_image_data) {
@@ -114,8 +119,10 @@ TEST(root_image_data) {
     // hard links share their data
     OpenFile a, b;
     CHECK_EQ(img->open("/usr/bin/tool", &a), 0);
-    CHECK_EQ(img->open("/usr/bin/tool2", &b), 0);
-    CHECK_EQ(a.base, b.base);
+    if (test::kNativeHostFs) {                  // no hard links under Node (make_tree)
+        CHECK_EQ(img->open("/usr/bin/tool2", &b), 0);
+        CHECK_EQ(a.base, b.base);
+    }
     CHECK_EQ(a.size, int64_t(18));
     CHECK(!a.own);
     char buf[4] = {};

@@ -136,6 +136,7 @@ TEST(host_fs_descriptors) {
 }
 
 TEST(host_fs_xattrs) {
+    NATIVE_ONLY("Node's file systems have no extended attributes");
     std::string d = scratch_dir(), p = d + "/f";
     CHECK_EQ(host::fs::write_file(p, bytes("data")), 0);
     std::vector<uint8_t> v;
@@ -152,7 +153,7 @@ TEST(host_fs_xattrs) {
     CHECK_EQ(host::fs::rmdir(d), 0);
 }
 
-TEST(host_pipes_and_socketpairs) {
+TEST(host_pipes) {
     int p[2];
     CHECK_EQ(host::fs::pipe(p), 0);
     host::PollFd r{p[0], true, false};
@@ -172,7 +173,11 @@ TEST(host_pipes_and_socketpairs) {
     CHECK_EQ(host::poll(std::span(&r, 1), 0), 1);              // end of file is readable
     CHECK_EQ(host::fs::read(p[0], buf, sizeof buf), int64_t(0));
     CHECK_EQ(host::fs::close(p[0]), 0);
+}
 
+TEST(host_socketpairs) {
+    NATIVE_ONLY("Node has no socketpair");
+    char buf[8];
     int s[2];
     CHECK_EQ(host::fs::socketpair(s), 0);
     CHECK_EQ(host::fs::write(s[0], "a", 1), int64_t(1));

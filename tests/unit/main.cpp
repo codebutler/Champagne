@@ -40,8 +40,8 @@ int main(int argc, char** argv) {
         int before = failures;
         try {
             c.fn();
-        } catch (const Skip&) {
-            std::printf("SKIP %s (set CHAMPAGNE_ROOT)\n", c.name);
+        } catch (const Skip& s) {
+            std::printf("SKIP %s (%s)\n", c.name, s.why);
             skipped++;
             continue;
         } catch (const std::exception& e) {

@@ -18,7 +18,9 @@ endif()
 if(EMSCRIPTEN)
     # Run with node: node tests/champagne_unit_tests.js [name filter]
     target_link_options(champagne_unit_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sALLOW_TABLE_GROWTH=1 -sMAXIMUM_MEMORY=4GB
-        -sSTACK_SIZE=8MB -sENVIRONMENT=node -sEXIT_RUNTIME=1)
+        -sSTACK_SIZE=8MB -sENVIRONMENT=node -sEXIT_RUNTIME=1
+        -lnodefs.js --pre-js ${CMAKE_CURRENT_SOURCE_DIR}/unit/node_env.js)
+    set_property(TARGET champagne_unit_tests APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/unit/node_env.js)
 endif()
 add_test(NAME unit COMMAND champagne_unit_tests)
 if(NOT Python3_FOUND)

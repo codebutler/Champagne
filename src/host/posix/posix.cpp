@@ -44,7 +44,43 @@ int darwin_errno(int e) {
 #if defined(__APPLE__)
     return e;
 #else
+    // By name: Linux numbers the first 34 like Darwin, but Emscripten (WASI
+    // numbering) does not, and passing numbers through gave the guest wrong
+    // errors (EEXIST arrived as ENOTDIR).
     switch (e) {
+    case EPERM: return abi::kEPERM;
+    case ENOENT: return abi::kENOENT;
+    case ESRCH: return abi::kESRCH;
+    case EINTR: return abi::kEINTR;
+    case EIO: return abi::kEIO;
+    case ENXIO: return abi::kENXIO;
+    case E2BIG: return abi::kE2BIG;
+    case ENOEXEC: return abi::kENOEXEC;
+    case EBADF: return abi::kEBADF;
+    case ECHILD: return abi::kECHILD;
+    case ENOMEM: return abi::kENOMEM;
+    case EACCES: return abi::kEACCES;
+    case EFAULT: return abi::kEFAULT;
+    case ENOTBLK: return abi::kENOTBLK;
+    case EBUSY: return abi::kEBUSY;
+    case EEXIST: return abi::kEEXIST;
+    case EXDEV: return abi::kEXDEV;
+    case ENODEV: return abi::kENODEV;
+    case ENOTDIR: return abi::kENOTDIR;
+    case EISDIR: return abi::kEISDIR;
+    case EINVAL: return abi::kEINVAL;
+    case ENFILE: return abi::kENFILE;
+    case EMFILE: return abi::kEMFILE;
+    case ENOTTY: return abi::kENOTTY;
+    case ETXTBSY: return abi::kETXTBSY;
+    case EFBIG: return abi::kEFBIG;
+    case ENOSPC: return abi::kENOSPC;
+    case ESPIPE: return abi::kESPIPE;
+    case EROFS: return abi::kEROFS;
+    case EMLINK: return abi::kEMLINK;
+    case EPIPE: return abi::kEPIPE;
+    case EDOM: return abi::kEDOM;
+    case ERANGE: return abi::kERANGE;
     case EAGAIN: return abi::kEAGAIN;
     case EDEADLK: return abi::kEDEADLK;
     case ENAMETOOLONG: return abi::kENAMETOOLONG;
@@ -60,7 +96,7 @@ int darwin_errno(int e) {
     case EINPROGRESS: return abi::kEINPROGRESS;
     case ENOTSOCK: return abi::kENOTSOCK;
     case ENOTCONN: return abi::kENOTCONN;
-    default: return e <= 34 ? e : abi::kEIO;
+    default: return abi::kEIO;
     }
 #endif
 }
@@ -259,7 +295,19 @@ RealTime realtime() {
 
 namespace fs {
 
+#ifdef __EMSCRIPTEN__
+// Emscripten's file system has /dev/null, /dev/random and /dev/urandom but no
+// /dev/zero, which the guest's /dev/zero is passed through to.
+EM_JS(void, js_make_dev_zero, (), {
+    if (!FS.analyzePath('/dev/zero').exists) FS.createDevice('/dev', 'zero', () => 0, () => {});
+});
+#endif
+
 int open(const std::string& path, uint32_t flags, uint32_t mode) {
+#ifdef __EMSCRIPTEN__
+    static const bool dev_zero = (js_make_dev_zero(), true);
+    (void)dev_zero;
+#endif
     int fd = ::open(path.c_str(), host_open_flags(flags), mode_t(mode & 07777));
     return fd < 0 ? fail() : fd;
 }

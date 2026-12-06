@@ -153,6 +153,15 @@ Windows), only `unit` is registered.
 
 Every test but `unit` and `layers` is skipped without `CHAMPAGNE_ROOT`.
 
+The unit tests also run under Node. Build them with `CHAMPAGNE_TESTS=ON
+tools/build-node-wasm.sh build-wasm`, then run `CHAMPAGNE_ROOT=... node
+build-wasm/tests/champagne_unit_tests.js [name filter]`; the root is mounted
+at the same path through NODEFS. Tests that need a host file system Node
+doesn't have (extended attributes, socketpair) print
+`SKIP name (native only: ...)`, and tests of hard links and extended
+attributes in root images check those parts natively only. Everything else
+must pass under both.
+
 ## Documentation
 
 * [architecture.md](architecture.md): layers, dependency rules, threading, how a trap is handled
