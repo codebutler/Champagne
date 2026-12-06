@@ -13,6 +13,8 @@
 
 namespace champagne::kernel::bsd {
 
+struct VolumeFile;      // kernel/bsd/vfs/vfs.h
+
 struct DirEntry {
     uint64_t ino;
     uint8_t type;           // DT_*
@@ -53,6 +55,10 @@ public:
     int64_t base = 0;
     int64_t size = -1;
     bool windowed() const { return size >= 0; }
+    // File: on a volume instead (no host descriptor), read and written at `pos`.
+    std::shared_ptr<VolumeFile> vfile;
+    // The guest path now (a volume file follows the guest's renames).
+    const std::string& current_path() const;
 
     // Dir
     std::optional<std::vector<DirEntry>> entries;
@@ -77,5 +83,7 @@ using FileRef = std::shared_ptr<FileDescription>;
 // Reads of a File, windowed or not (-errno on failure).
 int64_t file_read(FileDescription& f, void* buf, size_t n);
 int64_t file_pread(const FileDescription& f, void* buf, size_t n, int64_t off);
+// Volume files keep their size with the volume: f's, for SEEK_END and O_APPEND.
+int64_t file_size(const FileDescription& f);
 
 }  // namespace champagne::kernel::bsd

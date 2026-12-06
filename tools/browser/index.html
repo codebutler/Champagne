@@ -15,8 +15,10 @@
 // with { status, marks, stdout, stderr, files, ... } when the guest has exited. config is the
 // worker's (worker.js), with arguments being the launcher's command line after --root and
 // --overlay, plus serviceWorker: true (or a mode of sw.js) to put a service worker in front of the
-// store, and keepWorker: true
-// to leave the worker alive after the guest exits.
+// store, keepWorker: true to leave the worker alive after the guest exits, and
+// volumes: { NAME: { files: { '/path': 'text' }, readOnly } } to show the guest in-memory disks
+// (volume-host.mjs's MemoryVolume) at /Volumes/NAME; the result's `volumes` then holds each one's
+// final tree ({ path: { id, dir, size, text, xattrs } }) and the requests it answered, by operation.
 const status = document.getElementById('status'), log = document.getElementById('log');
 window.champagneStart = async (config) => {
   if (!crossOriginIsolated) throw new Error('this page is not cross-origin isolated');
@@ -28,6 +30,13 @@ window.champagneStart = async (config) => {
     }
   }
   const result = { marks: {}, stdout: [], stderr: [], created: performance.now() };
+  let volumes = null, channel = { config: undefined, transfer: [] };
+  if (config.volumes) {
+    const { createVolumeChannel, MemoryVolume } = await import('/volume-host.mjs');
+    volumes = Object.fromEntries(Object.entries(config.volumes).map(([name, v]) => [name, new MemoryVolume(name, v)]));
+    channel = createVolumeChannel(volumes);
+    window.champagneVolumes = volumes;
+  }
   const worker = new Worker('/worker.js', { type: 'module' });
   status.textContent = 'Running ' + config.arguments.join(' ');
   return new Promise((resolve) => {
@@ -43,11 +52,12 @@ window.champagneStart = async (config) => {
         if (png) document.getElementById('screen').src = URL.createObjectURL(new Blob([png], { type: 'image/png' }));
         status.textContent = 'Exited with status ' + data.status;
         if (!config.keepWorker) worker.terminate();
+        if (volumes) result.volumes = Object.fromEntries(Object.entries(volumes).map(([name, v]) => [name, { tree: v.snapshot(), requests: channel.counts[name] || {} }]));
         resolve({ ...result, ...data, type: undefined, elapsed: performance.now() - result.created });
       }
     };
     worker.postMessage({ root: '/root.img', seed: null, persist: false, env: {}, store: null, storeCache: false, ...config,
-      arguments: ['--root', '/guest', '--overlay', '/overlay', ...config.arguments] });
+      volumes: channel.config, arguments: ['--root', '/guest', '--overlay', '/overlay', ...config.arguments] }, channel.transfer);
   });
 };
 const query = new URLSearchParams(location.search);

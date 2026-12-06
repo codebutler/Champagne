@@ -121,11 +121,29 @@ const Layer* Vfs::layer_of(const std::string& g) const {
     return nullptr;
 }
 
-bool Vfs::exists(const std::string& g) const { return is_host_device(g) || layer_of(g); }
+bool Vfs::exists(const std::string& g) const {
+    if (Mount* m = mount_of(g)) {
+        host::VolumeStat v;
+        return m->stat(m->rel(g), &v) == 0;
+    }
+    return is_host_device(g) || layer_of(g) || g == "/Volumes";
+}
 
 int Vfs::lstat(const std::string& g, host::FileStat* st) const {
     if (is_host_device(g)) return host::fs::stat(g, st);
+    if (Mount* m = mount_of(g)) {
+        host::VolumeStat v;
+        if (int r = m->stat(m->rel(g), &v); r < 0) return r;
+        *st = const_cast<Vfs*>(this)->host_stat(*m, v);
+        return 0;
+    }
     const Layer* l = layer_of(g);
+    if (!l && g == "/Volumes") {                // the root has none: an empty one
+        *st = {};
+        st->mode = kS_IFDIR | 01777;
+        st->nlink = 2;
+        return 0;
+    }
     return l ? l->lstat(g, st) : -kENOENT;
 }
 
@@ -135,6 +153,7 @@ bool Vfs::is_dir(const std::string& g) const {
 }
 
 int Vfs::readlink(const std::string& g, std::string* target) const {
+    if (on_volume(g)) return exists(g) ? -kEINVAL : -kENOENT;     // volumes have no links
     const Layer* l = layer_of(g);
     if (l == &upper_) {
         const UpperEntry& e = upper_entry(g);
@@ -146,16 +165,29 @@ int Vfs::readlink(const std::string& g, std::string* target) const {
 }
 
 int Vfs::read_file(const std::string& g, std::vector<uint8_t>* data) const {
+    if (Mount* m = mount_of(g)) {
+        host::VolumeStat v;
+        if (int r = m->stat(m->rel(g), &v); r < 0) return r;
+        if ((v.mode & kS_IFMT) == kS_IFDIR) return -kEISDIR;
+        VolumeFile f{const_cast<Vfs*>(this), m->vol, m->rel(g), g};
+        data->resize(size_t(v.size));
+        int64_t n = const_cast<Vfs*>(this)->pread(f, data->data(), data->size(), 0);
+        if (n < 0) return int(n);
+        data->resize(size_t(n));
+        return 0;
+    }
     const Layer* l = layer_of(g);
     return l ? l->read_file(g, data) : -kENOENT;
 }
 
 int Vfs::open(const std::string& g, OpenFile* f) const {
+    if (on_volume(g)) return -kEINVAL;          // open_volume_file
     const Layer* l = layer_of(g);
     return l ? l->open(g, f) : -kENOENT;
 }
 
 int Vfs::getxattr(const std::string& g, const std::string& name, std::vector<uint8_t>* value) const {
+    if (Mount* m = mount_of(g)) return m->vol->getxattr(m->rel(g), name, value);
     if (auto v = meta_.xattr(g, name)) {
         *value = std::move(*v);
         return 0;
@@ -165,6 +197,7 @@ int Vfs::getxattr(const std::string& g, const std::string& name, std::vector<uin
 }
 
 int Vfs::listxattr(const std::string& g, std::vector<std::string>* names) const {
+    if (Mount* m = mount_of(g)) return m->vol->listxattr(m->rel(g), names);
     *names = meta_.xattr_names(g);
     const Layer* l = layer_of(g);
     if (!l) return -kENOENT;
@@ -183,9 +216,12 @@ int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, s
         // /.vol/<fsid>/<file id>[/name...]: Carbon's id-based paths
         auto parts = split(p);
         if (parts.size() >= 3 && (all_digits(parts[2]) || parts[2] == "@")) {
+            int32_t dev = all_digits(parts[1]) && parts[1].size() < 11 ? int32_t(std::stoll(parts[1])) : kRootDev;
             std::string base = "/";
+            for (auto& m : mounts_)
+                if (m->dev == dev) base = m->point;
             if (parts[2] != "@") {
-                if (int r = vol_path(std::stoull(parts[2]), &base); r < 0) return r;
+                if (int r = vol_path(dev, std::stoull(parts[2]), &base); r < 0) return r;
             }
             p = base;
             for (size_t i = 3; i < parts.size(); i++) p = join(p, parts[i]);
@@ -205,6 +241,10 @@ int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, s
         }
         std::string dir;
         for (auto& x : cur) dir += "/" + x;
+        if (mount_of(dir)) {                    // a volume: no links; spelled at the end
+            cur.push_back(std::move(c));
+            continue;
+        }
         c = spell(dir.empty() ? "/" : dir, c);
         std::string cand = dir + "/" + c;
         if (!todo.empty() || follow) {
@@ -233,6 +273,7 @@ int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, s
     }
     std::string g;
     for (auto& x : cur) g += "/" + x;
+    if (Mount* m = mount_of(g)) g = spell_volume(*m, g);
     *out = g.empty() ? "/" : g;
     return 0;
 }
@@ -264,6 +305,13 @@ std::string Vfs::for_create(const std::string& g) {
 }
 
 int Vfs::remove(const std::string& g, bool dir) {
+    if (Mount* m = mount_of(g)) {
+        if (g == m->point) return -kEBUSY;
+        m->changed();
+        return dir ? m->vol->rmdir(m->rel(g)) : m->vol->remove(m->rel(g));
+    }
+    for (auto& m : mounts_)
+        if (g == "/Volumes" || at_or_under(m->point, g)) return -kEBUSY;
     std::string ov = upper_.host_path(g);
     upper_cache_.clear();
     names_changed(dirname(g));
@@ -285,6 +333,19 @@ int Vfs::remove(const std::string& g, bool dir) {
 }
 
 int Vfs::rename(const std::string& from, const std::string& to) {
+    for (auto& m : mounts_)
+        if (at_or_under(m->point, from) || at_or_under(m->point, to)) return -kEBUSY;
+    Mount* mf = mount_of(from);
+    Mount* mt = mount_of(to);
+    if (mf || mt) {
+        if (mf != mt) return -kEXDEV;
+        mf->changed();
+        // over an existing file this is the safe save: the volume keeps the
+        // destination's id
+        if (int r = mf->vol->rename(mf->rel(from), mf->rel(to)); r < 0) return r;
+        moved(from, to);
+        return 0;
+    }
     if (!layer_of(from)) return -kENOENT;
     upper_cache_.clear();
     names_changed(dirname(from));
@@ -319,9 +380,13 @@ int Vfs::rename(const std::string& from, const std::string& to) {
     return 0;
 }
 
-void Vfs::created(const std::string& g, uint32_t uid, uint32_t gid) { meta_.set_owner(g, uid, gid); }
+void Vfs::created(const std::string& g, uint32_t uid, uint32_t gid) {
+    if (!on_volume(g)) meta_.set_owner(g, uid, gid);
+}
 
 void Vfs::adjust(const std::string& g, host::FileStat* st) {
+    if (on_volume(g)) return;                   // stat answered for it already
+    st->dev = uint64_t(kRootDev);
     st->ino = meta_.id_for(g);
     MetaStore::Owner o = meta_.owner(g);
     // Without a record: the user's home and files only in the overlay belong
@@ -347,9 +412,32 @@ int Vfs::stat(const std::string& g, host::FileStat* st) {
     return 0;
 }
 
+uint64_t Vfs::file_id(const std::string& g) {
+    if (Mount* m = mount_of(g)) {
+        host::VolumeStat v;
+        return m->stat(m->rel(g), &v) == 0 ? m->guest_id(v.id) : 0;
+    }
+    return meta_.id_for(g);
+}
+
 int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
+    if (Mount* m = mount_of(g)) {
+        std::string rel = m->rel(g);
+        std::vector<host::VolumeEntry> entries;
+        if (int r = m->vol->list(rel, &entries); r < 0) return r;
+        for (auto& e : entries) {
+            m->remember(rel == "/" ? "/" + e.name : rel + "/" + e.name, e.st);
+            names->push_back(std::move(e.name));
+        }
+        return 0;
+    }
     std::set<std::string> seen;            // folded: a name in the overlay hides the root's in any case
-    bool any = false;
+    bool any = g == "/Volumes";
+    if (any)
+        for (auto& m : mounts_) {
+            names->push_back(m->info.name);
+            seen.insert(fold_name(m->info.name));
+        }
     if (meta_.whited_out(g)) return -kENOENT;
     for (const Layer* l : {static_cast<const Layer*>(&upper_), static_cast<const Layer*>(root_.get())}) {
         std::vector<std::string> v;
@@ -385,6 +473,73 @@ void Vfs::names_changed(const std::string& dir) const { folded_.erase(dir); }
 void Vfs::subtree_changed(const std::string& dir) const {
     for (auto it = folded_.begin(); it != folded_.end();)
         it = at_or_under(it->first, dir) ? folded_.erase(it) : std::next(it);
+}
+
+int Vfs::mkdir(const std::string& g, uint32_t mode, uint32_t uid, uint32_t gid) {
+    if (exists(g)) return -kEEXIST;
+    if (!is_dir(dirname(g))) return exists(dirname(g)) ? -kENOTDIR : -kENOENT;
+    if (Mount* m = mount_of(g)) {
+        m->changed();
+        return m->vol->mkdir(m->rel(g), mode & 07777);
+    }
+    if (int r = host::fs::mkdir(for_create(g), 0755); r < 0) return r;
+    created(g, uid, gid);
+    meta_.set_mode(g, mode & 07777);
+    return 0;
+}
+
+int Vfs::truncate(const std::string& g, int64_t size) {
+    if (Mount* m = mount_of(g)) {
+        host::VolumeStat v;
+        if (int r = m->stat(m->rel(g), &v); r < 0) return r;
+        if ((v.mode & kS_IFMT) == kS_IFDIR) return -kEISDIR;
+        m->changed();
+        return m->vol->truncate(m->rel(g), size);
+    }
+    return host::fs::truncate(for_write(g), size);
+}
+
+int Vfs::set_times(const std::string& g, int64_t atime_ns, int64_t mtime_ns) {
+    if (Mount* m = mount_of(g)) {
+        m->changed();
+        return m->vol->set_times(m->rel(g), atime_ns, mtime_ns);
+    }
+    return host::fs::utimes(for_write(g), atime_ns, mtime_ns);
+}
+
+int Vfs::setxattr(const std::string& g, const std::string& name, std::vector<uint8_t> value) {
+    if (Mount* m = mount_of(g)) return m->vol->setxattr(m->rel(g), name, value);
+    meta_.set_xattr(g, name, std::move(value));
+    return 0;
+}
+
+int Vfs::removexattr(const std::string& g, const std::string& name) {
+    if (Mount* m = mount_of(g)) return m->vol->removexattr(m->rel(g), name);
+    return meta_.remove_xattr(g, name) ? 0 : -kENOATTR;
+}
+
+int Vfs::exchange(const std::string& a, const std::string& b) {
+    Mount* ma = mount_of(a);
+    if (ma != mount_of(b)) return -kEXDEV;
+    if (ma) {
+        ma->changed();
+        return ma->vol->exchange(ma->rel(a), ma->rel(b));
+    }
+    // The overlay: swap the two host files. Ids, owners and attributes are
+    // kept by path, so each path keeps its own.
+    host::FileStat sa, sb;
+    if (int r = lstat(a, &sa); r < 0) return r;
+    if (int r = lstat(b, &sb); r < 0) return r;
+    if ((sa.mode & kS_IFMT) != kS_IFREG || (sb.mode & kS_IFMT) != kS_IFREG) return -kEINVAL;
+    std::string ha = for_write(a), hb = for_write(b), tmp = ha + ".champagne-exchange";
+    if (int r = host::fs::rename(ha, tmp); r < 0) return r;
+    if (int r = host::fs::rename(hb, ha); r < 0) {
+        host::fs::rename(tmp, ha);
+        return r;
+    }
+    int r = host::fs::rename(tmp, hb);
+    upper_cache_.clear();
+    return r;
 }
 
 int Vfs::vol_path(uint64_t id, std::string* out) {

@@ -5,6 +5,8 @@
 //   CHAMPAGNE_OVERLAY   host overlay directory, mounted at /overlay (without
 //                       it the overlay is in memory and lost at exit)
 //   CHAMPAGNE_OUTPUT    host directory mounted at /out, e.g. for --screenshot
+//   --volume NAME=DIR   (a launcher option) host directory DIR is mounted at
+//                       the same path
 //   CHAMPAGNE_PROFILE   JSON file: linear memory at exit and every read from
 //                       the root as [path, offset, bytes]
 //
@@ -119,6 +121,15 @@ Module.preRun = [() => {
   if (process.env.CHAMPAGNE_OUTPUT) {
     FS.mkdir('/out');
     FS.mount(NODEFS, { root: process.env.CHAMPAGNE_OUTPUT }, '/out');
+  }
+  // --volume NAME=DIR[:ro]: the host directory DIR, at the same path
+  const argv = process.argv;
+  for (let i = 0; i + 1 < argv.length; i++) {
+    if (argv[i] !== '--volume') continue;
+    const dir = argv[i + 1].slice(argv[i + 1].indexOf('=') + 1).replace(/:ro$/, '');
+    if (!dir.startsWith('/') || !require('fs').statSync(dir, { throwIfNoEntry: false })?.isDirectory()) continue;
+    FS.mkdirTree(dir);
+    FS.mount(NODEFS, { root: dir }, dir);
   }
   if (process.env.CHAMPAGNE_PROFILE) {
     const reads = [];

@@ -21,7 +21,22 @@ FileDescription::~FileDescription() {
     if (host_fd >= 0 && own_host_fd) host::fs::close(host_fd);
 }
 
+const std::string& FileDescription::current_path() const { return vfile ? vfile->guest : path; }
+
+int64_t file_size(const FileDescription& f) {
+    if (f.vfile) {
+        host::FileStat st;
+        if (int r = f.vfile->vfs->fstat(*f.vfile, &st); r < 0) return r;
+        return st.size;
+    }
+    if (f.windowed()) return f.size;
+    host::FileStat st;
+    if (int r = host::fs::fstat(f.host_fd, &st); r < 0) return r;
+    return st.size;
+}
+
 int64_t file_pread(const FileDescription& f, void* buf, size_t n, int64_t off) {
+    if (f.vfile) return f.vfile->vfs->pread(*f.vfile, buf, n, off);
     if (!f.windowed()) return host::fs::pread(f.host_fd, buf, n, off);
     if (off < 0) return -kEINVAL;
     if (off >= f.size) return 0;
@@ -29,7 +44,7 @@ int64_t file_pread(const FileDescription& f, void* buf, size_t n, int64_t off) {
 }
 
 int64_t file_read(FileDescription& f, void* buf, size_t n) {
-    if (!f.windowed()) return host::fs::read(f.host_fd, buf, n);
+    if (!f.windowed() && !f.vfile) return host::fs::read(f.host_fd, buf, n);
     int64_t r = file_pread(f, buf, n, int64_t(f.pos));
     if (r > 0) f.pos += uint64_t(r);
     return r;
@@ -39,6 +54,20 @@ namespace {
 
 void check(int r) {
     if (r < 0) throw Errno{-r};
+}
+
+// Writes at the description's offset (the end with O_APPEND) to a file on
+// a volume.
+int64_t volume_write(FileDescription& f, const std::vector<uint8_t>& data) {
+    if ((f.flags & kO_ACCMODE) == kO_RDONLY) return -kEBADF;
+    int64_t off = int64_t(f.pos);
+    if (f.flags & kO_APPEND) {
+        off = file_size(f);
+        if (off < 0) return off;
+    }
+    int64_t r = f.vfile->vfs->pwrite(*f.vfile, data.data(), data.size(), off);
+    if (r > 0) f.pos = uint64_t(off + r);
+    return r;
 }
 int64_t check64(int64_t r) {
     if (r < 0) throw Errno{int(-r)};
@@ -56,7 +85,7 @@ bool host_ready(int fd, bool write) {
 template <class F>
 int64_t io_or_park(Sys& s, const FileRef& f, bool write, F attempt) {
     host::FileStat st;
-    bool may_block = !f->windowed() && host::fs::fstat(f->host_fd, &st) == 0 && (st.mode & kS_IFMT) != kS_IFREG &&
+    bool may_block = !f->windowed() && !f->vfile && host::fs::fstat(f->host_fd, &st) == 0 && (st.mode & kS_IFMT) != kS_IFREG &&
                      (st.mode & kS_IFMT) != kS_IFDIR && !(f->flags & kO_NONBLOCK);
     if (!may_block || host_ready(f->host_fd, write)) return check64(attempt(s.mem));
     Wait w;
@@ -93,7 +122,15 @@ int64_t sys_open(Sys& s) {
     f->path = g;
     f->flags = flags;
     bool created = false;
-    if (Vfs::is_host_device(g)) {
+    if (vfs.on_volume(g)) {
+        int r = vfs.open_volume_file(g, flags, mode & ~s.p.umask & 07777, &f->vfile);
+        if (r == -kEISDIR && (flags & kO_ACCMODE) == kO_RDONLY && !(flags & (kO_CREAT | kO_TRUNC))) {
+            f->kind = FileDescription::Kind::Dir;
+        } else {
+            check(r);
+            if (flags & kO_DIRECTORY) throw Errno{kENOTDIR};
+        }
+    } else if (Vfs::is_host_device(g)) {
         f->host_fd = host::fs::open(g, host_flags, 0);
         check(f->host_fd);
     } else if ((flags & kO_ACCMODE) != kO_RDONLY || (flags & (kO_CREAT | kO_TRUNC))) {
@@ -103,7 +140,9 @@ int64_t sys_open(Sys& s) {
         if (e && vfs.is_dir(g)) throw Errno{kEISDIR};
         std::string h = e ? vfs.for_write(g) : vfs.for_create(g);
         created = !e;
-        f->host_fd = host::fs::open(h, host_flags, mode & ~s.p.umask & 07777);
+        // owner-writable on the host whatever the guest asked (its mode is
+        // kept below): a file made with mode 0 is still the guest's to reopen
+        f->host_fd = host::fs::open(h, host_flags, (mode & ~s.p.umask & 07777) | 0600);
         check(f->host_fd);
     } else {
         host::FileStat st;
@@ -125,7 +164,7 @@ int64_t sys_open(Sys& s) {
     }
     if (created) {
         vfs.created(g, s.task.uid, s.task.gid);
-        if (mode & ~s.p.umask & 07777) vfs.meta().set_mode(g, mode & ~s.p.umask & 07777);
+        vfs.meta().set_mode(g, mode & ~s.p.umask & 07777);          // (0 too: the host's is 0600)
     }
     int n = s.p.add_fd(f, 0, flags & kO_CLOEXEC);
     CHP_LOG(File, "{}: open {} -> {}", s.task.name(), p, n);
@@ -234,6 +273,7 @@ int64_t sys_write(Sys& s) {
         return int64_t(data.size());
     }
     if (f->kind == FileDescription::Kind::Dir) throw Errno{kEISDIR};
+    if (f->vfile) return check64(volume_write(*f, data));
     if (f->host_fd < 0 || f->windowed()) throw Errno{kEBADF};
     int fd = f->host_fd;
     return io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
@@ -242,6 +282,10 @@ int64_t sys_write(Sys& s) {
 int64_t sys_pwrite(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
     auto data = s.mem.read_bytes(s.a[1], s.a[2]);
+    if (f->vfile) {
+        if ((f->flags & kO_ACCMODE) == kO_RDONLY) throw Errno{kEBADF};
+        return check64(s.k.vfs().pwrite(*f->vfile, data.data(), data.size(), int64_t(s.a[3])));
+    }
     if (f->host_fd < 0 || f->windowed()) throw Errno{kEBADF};
     return check64(host::fs::pwrite(f->host_fd, data.data(), data.size(), int64_t(s.a[3])));
 }
@@ -279,6 +323,7 @@ int64_t sys_writev(Sys& s) {
         syslog_message(s, data);
         return int64_t(data.size());
     }
+    if (f->vfile) return check64(volume_write(*f, data));
     int fd = f->host_fd;
     return io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
 }
@@ -291,8 +336,8 @@ int64_t sys_lseek(Sys& s) {
         f->pos = whence == 0 ? uint64_t(off) : f->pos + uint64_t(off);
         return int64_t(f->pos);
     }
-    if (f->windowed()) {
-        int64_t from = whence == 0 ? 0 : whence == 1 ? int64_t(f->pos) : whence == 2 ? f->size : -1;
+    if (f->windowed() || f->vfile) {
+        int64_t from = whence == 0 ? 0 : whence == 1 ? int64_t(f->pos) : whence == 2 ? check64(file_size(*f)) : -1;
         if (from < 0 || from + off < 0) throw Errno{kEINVAL};
         f->pos = uint64_t(from + off);
         return int64_t(f->pos);
@@ -314,6 +359,11 @@ int64_t sys_ftruncate(Sys& s) {
         shm.length = len;
         return 0;
     }
+    if (f->vfile) {
+        if ((f->flags & kO_ACCMODE) == kO_RDONLY) throw Errno{kEINVAL};
+        check(s.k.vfs().ftruncate(*f->vfile, int64_t(s.a[1])));
+        return 0;
+    }
     if (f->host_fd < 0 || f->windowed()) throw Errno{kEINVAL};
     check(host::fs::ftruncate(f->host_fd, int64_t(s.a[1])));
     return 0;
@@ -322,7 +372,7 @@ int64_t sys_ftruncate(Sys& s) {
 int64_t sys_truncate(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
-    check(host::fs::truncate(s.k.vfs().for_write(g), int64_t(s.a[1])));
+    check(s.k.vfs().truncate(g, int64_t(s.a[1])));
     return 0;
 }
 
@@ -407,7 +457,7 @@ int64_t sys_fcntl(Sys& s) {
         f->flags = (f->flags & kO_ACCMODE) | (uint32_t(arg) & ~kO_ACCMODE);
         return 0;
     case 50: {                                      // F_GETPATH
-        std::string p = f->path.empty() ? "/dev/tty" : f->path;
+        std::string p = f->current_path().empty() ? "/dev/tty" : f->current_path();
         s.mem.write(arg, p.c_str(), p.size() + 1);
         return 0;
     }
@@ -448,6 +498,9 @@ int64_t sys_ioctl(Sys& s) {
         s.mem.store(arg, ws);
         return 0;
     }
+    case 0x4004667A:                                // FIODTYPE: not a disk, tape or terminal (dd asks of devices)
+        s.mem.w32(arg, 0);
+        return 0;
     case 0x4004667F:                                // FIONREAD
         s.mem.w32(arg, 0);
         return 0;
@@ -489,11 +542,16 @@ host::FileStat fstat_fd(Sys& s, int n) {
         [[fallthrough]];
     default:
         // directories and root image files: the entry the path names
+        if (f->vfile) {
+            check(s.k.vfs().fstat(*f->vfile, &st));
+            return st;
+        }
         if (f->kind == FileDescription::Kind::Dir || f->windowed()) {
             check(s.k.vfs().stat(f->path, &st));
             return st;
         }
         check(host::fs::fstat(f->host_fd, &st));
+        st.dev = uint64_t(Vfs::kRootDev);
         // files opened by path get their guest identity (pipes and stdio keep the host's)
         if (!f->path.empty() && f->path[0] == '/' && f->path.rfind("/dev/", 0) != 0) s.k.vfs().adjust(f->path, &st);
         return st;
@@ -515,8 +573,17 @@ int64_t sys_fstat64(Sys& s) {
     return 0;
 }
 
+int64_t with_no_acl(Sys& s, int64_t (*stat)(Sys&)) {
+    int64_t r = stat(s);
+    if (s.a[3]) s.mem.w64(s.a[3], 0);
+    return r;
+}
+
 int64_t sys_access(Sys& s) {
-    stat_path(s, s.a[0], true);
+    std::string g = s.resolve(s.path(s.a[0]));
+    host::FileStat st;
+    check(s.k.vfs().stat(g, &st));
+    if (s.iarg(1) & 2) check(s.k.vfs().check_write(g));         // W_OK: a volume may refuse
     return 0;
 }
 
@@ -539,7 +606,10 @@ int64_t sys_access_extended(Sys& s) {
         int err = 0;
         try {
             host::FileStat st;
-            check(s.k.vfs().stat(s.resolve(name), &st));
+            std::string g = s.resolve(name);
+            check(s.k.vfs().stat(g, &st));
+            // W_OK and the _WRITE_OK family (write, delete, append, attributes)
+            if (s.mem.r32(base + 16 * i + 4) & 0x57402) check(s.k.vfs().check_write(g));
         } catch (const Errno& e) {
             err = e.e;
         }
@@ -549,13 +619,26 @@ int64_t sys_access_extended(Sys& s) {
 }
 
 int64_t sys_statfs64(Sys& s) {
-    s.mem.store(s.a[1], make_statfs64());
+    std::string g = s.resolve(s.path(s.a[0]));
+    s.existing(g);
+    s.mem.store(s.a[1], make_statfs64(s.k.vfs().fs_info(g)));
     return 0;
 }
 
+int64_t sys_fstatfs64(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    const std::string& p = f->current_path();
+    s.mem.store(s.a[1], make_statfs64(s.k.vfs().fs_info(!p.empty() && p[0] == '/' ? p : "/")));
+    return 0;
+}
+
+// getfsstat(buf, bufsize, flags): every file system, as many as fit.
 int64_t sys_getfsstat64(Sys& s) {
-    if (s.a[0] && s.iarg(1) >= int(sizeof(statfs64))) s.mem.store(s.a[0], make_statfs64());
-    return 1;
+    auto all = s.k.vfs().file_systems();
+    if (!s.a[0]) return int64_t(all.size());
+    size_t n = std::min<size_t>(all.size(), size_t(std::max(s.iarg(1), 0)) / sizeof(statfs64));
+    for (size_t i = 0; i < n; i++) s.mem.store(s.a[0] + i * sizeof(statfs64), make_statfs64(all[i]));
+    return int64_t(n);
 }
 
 // ---- paths ----------------------------------------------------------------------------
@@ -587,11 +670,7 @@ int64_t sys_fchdir(Sys& s) {
 
 int64_t sys_mkdir(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]), false);
-    if (s.k.vfs().exists(g)) throw Errno{kEEXIST};
-    if (!s.k.vfs().exists(dirname(g))) throw Errno{kENOENT};
-    check(host::fs::mkdir(s.k.vfs().for_create(g), 0755));
-    s.k.vfs().created(g, s.task.uid, s.task.gid);
-    s.k.vfs().meta().set_mode(g, s.uarg(1) & ~s.p.umask & 07777);
+    check(s.k.vfs().mkdir(g, s.uarg(1) & ~s.p.umask & 07777, s.task.uid, s.task.gid));
     return 0;
 }
 
@@ -630,6 +709,7 @@ int64_t sys_symlink(Sys& s) {
     std::string target = s.path(s.a[0]);
     std::string g = s.resolve(s.path(s.a[1]), false);
     if (s.k.vfs().exists(g)) throw Errno{kEEXIST};
+    if (s.k.vfs().on_volume(g)) throw Errno{kENOTSUP};      // volumes hold files and folders only
     check(host::fs::symlink(target, s.k.vfs().for_create(g)));
     s.k.vfs().created(g, s.task.uid, s.task.gid);
     return 0;
@@ -639,6 +719,8 @@ int64_t sys_link(Sys& s) {
     std::string from = s.resolve(s.path(s.a[0]));
     std::string to = s.resolve(s.path(s.a[1]), false);
     s.existing(from);
+    if (s.k.vfs().on_volume(from) || s.k.vfs().on_volume(to))
+        throw Errno{s.k.vfs().fs_info(from).dev == s.k.vfs().fs_info(to).dev ? kENOTSUP : kEXDEV};
     check(host::fs::link(s.k.vfs().for_write(from), s.k.vfs().for_create(to)));
     return 0;
 }
@@ -646,13 +728,29 @@ int64_t sys_link(Sys& s) {
 int64_t sys_chmod(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
-    s.k.vfs().meta().set_mode(g, s.uarg(1) & 07777);
+    if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_mode(g, s.uarg(1) & 07777);
     return 0;
 }
 
 int64_t sys_fchmod(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
-    if (!f->path.empty() && f->path[0] == '/') s.k.vfs().meta().set_mode(f->path, s.uarg(1) & 07777);
+    if (!f->path.empty() && f->path[0] == '/' && !f->vfile) s.k.vfs().meta().set_mode(f->path, s.uarg(1) & 07777);
+    return 0;
+}
+
+// (f)chmod_extended(target, uid, gid, mode, xsecurity): copyfile sets a
+// copy's mode this way. ACLs are not kept; mode -1 leaves it.
+int64_t sys_chmod_extended(Sys& s) {
+    std::string g = s.resolve(s.path(s.a[0]));
+    s.existing(g);
+    if (int32_t(s.a[3]) != -1 && !s.k.vfs().on_volume(g)) s.k.vfs().meta().set_mode(g, s.uarg(3) & 07777);
+    return 0;
+}
+
+int64_t sys_fchmod_extended(Sys& s) {
+    FileRef f = s.p.fd(s.iarg(0));
+    if (int32_t(s.a[3]) != -1 && !f->path.empty() && f->path[0] == '/' && !f->vfile)
+        s.k.vfs().meta().set_mode(f->path, s.uarg(3) & 07777);
     return 0;
 }
 
@@ -664,36 +762,50 @@ std::optional<uint32_t> id_arg(uint64_t v) {
 int64_t sys_chown(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
-    s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
+    if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
     return 0;
 }
 
 int64_t sys_lchown(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]), false);
     s.existing(g);
-    s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
+    if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
     return 0;
 }
 
 int64_t sys_fchown(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
-    if (!f->path.empty() && f->path[0] == '/') s.k.vfs().meta().set_owner(f->path, id_arg(s.a[1]), id_arg(s.a[2]));
+    if (!f->path.empty() && f->path[0] == '/' && !f->vfile) s.k.vfs().meta().set_owner(f->path, id_arg(s.a[1]), id_arg(s.a[2]));
     return 0;
 }
 
 int64_t sys_utimes(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
+    int r;
     if (!s.a[1]) {
         auto now = host::realtime();
         int64_t ns = now.sec * 1000000000 + now.nsec;
-        host::fs::utimes(s.k.vfs().for_write(g), ns, ns);
+        r = s.k.vfs().set_times(g, ns, ns);
     } else {
         timeval64 tv[2];
         s.mem.read(s.a[1], tv, sizeof tv);
-        host::fs::utimes(s.k.vfs().for_write(g), tv[0].tv_sec * 1000000000 + tv[0].tv_usec * 1000,
-                         tv[1].tv_sec * 1000000000 + tv[1].tv_usec * 1000);
+        r = s.k.vfs().set_times(g, tv[0].tv_sec * 1000000000 + tv[0].tv_usec * 1000,
+                                tv[1].tv_sec * 1000000000 + tv[1].tv_usec * 1000);
     }
+    // the system's own times may not be settable (a directory only in the root): ignored
+    if (s.k.vfs().on_volume(g)) check(r);
+    return 0;
+}
+
+// exchangedata(path1, path2, options): swaps the two files' data in one
+// step; each keeps its id (how Carbon saves in place).
+int64_t sys_exchangedata(Sys& s) {
+    bool follow = !(s.uarg(2) & 1);                 // FSOPT_NOFOLLOW
+    std::string a = s.resolve(s.path(s.a[0]), follow), b = s.resolve(s.path(s.a[1]), follow);
+    s.existing(a);
+    s.existing(b);
+    check(s.k.vfs().exchange(a, b));
     return 0;
 }
 
@@ -763,7 +875,7 @@ bool fd_ready(Process& p, int n, bool write) {
     auto it = p.fds.find(n);
     if (it == p.fds.end()) return false;
     const FileRef& f = it->second.file;
-    if (f->kind == FileDescription::Kind::Dir || f->windowed()) return true;
+    if (f->kind == FileDescription::Kind::Dir || f->windowed() || f->vfile) return true;
     if (f->host_fd < 0) return write && f->kind == FileDescription::Kind::Socket;
     return host_ready(f->host_fd, write);
 }
@@ -902,12 +1014,18 @@ void add_file_calls(Registry& r) {
     r["pipe"] = sys_pipe;
     r["fcntl"] = sys_fcntl;
     r["ioctl"] = sys_ioctl;
-    r["stat64"] = r["stat"] = r["stat64_extended"] = r["stat_extended"] = sys_stat64;
-    r["lstat64"] = r["lstat"] = r["lstat64_extended"] = r["lstat_extended"] = sys_lstat64;
-    r["fstat64"] = r["fstat"] = r["fstat64_extended"] = r["fstat_extended"] = sys_fstat64;
+    r["stat64"] = r["stat"] = sys_stat64;
+    r["lstat64"] = r["lstat"] = sys_lstat64;
+    r["fstat64"] = r["fstat"] = sys_fstat64;
+    // (l|f)stat64_extended(target, buf, xsecurity, xsecurity_size*): no ACLs, so
+    // the size is 0 (left unwritten, copyfile parsed garbage as one)
+    r["stat64_extended"] = r["stat_extended"] = [](Sys& s) { return with_no_acl(s, sys_stat64); };
+    r["lstat64_extended"] = r["lstat_extended"] = [](Sys& s) { return with_no_acl(s, sys_lstat64); };
+    r["fstat64_extended"] = r["fstat_extended"] = [](Sys& s) { return with_no_acl(s, sys_fstat64); };
     r["access"] = sys_access;
     r["access_extended"] = sys_access_extended;
-    r["statfs64"] = r["statfs"] = r["fstatfs64"] = r["fstatfs"] = sys_statfs64;
+    r["statfs64"] = r["statfs"] = sys_statfs64;
+    r["fstatfs64"] = r["fstatfs"] = sys_fstatfs64;
     r["getfsstat64"] = r["getfsstat"] = sys_getfsstat64;
     r["readlink"] = sys_readlink;
     r["chdir"] = r["__pthread_chdir"] = sys_chdir;
@@ -920,11 +1038,14 @@ void add_file_calls(Registry& r) {
     r["link"] = sys_link;
     r["chmod"] = sys_chmod;
     r["fchmod"] = sys_fchmod;
+    r["chmod_extended"] = sys_chmod_extended;
+    r["fchmod_extended"] = sys_fchmod_extended;
     r["chown"] = sys_chown;
     r["lchown"] = sys_lchown;
     r["fchown"] = sys_fchown;
     r["utimes"] = sys_utimes;
     r["pathconf"] = r["fpathconf"] = sys_pathconf;
+    r["exchangedata"] = sys_exchangedata;
     r["getdirentries64"] = sys_getdirentries64;
     r["select"] = sys_select;
     r["poll"] = sys_poll;

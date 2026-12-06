@@ -1,0 +1,209 @@
+# Volumes
+
+An embedder can show the guest its own files as a disk: one volume per file
+tree, at `/Volumes/<name>`, next to the 10.6 system and its overlay. The
+Finder, the Open and Save panels and every Unix call see it as a separate
+HFS+ disk. The embedder decides what may be written: it answers `EROFS` or
+`EACCES` for anything it refuses.
+
+![TextEdit's Open panel with a volume named Work under Devices](volumes/open-panel.png)
+
+The embedder supplies the files through a **volume**: `host::Volume` in
+[host.h](../src/host/host.h) for a native embedder, or a JavaScript object
+on the page for the browser host ([below](#the-browser-host)). Two come with
+Champagne:
+
+* **A host directory**, natively and under Node: `--volume NAME=DIR[:ro]`
+  (`:ro` locks it), or `host::directory_volume`.
+* **An in-memory tree** on a page: `MemoryVolume` in
+  [volume-host.mjs](../src/host/wasm/volume-host.mjs), for tests and as the
+  reference for what a volume must do.
+
+## What a volume does
+
+Paths are the volume's own: `/` is its root and `/Letters/Draft.rtf` a file
+in it. Each call returns 0 (or a count) or a negative Darwin errno.
+
+| Call | What it does |
+| --- | --- |
+| `info` | The disk's name; read-only (shown as locked); total and free bytes, if known |
+| `stat` | File id, mode (`S_IFREG` or `S_IFDIR` and permissions), BSD flags, size, and access, modification, change and creation times in nanoseconds |
+| `list` | A directory's entries, each with its `stat` |
+| `open` | The guest opens an existing file, for reading or writing: the volume may refuse with `EROFS` or `EACCES`. Nothing is held open |
+| `read`, `write` | A range of a file |
+| `truncate`, `set_times` | |
+| `create`, `mkdir` | A new empty file (`EEXIST` if the name is taken), a new directory |
+| `remove`, `rmdir` | A file, an empty directory |
+| `rename` | In one step. Over an existing file, the file at the destination **keeps the replaced file's id** |
+| `exchange` | Swaps the contents (data and extended attributes) of two files in one step; each keeps its id |
+| `getxattr`, `setxattr`, `listxattr`, `removexattr` | Extended attributes, including `com.apple.FinderInfo` and `com.apple.ResourceFork`; `ENOATTR` when absent |
+| `path_of` | The path of the file with a given id, wherever it is now |
+
+**File ids** must be stable. A file keeps its id across renames and edits,
+whether the guest makes them or someone else does, and across sessions. No
+other file gets the id while this one exists. Carbon's FSRefs, aliases and
+`/.vol/<fsid>/<id>` paths name files by id, so they survive a file being
+moved outside the guest only if its id does.
+
+The rules for `rename` and `exchange` make **saving keep a document's
+identity**. Under Champagne, 10.6's TextEdit saves an open document by
+writing a copy to `.TemporaryItems/folders.501/TemporaryItems` at the top
+of the same disk, then renaming the copy over the original; it doesn't use
+`exchangedata`, though the volume advertises it. A plain rename would give
+the saved file the copy's id. Here it keeps the original's, so a reference
+to the document still finds it after a save. `exchangedata`
+(`FSExchangeObjects`) is one `exchange` call.
+
+So the guest writes into the embedder's tree: documents, and also
+`.TemporaryItems` (left behind, as macOS leaves it on other disks).
+
+Calls come from the kernel's thread, one at a time.
+
+## What the kernel adds
+
+* **Names compare ignoring case and keep their spelling**, as on HFS+, even
+  when the volume's own storage is case-sensitive. A lookup that exists as
+  given costs one `stat`. A name in another case costs a `list` of each
+  directory down to it. The same rules hold on the 10.6 system and the
+  overlay.
+* **Ids fit the guest's 32 bits.** The volume's root is id 2, as on HFS+.
+  Ids from 16 up to `0xFFFF0000` are used as they are. Others are given one
+  from the top of the range for the session, so they are stable only within
+  it. Volumes should keep to that range: inode numbers usually do.
+* **Each volume is its own file system**, with its own `st_dev` and fsid
+  (`0x0E000003` for the first, then up). It shows in `statfs`, `getfsstat`,
+  `df` and `getattrlist`'s volume attributes, with its name, mount point,
+  size and `MNT_RDONLY` when locked. `rename`, `link` and `exchangedata`
+  between file systems answer `EXDEV`. A volume holds files and folders, not
+  symbolic or hard links. Files on it belong to the login user, as on an
+  external disk set to ignore ownership; `chmod` and `chown` are accepted
+  and not kept.
+* **Fewer calls.** A volume's answers are reused for up to a second. A
+  lookup, a `stat` and a `getattrlist` of the same file cost one call. A
+  directory listing serves the `stat` of every entry, for `getdirentries`
+  and `getdirentriesattr`. Any change the guest makes on the volume drops
+  them. Changes made by others show within a second.
+* **Open files follow renames.** A descriptor names a file by its path, and
+  the kernel updates that path when the guest renames the file or a
+  directory above it. A file renamed by someone else while open reads as
+  missing until reopened.
+
+## The host-directory volume
+
+`host::directory_volume(name, dir, read_only, state)` works over the host
+layer's file calls, so it runs the same on macOS, Linux, Windows and Node.
+
+* **File ids** are the host's inode numbers. Under Node they come from
+  Node's own `stat`, not Emscripten's node numbers.
+  * A rename over a file, or an exchange, swaps the two inodes' ids. The
+    swaps form a permutation, so no two files ever share an id, even when
+    the host reuses a freed inode.
+  * The swaps are kept in `state`; the launcher uses
+    `<overlay>/.champagne-meta.volume-<name>`. Without that file, ids fall
+    back to plain inode numbers.
+  * `ls -i` on the host therefore shows the guest's id for a file only until
+    the guest first saves it.
+* **Exchange** is `renamex_np(RENAME_SWAP)` on macOS. Elsewhere it is three
+  renames.
+* **Extended attributes** are the host's. On a host without them, such as
+  Node's file systems or a Linux file system without user attributes, they
+  go in AppleDouble files (`._name`) beside each file. The layout is
+  macOS's: header, Finder info entry with an `ATTR` block, then the resource
+  fork. It was compared byte for byte with one `ditto --sequesterRsrc`
+  wrote. The volume doesn't list those files.
+* **Symbolic links** in the directory are neither followed nor listed.
+  Every directory on a path is checked to be a real one (each check is
+  trusted for a second), and files are opened with `O_NOFOLLOW`, so the
+  guest reaches nothing outside the tree.
+* **Descriptors.** The volume keeps up to eight host descriptors open
+  between reads and writes. One is dropped when the guest renames or
+  removes its file, or when a `stat` finds the file replaced by another
+  inode.
+* **Modes.** New files are created owner-writable whatever mode the guest
+  asks (a guest may create a file with mode 0 and write it).
+* **`path_of`** checks the last path it saw the inode at, then searches the
+  tree breadth first, up to 200,000 entries.
+
+## The browser host
+
+A page shows its files to the guest by implementing one async object per
+volume and handing the worker a channel to them:
+
+```js
+import { createVolumeChannel, MemoryVolume } from './volume-host.mjs';
+
+const { config, transfer } = createVolumeChannel({ Work: myVolume });
+worker.postMessage({ ...launcherConfig, volumes: config }, transfer);
+```
+
+`myVolume` has async methods named as in the table above (`setTimes`,
+`pathOf` in JavaScript case). It returns plain values: a stat is
+`{ id, dir, size, mtimeNs, ... }` (numbers or BigInts, or `*Ms` in
+milliseconds), and file data is a `Uint8Array`. To refuse a call, throw
+`new VolumeError(errno.EROFS)` (Darwin numbers, exported). The page may take
+as long as it needs, such as for OPFS, IndexedDB or the network, but it must
+answer. [volume-host.mjs](../src/host/wasm/volume-host.mjs) documents every
+method, and `MemoryVolume` implements them all.
+
+### The wire format
+
+The guest's calls are synchronous; the page's are not. The launcher runs
+in a worker that it blocks from start to exit ([browser.md](browser.md)), so
+the worker can't receive a message while it waits. Every call therefore
+crosses as one request message and one reply in shared memory.
+
+* **Channel.** A `MessagePort` and a `SharedArrayBuffer` of 16 bytes plus
+  the largest reply (1 MiB by default). The worker's configuration carries
+  them as `volumes: { names, port, buffer }`.
+* **Request.** The worker sets word 0 of the buffer (an `Int32Array`) to 0.
+  Then it posts `{ type: 'volume', volume, request, data }` on the port, and
+  sleeps with `Atomics.wait` until word 0 changes.
+  * `request` is a plain object: `{ op, path, ... }`.
+  * `data` is a `Uint8Array` (transferred) for `write` and `setxattr`, else
+    `null`.
+* **Reply.** The page writes the result to word 1 (≥ 0, or a negative
+  errno) and the reply's length to word 2. It puts the reply's bytes at
+  offset 16, then stores 1 in word 0 and calls `Atomics.notify`.
+  * If the page hasn't answered after two minutes, the call fails with
+    `ETIMEDOUT`.
+
+Numbers that may exceed 2^53 (offsets, sizes, times, ids) travel in
+requests as decimal strings, and in replies as 64-bit little-endian words. A
+stat record is 56 bytes:
+
+| Offset | Field |
+| --- | --- |
+| 0 | id, u64 |
+| 8 | mode, u32 |
+| 12 | flags, u32 |
+| 16 | size, i64 |
+| 24, 32, 40, 48 | access, modification, change and creation times, i64 nanoseconds since 1970 |
+
+| `op` | Request fields | Result | Reply |
+| --- | --- | --- | --- |
+| `info` | | 0 | JSON `{ name, readOnly, totalBytes, freeBytes }` |
+| `stat` | `path` | 0 | a stat record |
+| `list` | `path`, `start` | entries in this reply | u32 1 if more follow, then per entry: u16 name length, the UTF-8 name, a stat record. Repeated with `start` advanced until no more follow |
+| `open` | `path`, `write` | 0 | |
+| `read` | `path`, `offset`, `length` (≤ the reply size) | bytes read | the bytes |
+| `write` | `path`, `offset`; data | bytes written | |
+| `truncate` | `path`, `size` | 0 | |
+| `setTimes` | `path`, `atime`, `mtime` | 0 | |
+| `create`, `mkdir` | `path`, `mode` | 0 | |
+| `remove`, `rmdir` | `path` | 0 | |
+| `rename`, `exchange` | `path`, `to` | 0 | |
+| `getxattr` | `path`, `name`, `offset` | the value's whole length | the value from `offset`, as much as fits (asked again until all is read) |
+| `setxattr` | `path`, `name`; data | 0 | |
+| `listxattr` | `path` | 0 | names, each followed by a NUL |
+| `removexattr` | `path`, `name` | 0 | |
+| `pathOf` | `id` | 0 | the path, UTF-8 |
+
+The worker's half is `Module.champagneVolumes` in
+[browser.js](../src/host/wasm/browser.js) and `JsVolume` in
+[volume.cpp](../src/host/wasm/volume.cpp). The page's half is
+`serveVolumes` in volume-host.mjs.
+
+`tools/browser/drive.mjs --volumes FILE` runs the guest with in-memory
+volumes made from `FILE`. The file holds
+`{ NAME: { files: { "/path": "text" }, readOnly } }`. The final trees, with
+their ids, are written to `OUT/volumes.json`.

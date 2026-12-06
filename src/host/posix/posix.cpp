@@ -104,8 +104,9 @@ int darwin_errno(int e) {
 int fail() { return -darwin_errno(errno); }
 
 #ifdef __EMSCRIPTEN__
-// NODEFS normally returns millisecond Dates and the POSIX stat ABI has no
-// creation timestamp. Read a single Node snapshot for a NODEFS object.
+// NODEFS normally returns millisecond Dates, Emscripten's own node ids for
+// inode numbers, and the POSIX stat ABI has no creation timestamp. Read a
+// single Node snapshot for a NODEFS object.
 EM_JS(int, read_node_stat, (const char* path, int fd, int follow, int64_t* values), {
     try {
         if (typeof NODEFS === 'undefined' || typeof require !== 'function' ||
@@ -132,7 +133,9 @@ EM_JS(int, read_node_stat, (const char* path, int fd, int follow, int64_t* value
             if (!blockSize) blockSize = BigInt(4096);
             if (!blocks) blocks = (stat.size + blockSize - BigInt(1)) / blockSize;
         }
-        const fields = [stat.dev, BigInt(node.id), mode, stat.nlink, stat.uid, stat.gid,
+        // The host's inode number, not Emscripten's node id: stable across
+        // sessions (volume file ids are inode numbers).
+        const fields = [stat.dev, stat.ino, mode, stat.nlink, stat.uid, stat.gid,
                         stat.rdev, stat.size, blocks, blockSize, stat.atimeNs,
                         stat.mtimeNs, stat.ctimeNs, stat.birthtimeNs];
         HEAP64.set(fields, values >>> 3);

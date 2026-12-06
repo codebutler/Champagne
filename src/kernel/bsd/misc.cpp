@@ -32,10 +32,10 @@ void add_misc_calls(Registry& r) {
     r["gettimeofday"] = sys_gettimeofday;
     add_xattr_calls(r);
     for (const char* n : {"sync", "chflags", "fchflags", "adjtime", "revoke", "setattrlist", "futimes",
-                          "umount", "chmod_extended", "fchmod_extended", "flock", "fsctl"})
+                          "umount", "flock", "fsctl"})
         r[n] = zero;
     for (const char* n : {"proc_info", "__mac_syscall", "__mac_get_proc", "identitysvc", "sem_open", "aio_read",
-                          "searchfs", "exchangedata"})
+                          "searchfs"})
         r[n] = nosys;
 }
 

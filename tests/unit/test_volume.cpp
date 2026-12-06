@@ -1,0 +1,510 @@
+// Volumes (/Volumes/<name>): the VFS over a fake provider (an in-memory,
+// case-sensitive tree, as a page's would be), and the host-directory
+// provider over a scratch directory.
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "core/abi/bsd.h"
+#include "core/abi/errno.h"
+#include "host/host.h"
+#include "kernel/bsd/vfs/vfs.h"
+#include "test.h"
+
+using namespace champagne;
+using namespace champagne::abi;
+using champagne::kernel::bsd::Vfs;
+using champagne::kernel::bsd::VolumeFile;
+
+namespace {
+
+std::string scratch_dir() {
+    static int n = 0;
+    std::string d = host::temp_dir() + "/champagne-vol-" + std::to_string(host::monotonic_ns()) + "-" + std::to_string(n++);
+    CHECK_EQ(host::fs::mkdirs(d), 0);
+    return d;
+}
+
+std::string text(const std::vector<uint8_t>& v) { return std::string(v.begin(), v.end()); }
+
+// An in-memory volume. Names are case-sensitive; ids never change.
+class FakeVolume final : public host::Volume {
+public:
+    struct Node {
+        uint64_t id;
+        bool dir;
+        std::string data;
+        std::map<std::string, std::vector<uint8_t>> xattrs;
+        int64_t mtime = 1'700'000'000'123'456'789;
+    };
+    explicit FakeVolume(std::string name, bool ro = false, uint64_t first_id = 100) : name_(std::move(name)), ro_(ro), next_(first_id) {
+        nodes_["/"] = {next_++, true, {}, {}};
+    }
+    std::map<std::string, Node> nodes_;
+    int calls = 0;
+
+    // Changes made by someone other than the guest.
+    void outside_put(const std::string& p, const std::string& data) { nodes_[p] = {next_++, false, data, {}}; }
+    void outside_mkdir(const std::string& p) { nodes_[p] = {next_++, true, {}, {}}; }
+    void outside_rename(const std::string& from, const std::string& to) { move(from, to); }
+
+    host::VolumeInfo info() override { return {name_, ro_, 1 << 30, 1 << 29}; }
+    int stat(const std::string& p, host::VolumeStat* st) override {
+        calls++;
+        auto it = nodes_.find(p);
+        if (it == nodes_.end()) return -kENOENT;
+        st->id = it->second.id;
+        st->mode = it->second.dir ? kS_IFDIR | 0755 : kS_IFREG | 0644;
+        st->size = int64_t(it->second.data.size());
+        st->mtime_ns = st->ctime_ns = st->atime_ns = st->birthtime_ns = it->second.mtime;
+        return 0;
+    }
+    int list(const std::string& dir, std::vector<host::VolumeEntry>* out) override {
+        calls++;
+        if (!nodes_.count(dir) || !nodes_[dir].dir) return -kENOTDIR;
+        std::string pre = dir == "/" ? "/" : dir + "/";
+        for (auto& [p, n] : nodes_) {
+            if (p == dir || p.compare(0, pre.size(), pre) != 0 || p.find('/', pre.size()) != std::string::npos) continue;
+            host::VolumeEntry e{p.substr(pre.size()), {}};
+            stat(p, &e.st);
+            out->push_back(e);
+        }
+        return 0;
+    }
+    int open(const std::string& p, bool write) override {
+        if (!nodes_.count(p)) return -kENOENT;
+        return write && ro_ ? -kEROFS : 0;
+    }
+    int64_t read(const std::string& p, int64_t off, void* buf, size_t n) override {
+        calls++;
+        auto it = nodes_.find(p);
+        if (it == nodes_.end()) return -kENOENT;
+        const std::string& d = it->second.data;
+        if (off >= int64_t(d.size())) return 0;
+        size_t k = std::min(n, d.size() - size_t(off));
+        std::memcpy(buf, d.data() + off, k);
+        return int64_t(k);
+    }
+    int64_t write(const std::string& p, int64_t off, const void* buf, size_t n) override {
+        if (ro_) return -kEROFS;
+        auto it = nodes_.find(p);
+        if (it == nodes_.end()) return -kENOENT;
+        std::string& d = it->second.data;
+        if (d.size() < size_t(off) + n) d.resize(size_t(off) + n);
+        std::memcpy(d.data() + off, buf, n);
+        return int64_t(n);
+    }
+    int truncate(const std::string& p, int64_t size) override {
+        if (ro_) return -kEROFS;
+        if (!nodes_.count(p)) return -kENOENT;
+        nodes_[p].data.resize(size_t(size));
+        return 0;
+    }
+    int set_times(const std::string& p, int64_t, int64_t mtime) override {
+        if (ro_) return -kEROFS;
+        if (!nodes_.count(p)) return -kENOENT;
+        nodes_[p].mtime = mtime;
+        return 0;
+    }
+    int create(const std::string& p, uint32_t) override {
+        if (ro_) return -kEROFS;
+        if (nodes_.count(p)) return -kEEXIST;
+        nodes_[p] = {next_++, false, {}, {}};
+        return 0;
+    }
+    int mkdir(const std::string& p, uint32_t) override {
+        if (ro_) return -kEROFS;
+        if (nodes_.count(p)) return -kEEXIST;
+        nodes_[p] = {next_++, true, {}, {}};
+        return 0;
+    }
+    int remove(const std::string& p) override {
+        if (ro_) return -kEROFS;
+        return nodes_.erase(p) ? 0 : -kENOENT;
+    }
+    int rmdir(const std::string& p) override { return remove(p); }
+    int rename(const std::string& from, const std::string& to) override {
+        if (ro_) return -kEROFS;
+        if (!nodes_.count(from)) return -kENOENT;
+        auto old = nodes_.find(to);
+        uint64_t keep = old != nodes_.end() && !old->second.dir ? old->second.id : 0;
+        move(from, to);
+        if (keep) nodes_[to].id = keep;         // a safe save: the destination's identity stays
+        return 0;
+    }
+    int exchange(const std::string& a, const std::string& b) override {
+        if (ro_) return -kEROFS;
+        if (!nodes_.count(a) || !nodes_.count(b)) return -kENOENT;
+        std::swap(nodes_[a].data, nodes_[b].data);
+        std::swap(nodes_[a].xattrs, nodes_[b].xattrs);
+        return 0;
+    }
+    int getxattr(const std::string& p, const std::string& name, std::vector<uint8_t>* v) override {
+        auto it = nodes_.find(p);
+        if (it == nodes_.end()) return -kENOENT;
+        auto x = it->second.xattrs.find(name);
+        if (x == it->second.xattrs.end()) return -kENOATTR;
+        *v = x->second;
+        return 0;
+    }
+    int setxattr(const std::string& p, const std::string& name, std::span<const uint8_t> v) override {
+        if (ro_) return -kEROFS;
+        if (!nodes_.count(p)) return -kENOENT;
+        nodes_[p].xattrs[name].assign(v.begin(), v.end());
+        return 0;
+    }
+    int listxattr(const std::string& p, std::vector<std::string>* names) override {
+        if (!nodes_.count(p)) return -kENOENT;
+        for (auto& [k, v] : nodes_[p].xattrs) names->push_back(k);
+        return 0;
+    }
+    int removexattr(const std::string& p, const std::string& name) override {
+        if (ro_) return -kEROFS;
+        if (!nodes_.count(p)) return -kENOENT;
+        return nodes_[p].xattrs.erase(name) ? 0 : -kENOATTR;
+    }
+    int path_of(uint64_t id, std::string* path) override {
+        for (auto& [p, n] : nodes_)
+            if (n.id == id) {
+                *path = p;
+                return 0;
+            }
+        return -kENOENT;
+    }
+
+private:
+    void move(const std::string& from, const std::string& to) {
+        std::map<std::string, Node> moved;
+        for (auto it = nodes_.begin(); it != nodes_.end();) {
+            const std::string& p = it->first;
+            if (p == from || (p.size() > from.size() && p.compare(0, from.size(), from) == 0 && p[from.size()] == '/')) {
+                moved[to + p.substr(from.size())] = it->second;
+                it = nodes_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto& [p, n] : moved) nodes_[p] = n;
+    }
+
+    std::string name_;
+    bool ro_;
+    uint64_t next_;
+};
+
+struct World {
+    std::string root, overlay;
+    std::shared_ptr<FakeVolume> fake;
+    std::unique_ptr<Vfs> vfs;
+    explicit World(bool ro = false, uint64_t first_id = 100) {
+        std::string d = scratch_dir();
+        root = d + "/root";
+        overlay = d + "/overlay";
+        host::fs::mkdirs(root + "/Volumes");
+        host::fs::mkdirs(root + "/Users/alpine");
+        fake = std::make_shared<FakeVolume>("Fake", ro, first_id);
+        vfs = std::make_unique<Vfs>(root, overlay);
+        CHECK(vfs->mount(fake));
+    }
+    std::string resolved(const std::string& p) {
+        std::string g;
+        int r = vfs->resolve(p, "/", false, &g);
+        return r < 0 ? std::format("error {}", r) : g;
+    }
+    uint64_t id(const std::string& g) {
+        host::FileStat st;
+        CHECK_EQ(vfs->stat(g, &st), 0);
+        return st.ino;
+    }
+    std::string contents(const std::string& g) {
+        std::vector<uint8_t> v;
+        CHECK_EQ(vfs->read_file(g, &v), 0);
+        return text(v);
+    }
+    // What open(2) with O_CREAT | O_TRUNC and a write do.
+    void save(const std::string& g, const std::string& data) {
+        std::shared_ptr<VolumeFile> f;
+        CHECK_EQ(vfs->open_volume_file(g, kO_RDWR | kO_CREAT | kO_TRUNC, 0644, &f), 0);
+        CHECK_EQ(vfs->pwrite(*f, data.data(), data.size(), 0), int64_t(data.size()));
+    }
+};
+
+}  // namespace
+
+TEST(volume_is_a_disk_under_volumes) {
+    World w;
+    std::vector<std::string> names;
+    CHECK_EQ(w.vfs->list("/Volumes", &names), 0);
+    CHECK(std::find(names.begin(), names.end(), "Fake") != names.end());
+    CHECK(w.vfs->is_dir("/Volumes/Fake"));
+    CHECK_EQ(w.id("/Volumes/Fake"), uint64_t(2));               // HFS+'s root folder id
+    auto fs = w.vfs->fs_info("/Volumes/Fake/x");
+    CHECK_EQ(fs.mount_point, std::string("/Volumes/Fake"));
+    CHECK_EQ(fs.name, std::string("Fake"));
+    CHECK(!fs.boot);
+    CHECK(fs.dev != Vfs::kRootDev);
+    host::FileStat st;
+    CHECK_EQ(w.vfs->stat("/Volumes/Fake", &st), 0);
+    CHECK_EQ(int32_t(st.dev), fs.dev);
+    CHECK_EQ(w.vfs->file_systems().size(), size_t(2));
+    // a second volume of the same name (in any case) is refused
+    CHECK(!w.vfs->mount(std::make_shared<FakeVolume>("FAKE")));
+    // the mount point can't be removed or replaced
+    CHECK_EQ(w.vfs->remove("/Volumes/Fake", true), -kEBUSY);
+    CHECK_EQ(w.vfs->rename("/Volumes/Fake", "/Volumes/Other"), -kEBUSY);
+}
+
+TEST(volume_names_ignore_case) {
+    World w;
+    w.fake->outside_mkdir("/Docs");
+    w.fake->outside_put("/Docs/ReadMe.TXT", "hello");
+    CHECK_EQ(w.resolved("/volumes/FAKE/docs/README.txt"), std::string("/Volumes/Fake/Docs/ReadMe.TXT"));
+    CHECK_EQ(w.contents(w.resolved("/Volumes/Fake/DOCS/readme.txt")), std::string("hello"));
+    // a missing name keeps the guest's spelling below the stored ones
+    CHECK_EQ(w.resolved("/Volumes/Fake/docs/New.txt"), std::string("/Volumes/Fake/Docs/New.txt"));
+    // creating under another spelling opens the existing file
+    w.save(w.resolved("/Volumes/Fake/docs/readme.TXT"), "bye");
+    CHECK_EQ(w.fake->nodes_.count("/Docs/readme.TXT"), size_t(0));
+    CHECK_EQ(w.fake->nodes_["/Docs/ReadMe.TXT"].data, std::string("bye"));
+    // an existing path costs one call to the volume
+    w.fake->calls = 0;
+    w.resolved("/Volumes/Fake/Docs/ReadMe.TXT");
+    CHECK(w.fake->calls <= 1);
+}
+
+TEST(volume_safe_save_keeps_identity) {
+    World w;
+    w.save("/Volumes/Fake/Letter.rtf", "draft 1");
+    uint64_t id = w.id("/Volumes/Fake/Letter.rtf");
+    // Cocoa's save: a copy in a temporary folder on the same disk, renamed over the original
+    CHECK_EQ(w.vfs->mkdir("/Volumes/Fake/.TemporaryItems", 0755, 501, 20), 0);
+    w.save("/Volumes/Fake/.TemporaryItems/Letter.rtf", "draft 2");
+    CHECK(w.id("/Volumes/Fake/.TemporaryItems/Letter.rtf") != id);
+    CHECK_EQ(w.vfs->rename("/Volumes/Fake/.TemporaryItems/Letter.rtf", "/Volumes/Fake/Letter.rtf"), 0);
+    CHECK_EQ(w.id("/Volumes/Fake/Letter.rtf"), id);
+    CHECK_EQ(w.contents("/Volumes/Fake/Letter.rtf"), std::string("draft 2"));
+    CHECK(!w.vfs->exists("/Volumes/Fake/.TemporaryItems/Letter.rtf"));
+    // and again
+    w.save("/Volumes/Fake/.TemporaryItems/Letter.rtf", "draft 3");
+    CHECK_EQ(w.vfs->rename("/Volumes/Fake/.TemporaryItems/Letter.rtf", "/Volumes/Fake/Letter.rtf"), 0);
+    CHECK_EQ(w.id("/Volumes/Fake/Letter.rtf"), id);
+    // volfs finds it by id
+    std::string p;
+    CHECK_EQ(w.vfs->vol_path(w.vfs->fs_info("/Volumes/Fake").dev, id, &p), 0);
+    CHECK_EQ(p, std::string("/Volumes/Fake/Letter.rtf"));
+    // exchangedata: contents swap, ids stay
+    w.save("/Volumes/Fake/Other.rtf", "other");
+    uint64_t other = w.id("/Volumes/Fake/Other.rtf");
+    CHECK_EQ(w.vfs->exchange("/Volumes/Fake/Letter.rtf", "/Volumes/Fake/Other.rtf"), 0);
+    CHECK_EQ(w.contents("/Volumes/Fake/Letter.rtf"), std::string("other"));
+    CHECK_EQ(w.id("/Volumes/Fake/Letter.rtf"), id);
+    CHECK_EQ(w.id("/Volumes/Fake/Other.rtf"), other);
+    // not across file systems
+    CHECK_EQ(w.vfs->rename("/Volumes/Fake/Other.rtf", "/Users/alpine/Other.rtf"), -kEXDEV);
+    CHECK_EQ(w.vfs->exchange("/Volumes/Fake/Other.rtf", "/Users/alpine"), -kEXDEV);
+}
+
+TEST(volume_open_files_follow_renames) {
+    World w;
+    std::shared_ptr<VolumeFile> f;
+    CHECK_EQ(w.vfs->open_volume_file("/Volumes/Fake/a.txt", kO_RDWR | kO_CREAT, 0644, &f), 0);
+    CHECK_EQ(w.vfs->mkdir("/Volumes/Fake/dir", 0755, 501, 20), 0);
+    CHECK_EQ(w.vfs->rename("/Volumes/Fake/a.txt", "/Volumes/Fake/dir/b.txt"), 0);
+    CHECK_EQ(f->guest, std::string("/Volumes/Fake/dir/b.txt"));
+    CHECK_EQ(w.vfs->pwrite(*f, "x", 1, 0), int64_t(1));
+    CHECK_EQ(w.fake->nodes_["/dir/b.txt"].data, std::string("x"));
+    CHECK_EQ(w.vfs->rename("/Volumes/Fake/dir", "/Volumes/Fake/Folder"), 0);
+    CHECK_EQ(f->path, std::string("/Folder/b.txt"));
+}
+
+TEST(volume_read_only_answers_erofs) {
+    World w(true);
+    w.fake->outside_put("/notes.txt", "keep");
+    std::shared_ptr<VolumeFile> f;
+    CHECK_EQ(w.vfs->open_volume_file("/Volumes/Fake/notes.txt", kO_RDONLY, 0, &f), 0);
+    CHECK_EQ(w.vfs->open_volume_file("/Volumes/Fake/notes.txt", kO_WRONLY, 0, &f), -kEROFS);
+    CHECK_EQ(w.vfs->open_volume_file("/Volumes/Fake/notes.txt", kO_RDONLY | kO_TRUNC, 0, &f), -kEROFS);
+    CHECK_EQ(w.vfs->open_volume_file("/Volumes/Fake/new.txt", kO_WRONLY | kO_CREAT, 0644, &f), -kEROFS);
+    CHECK_EQ(w.vfs->mkdir("/Volumes/Fake/d", 0755, 501, 20), -kEROFS);
+    CHECK_EQ(w.vfs->remove("/Volumes/Fake/notes.txt", false), -kEROFS);
+    CHECK_EQ(w.vfs->setxattr("/Volumes/Fake/notes.txt", "com.apple.FinderInfo", std::vector<uint8_t>(32)), -kEROFS);
+    CHECK_EQ(w.vfs->truncate("/Volumes/Fake/notes.txt", 0), -kEROFS);
+    CHECK_EQ(w.contents("/Volumes/Fake/notes.txt"), std::string("keep"));
+    CHECK(w.vfs->fs_info("/Volumes/Fake").read_only);
+    // access(W_OK) asks the volume, so the guest knows before it tries
+    CHECK_EQ(w.vfs->check_write("/Volumes/Fake/notes.txt"), -kEROFS);
+    CHECK_EQ(w.vfs->check_write("/Volumes/Fake"), -kEROFS);
+}
+
+TEST(volume_extended_attributes) {
+    World w;
+    w.save("/Volumes/Fake/Font.dfont", "");
+    std::vector<uint8_t> finfo(32);
+    finfo[0] = 'F', finfo[1] = 'F', finfo[2] = 'I', finfo[3] = 'L';
+    std::vector<uint8_t> rsrc(70000, 7);
+    CHECK_EQ(w.vfs->setxattr("/Volumes/Fake/Font.dfont", "com.apple.FinderInfo", finfo), 0);
+    CHECK_EQ(w.vfs->setxattr("/Volumes/Fake/Font.dfont", "com.apple.ResourceFork", rsrc), 0);
+    std::vector<uint8_t> v;
+    CHECK_EQ(w.vfs->getxattr(w.resolved("/Volumes/Fake/font.DFONT"), "com.apple.FinderInfo", &v), 0);
+    CHECK(v == finfo);
+    CHECK_EQ(w.vfs->getxattr("/Volumes/Fake/Font.dfont", "com.apple.ResourceFork", &v), 0);
+    CHECK_EQ(v.size(), rsrc.size());
+    std::vector<std::string> names;
+    CHECK_EQ(w.vfs->listxattr("/Volumes/Fake/Font.dfont", &names), 0);
+    CHECK_EQ(names.size(), size_t(2));
+    CHECK_EQ(w.vfs->removexattr("/Volumes/Fake/Font.dfont", "com.apple.ResourceFork"), 0);
+    CHECK_EQ(w.vfs->getxattr("/Volumes/Fake/Font.dfont", "com.apple.ResourceFork", &v), -kENOATTR);
+    CHECK_EQ(w.vfs->removexattr("/Volumes/Fake/Font.dfont", "com.apple.ResourceFork"), -kENOATTR);
+}
+
+TEST(volume_ids_survive_renames_elsewhere) {
+    World w;
+    w.fake->outside_mkdir("/Inbox");
+    w.fake->outside_put("/Inbox/Report.pages", "r");
+    uint64_t id = w.id("/Volumes/Fake/Inbox/Report.pages");
+    int32_t dev = w.vfs->fs_info("/Volumes/Fake").dev;
+    // someone else files it away
+    w.fake->outside_mkdir("/Archive");
+    w.fake->outside_rename("/Inbox/Report.pages", "/Archive/Report 2026.pages");
+    CHECK_EQ(w.id("/Volumes/Fake/Archive/Report 2026.pages"), id);
+    std::string p;
+    CHECK_EQ(w.vfs->vol_path(dev, id, &p), 0);
+    CHECK_EQ(p, std::string("/Volumes/Fake/Archive/Report 2026.pages"));
+    // and /.vol/<fsid>/<id> resolves there too (Carbon's FSRefs)
+    CHECK_EQ(w.resolved(std::format("/.vol/{}/{}", dev, id)), p);
+    CHECK_EQ(w.resolved(std::format("/.vol/{}/2/Archive", dev)), std::string("/Volumes/Fake/Archive"));
+}
+
+TEST(volume_wide_ids_are_narrowed) {
+    World w(false, (1ull << 40) + 5);           // ids that don't fit the guest's 32 bits
+    w.fake->outside_put("/big.txt", "b");
+    uint64_t id = w.id("/Volumes/Fake/big.txt");
+    CHECK(id < (1ull << 32));
+    CHECK(id >= 16);
+    CHECK_EQ(w.id("/Volumes/Fake/big.txt"), id);                // stable within the session
+    CHECK_EQ(w.id("/Volumes/Fake"), uint64_t(2));
+    std::string p;
+    CHECK_EQ(w.vfs->vol_path(w.vfs->fs_info("/Volumes/Fake").dev, id, &p), 0);
+    CHECK_EQ(p, std::string("/Volumes/Fake/big.txt"));
+}
+
+// ---- the host-directory provider -------------------------------------------------
+
+TEST(directory_volume_keeps_ids) {
+    std::string d = scratch_dir(), dir = d + "/tree", state = d + "/ids";
+    host::fs::mkdirs(dir);
+    auto v = host::directory_volume("Tree", dir, false, state);
+    CHECK(v != nullptr);
+    CHECK_EQ(v->create("/doc.txt", 0644), 0);
+    CHECK_EQ(v->write("/doc.txt", 0, "one", 3), int64_t(3));
+    host::VolumeStat st;
+    CHECK_EQ(v->stat("/doc.txt", &st), 0);
+    uint64_t id = st.id;
+    // safe save
+    CHECK_EQ(v->create("/doc.tmp", 0644), 0);
+    CHECK_EQ(v->write("/doc.tmp", 0, "two!", 4), int64_t(4));
+    CHECK_EQ(v->rename("/doc.tmp", "/doc.txt"), 0);
+    CHECK_EQ(v->stat("/doc.txt", &st), 0);
+    CHECK_EQ(st.id, id);
+    CHECK_EQ(st.size, int64_t(4));
+    // exchange
+    CHECK_EQ(v->create("/b.txt", 0644), 0);
+    CHECK_EQ(v->write("/b.txt", 0, "bb", 2), int64_t(2));
+    CHECK_EQ(v->stat("/b.txt", &st), 0);
+    uint64_t bid = st.id;
+    CHECK_EQ(v->exchange("/doc.txt", "/b.txt"), 0);
+    CHECK_EQ(v->stat("/doc.txt", &st), 0);
+    CHECK_EQ(st.id, id);
+    CHECK_EQ(st.size, int64_t(2));
+    CHECK_EQ(v->stat("/b.txt", &st), 0);
+    CHECK_EQ(st.id, bid);
+    // ids last across sessions
+    v.reset();
+    v = host::directory_volume("Tree", dir, false, state);
+    CHECK_EQ(v->stat("/doc.txt", &st), 0);
+    CHECK_EQ(st.id, id);
+    // a rename made outside: path_of finds it
+    host::fs::mkdirs(dir + "/sub");
+    CHECK_EQ(host::fs::rename(dir + "/doc.txt", dir + "/sub/moved.txt"), 0);
+    std::string p;
+    CHECK_EQ(v->path_of(id, &p), 0);
+    CHECK_EQ(p, std::string("/sub/moved.txt"));
+    // read-only: refused, nothing written
+    auto ro = host::directory_volume("Tree", dir, true, "");
+    CHECK_EQ(ro->open("/b.txt", true), -kEROFS);
+    CHECK_EQ(ro->create("/c.txt", 0644), -kEROFS);
+    CHECK(!host::fs::exists(dir + "/c.txt"));
+}
+
+TEST(directory_volume_extended_attributes) {
+    std::string d = scratch_dir(), dir = d + "/tree";
+    host::fs::mkdirs(dir);
+    auto v = host::directory_volume("Tree", dir, false, "");
+    CHECK_EQ(v->create("/f", 0644), 0);
+    std::vector<uint8_t> finfo(32), rsrc(5000, 3), other = {1, 2, 3};
+    finfo[0] = 'T', finfo[1] = 'E', finfo[2] = 'X', finfo[3] = 'T';
+    CHECK_EQ(v->setxattr("/f", "com.apple.FinderInfo", finfo), 0);
+    CHECK_EQ(v->setxattr("/f", "com.apple.ResourceFork", rsrc), 0);
+    CHECK_EQ(v->setxattr("/f", "com.apple.TextEncoding", other), 0);
+    std::vector<uint8_t> got;
+    CHECK_EQ(v->getxattr("/f", "com.apple.FinderInfo", &got), 0);
+    CHECK(got == finfo);
+    CHECK_EQ(v->getxattr("/f", "com.apple.ResourceFork", &got), 0);
+    CHECK(got == rsrc);
+    CHECK_EQ(v->getxattr("/f", "com.apple.TextEncoding", &got), 0);
+    CHECK(got == other);
+    std::vector<std::string> names;
+    CHECK_EQ(v->listxattr("/f", &names), 0);
+    for (const char* n : {"com.apple.FinderInfo", "com.apple.ResourceFork", "com.apple.TextEncoding"})
+        CHECK(std::find(names.begin(), names.end(), n) != names.end());     // (macOS may add its own)
+    // they travel with the file
+    CHECK_EQ(v->rename("/f", "/g"), 0);
+    CHECK_EQ(v->getxattr("/g", "com.apple.TextEncoding", &got), 0);
+    CHECK_EQ(v->removexattr("/g", "com.apple.TextEncoding"), 0);
+    CHECK_EQ(v->getxattr("/g", "com.apple.TextEncoding", &got), -kENOATTR);
+    // AppleDouble files, where they are used, are not listed
+    std::vector<host::VolumeEntry> entries;
+    CHECK_EQ(v->list("/", &entries), 0);
+    CHECK_EQ(entries.size(), size_t(1));
+    CHECK_EQ(entries[0].name, std::string("g"));
+}
+
+TEST(directory_volume_shows_no_links) {
+    std::string d = scratch_dir(), dir = d + "/tree", outside = d + "/outside";
+    host::fs::mkdirs(dir + "/real");
+    host::fs::mkdirs(outside);
+    CHECK_EQ(host::fs::write_file(outside + "/secret", std::span(reinterpret_cast<const uint8_t*>("s"), 1)), 0);
+    CHECK_EQ(host::fs::symlink(outside, dir + "/out"), 0);
+    CHECK_EQ(host::fs::symlink(outside + "/secret", dir + "/real/secret"), 0);
+    auto v = host::directory_volume("Tree", dir, false, "");
+    host::VolumeStat st;
+    CHECK(v->stat("/out", &st) < 0);
+    CHECK(v->stat("/out/secret", &st) < 0);
+    CHECK(v->stat("/real/secret", &st) < 0);
+    char buf[4];
+    CHECK(v->read("/out/secret", 0, buf, 1) < 0);
+    CHECK(v->read("/real/secret", 0, buf, 1) < 0);
+    CHECK(v->create("/out/new", 0644) < 0);
+    CHECK(!host::fs::exists(outside + "/new"));
+    std::vector<uint8_t> x;
+    CHECK(v->setxattr("/out/secret", "a", x) < 0);
+    std::vector<host::VolumeEntry> entries;
+    CHECK_EQ(v->list("/", &entries), 0);
+    CHECK_EQ(entries.size(), size_t(1));                // "real" only
+    entries.clear();
+    CHECK_EQ(v->list("/real", &entries), 0);
+    CHECK(entries.empty());
+    CHECK(v->list("/out", &entries) < 0);
+    // an AppleDouble file that is a link out is neither read nor written through
+    CHECK_EQ(v->create("/real/f", 0644), 0);
+    CHECK_EQ(host::fs::symlink(outside + "/secret", dir + "/real/._f"), 0);
+    std::vector<uint8_t> value = {9};
+    if (v->setxattr("/real/f", "com.example.k", value) == 0) {
+        std::vector<uint8_t> secret;
+        CHECK_EQ(host::fs::read_file(outside + "/secret", &secret), 0);
+        CHECK_EQ(secret.size(), size_t(1));             // untouched
+        CHECK_EQ(secret[0], uint8_t('s'));
+    }
+}

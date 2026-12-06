@@ -16,8 +16,9 @@ constexpr uint32_t XATTR_NOFOLLOW = 1, XATTR_CREATE = 2, XATTR_REPLACE = 4;
 std::string target(Sys& s, bool by_fd, uint32_t options) {
     if (by_fd) {
         FileRef f = s.p.fd(s.iarg(0));
-        if (f->path.empty() || f->path[0] != '/') throw Errno{kENOTSUP};
-        return f->path;
+        const std::string& p = f->current_path();
+        if (p.empty() || p[0] != '/') throw Errno{kENOTSUP};
+        return p;
     }
     std::string g = s.resolve(s.path(s.a[0]), !(options & XATTR_NOFOLLOW));
     s.existing(g);
@@ -26,7 +27,9 @@ std::string target(Sys& s, bool by_fd, uint32_t options) {
 
 std::optional<std::vector<uint8_t>> lookup(Sys& s, const std::string& g, const std::string& name) {
     std::vector<uint8_t> v;
-    if (s.k.vfs().getxattr(g, name, &v) == 0) return v;
+    int r = s.k.vfs().getxattr(g, name, &v);
+    if (r == 0) return v;
+    if (r != -kENOATTR && r != -kENOENT && s.k.vfs().on_volume(g)) throw Errno{-r};
     return std::nullopt;
 }
 
@@ -63,7 +66,7 @@ int64_t set(Sys& s, bool by_fd) {
         std::copy(value.begin(), value.end(), old.begin() + long(pos));
         value = std::move(old);
     }
-    s.k.vfs().meta().set_xattr(g, name, std::move(value));
+    if (int r = s.k.vfs().setxattr(g, name, std::move(value)); r < 0) throw Errno{-r};
     return 0;
 }
 
@@ -71,7 +74,7 @@ int64_t set(Sys& s, bool by_fd) {
 int64_t list(Sys& s, bool by_fd) {
     std::string g = target(s, by_fd, s.uarg(3));
     std::vector<std::string> names;
-    s.k.vfs().listxattr(g, &names);
+    if (int r = s.k.vfs().listxattr(g, &names); r < 0) throw Errno{-r};
     std::string out;
     for (auto& n : names) out += n + '\0';
     if (!s.a[1]) return int64_t(out.size());
@@ -84,7 +87,7 @@ int64_t list(Sys& s, bool by_fd) {
 int64_t remove(Sys& s, bool by_fd) {
     std::string g = target(s, by_fd, s.uarg(2));
     std::string name = s.mem.read_cstr(s.a[1], 128);
-    if (!s.k.vfs().meta().remove_xattr(g, name)) throw Errno{kENOATTR};
+    if (int r = s.k.vfs().removexattr(g, name); r < 0) throw Errno{-r};
     return 0;
 }
 
