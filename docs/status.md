@@ -99,6 +99,18 @@ match what the emulated CPU reports through `cpuid`.
 * **Services nobody answers** (clients tolerate it): DirectoryService,
   notifyd, configd, distnoted, DiskArbitration, FSEvents, the pasteboard,
   mds, the Dock, `tsm.uiserver`.
+* **10.6's `perl` does not start.** `/usr/bin/perl5.10.0` exits with status
+  1 and prints nothing.
+  * The first "small"-sized allocation of its startup returns NULL:
+    `malloc_zone_malloc(default zone, 0xab0)` in `perl_alloc`. So `main`
+    exits before `perl_construct`.
+  * No system call fails. libmalloc has just mapped 16 MiB and unmapped the
+    head and tail around an 8 MiB-aligned middle for its small region.
+  * Next step: break in libmalloc's small allocator to see which region
+    check fails.
+  * `/usr/bin/perl`, a wrapper, also fails earlier: `posix_spawn` of the
+    versioned binary reports `Unknown error: 0`.
+  * Python 2.6 works (`tools/bench` uses it instead).
 * **`confstr(_CS_DARWIN_USER_CACHE_DIR)` fails** (needs the membership
   service and `dirhelper`).
 * **psynch condition variables** use pending-wakeup counts (rare spurious
