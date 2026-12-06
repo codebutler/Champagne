@@ -1,0 +1,73 @@
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -444,6 +444,8 @@ struct uc_struct {
+ #endif
+     GArray *unmapped_regions;
+     int32_t snapshot_level;
++    // Champagne: a translation buffer size asked for and not made yet
++    uint32_t tcg_buffer_reserve;
+     uint64_t nested; // the nested level of all exposed API
+     bool thread_executable_entry;
+     bool current_executable;
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1239,6 +1239,16 @@ UNICORN_EXPORT
+ uc_err uc_mem_protect(uc_engine *uc, uint64_t address, uint64_t size,
+                       uint32_t perms);
+ 
++/*
++ Champagne: the engine is about to translate a lot of code. Before the next
++ translation, replace the translation buffer with one of at least @size bytes
++ (no more than uc_champagne_set_tcg_buffer_max allows), instead of filling the
++ small one and translating everything again when it grows. Translations made
++ so far are dropped, so call it before the guest has run much.
++*/
++UNICORN_EXPORT
++uc_err uc_champagne_reserve_tcg_buffer(uc_engine *uc, uint32_t size);
++
+ /*
+  Retrieve all memory regions mapped by uc_mem_map() and uc_mem_map_ptr()
+  This API allocates memory for @regions, and user must free this memory later
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -1787,6 +1787,24 @@ static TranslationBlock *tb_gen_code_untimed(CPUState *cpu,
+         max_insns = 1;
+     }
+ 
++    // Champagne: a larger buffer was asked for
++    // (uc_champagne_reserve_tcg_buffer). Make it now, the way a full buffer
++    // is replaced: flush, grow, and leave the execution loop.
++    if (unlikely(cpu->uc->tcg_buffer_reserve)) {
++        uint32_t want = cpu->uc->tcg_buffer_reserve;
++
++        cpu->uc->tcg_buffer_reserve = 0;
++        if (want > tcg_ctx->initial_buffer_size &&
++            tcg_ctx->initial_buffer_size < cpu->uc->tcg_buffer_max) {
++            tb_flush(cpu);
++            while (tcg_ctx->initial_buffer_size < want && grow_code_gen_buffer(cpu->uc)) {
++            }
++            mmap_unlock();
++            cpu->exception_index = EXCP_INTERRUPT;
++            cpu_loop_exit(cpu);
++        }
++    }
++
+  buffer_overflow:
+     tb = tcg_tb_alloc(tcg_ctx);
+     if (unlikely(!tb)) {
+--- a/uc.c
++++ b/uc.c
+@@ -2209,6 +2209,13 @@ void helper_uc_tracecode(int32_t size, uc_hook_idx index, void *handle,
+     }
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_champagne_reserve_tcg_buffer(uc_engine *uc, uint32_t size)
++{
++    uc->tcg_buffer_reserve = size;
++    return UC_ERR_OK;
++}
++
+ UNICORN_EXPORT
+ uc_err uc_mem_regions(uc_engine *uc, uc_mem_region **regions, uint32_t *count)
+ {

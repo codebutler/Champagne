@@ -1,0 +1,26 @@
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -722,16 +722,20 @@ void tlb_reset_dirty_by_vaddr(CPUState *cpu, target_ulong start1, target_ulong l
+ {
+     struct uc_struct *uc = cpu->uc;
+     CPUArchState *env;
++    target_ulong first = start1 & TARGET_PAGE_MASK;
++    target_ulong pages = (start1 - first + length + TARGET_PAGE_SIZE - 1) >> TARGET_PAGE_BITS;
+ 
+     int mmu_idx;
+ 
+     env = cpu->env_ptr;
++    // Champagne: this is called for every block translated, and looked at
++    // every entry of every TLB for the one or two pages the block is on. An
++    // entry for a page can only be in that page's slot or in the victim TLB.
+     for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
+         unsigned int i;
+-        unsigned int n = tlb_n_entries(&env_tlb(env)->f[mmu_idx]);
+ 
+-        for (i = 0; i < n; i++) {
+-            tlb_reset_dirty_range_by_vaddr_locked(uc, &env_tlb(env)->f[mmu_idx].table[i],
++        for (i = 0; i < pages; i++) {
++            tlb_reset_dirty_range_by_vaddr_locked(uc, tlb_entry(env, mmu_idx, first + i * TARGET_PAGE_SIZE),
+                                                   start1, length);
+         }
+ 

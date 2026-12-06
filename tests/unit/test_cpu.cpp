@@ -514,6 +514,61 @@ TEST(cpu_memory_map_reuses_ram_addresses) {
     host::release(big, kBig);
 }
 
+// A guest store into a page it has run code from drops that code: the block
+// runs again as rewritten. (Each translation re-marks its pages' TLB entries
+// for this; patch 0010 looks only at the entries that can hold them.)
+TEST(cpu_guest_rewrites_translated_code) {
+    auto c = cpu::create_backend()->create_cpu();
+    const uint64_t code = 0x300000000;
+    uint8_t* mem = host::allocate(0x2000);
+    const uint8_t first[] = {0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05};                 // mov eax,1; syscall
+    // mov dword [rdi],0x000007b8 (the first block becomes mov eax,7); jmp to it
+    const uint8_t patch[] = {0xc7, 0x07, 0xb8, 0x07, 0x00, 0x00, 0xe9, 0xe5, 0xff, 0xff, 0xff};
+    std::memcpy(mem, first, sizeof first);
+    std::memcpy(mem + 0x10, patch, sizeof patch);
+    c->map(code, 0x2000, mem, cpu::kProtRead | cpu::kProtWrite | cpu::kProtExec);
+    MemoryMapProbe::NoTouch h;
+    for (int round = 0; round < 3; round++) {
+        mem[1] = 1;
+        c->code_written(code, 8);
+        cpu::ThreadState ts;
+        ts.gpr.rip = code;
+        auto r = c->run(ts, h);
+        CHECK(r.reason == cpu::Stop::Trap);
+        CHECK_EQ(ts.gpr.rax, 1ull);
+        cpu::ThreadState again;
+        again.gpr.rip = code + 0x10;
+        again.gpr.rdi = code;
+        r = c->run(again, h);
+        CHECK(r.reason == cpu::Stop::Trap);
+        CHECK_EQ(again.gpr.rax, 7ull);
+    }
+}
+
+// The hint that a large program is coming (under wasm: a full-size translation
+// buffer at once) keeps a CPU working, before it has run anything and after.
+TEST(cpu_expect_large_program) {
+    auto c = cpu::create_backend()->create_cpu();
+    const uint64_t code = 0x300000000;
+    uint8_t* mem = host::allocate(0x1000);
+    // 1: add rax,rcx; sub rcx,1; jnz 1b; syscall
+    const uint8_t prog[] = {0x48, 0x01, 0xc8, 0x48, 0x83, 0xe9, 0x01, 0x75, 0xf7, 0x0f, 0x05};
+    std::memcpy(mem, prog, sizeof prog);
+    c->map(code, 0x1000, mem, cpu::kProtRead | cpu::kProtExec);
+    MemoryMapProbe::NoTouch h;
+    for (int round = 0; round < 3; round++) {
+        c->expect_large_program();
+        cpu::ThreadState ts;
+        ts.gpr.rip = code;
+        ts.gpr.rcx = 1000;
+        auto r = c->run(ts, h);
+        // Replacing the buffer leaves the execution loop once; the run then goes on.
+        for (int i = 0; i < 3 && r.reason == cpu::Stop::Interrupted; i++) r = c->run(ts, h);
+        CHECK(r.reason == cpu::Stop::Trap);
+        CHECK_EQ(ts.gpr.rax, 500500ull);
+    }
+}
+
 #ifdef __EMSCRIPTEN__
 // The same tests with the tier on, so each fault, trap and budget stop above is
 // raised from compiled code. A test fails if a block it ran was not compiled.

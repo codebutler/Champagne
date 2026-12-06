@@ -257,6 +257,15 @@ void UnicornCpu::map(uint64_t guest, uint64_t size, uint8_t* host, int prot) {
 
 void UnicornCpu::unmap(uint64_t guest, uint64_t size) { check(uc_mem_unmap(uc_, guest, size), "mem_unmap"); }
 
+void UnicornCpu::expect_large_program() {
+#ifdef __EMSCRIPTEN__
+    // The 32 MiB buffer holds about 110,000 blocks, which an AppKit application passes while
+    // it launches: TextEdit then translated 39,000 of them a second time. Natively the buffer
+    // is large from the start.
+    check(uc_champagne_reserve_tcg_buffer(uc_, tcg_buffer_max_mib() << 20), "tcg buffer");
+#endif
+}
+
 void UnicornCpu::protect(uint64_t guest, uint64_t size, int prot) {
     check(uc_mem_protect(uc_, guest, size, uc_prot(prot)), "mem_protect");
     // Writes to non-executable pages skip the self-modifying-code check

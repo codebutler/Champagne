@@ -60,6 +60,12 @@ public:
     virtual void set_objc_range(uint64_t, uint64_t) {}
 #endif
 
+    // A hint, before the CPU has run much: it is about to run a large
+    // program (an application, with its frameworks). A backend whose
+    // translation cache grows in steps, dropping what it holds at each, can
+    // take the largest step now.
+    virtual void expect_large_program() {}
+
     // Mappings: `host` stays valid until the range is unmapped. Protections
     // are Darwin's PROT_* bits.
     virtual void map(uint64_t guest, uint64_t size, uint8_t* host, int prot) = 0;
