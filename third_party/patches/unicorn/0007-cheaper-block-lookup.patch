@@ -1,0 +1,277 @@
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -301,6 +301,8 @@
+     uc_memory_filter_t memory_filter_subregions;
+     uc_flatview_copy_t flatview_copy;
+     uc_mem_unmap_t memory_unmap;
++    // Champagne: flush a range's TLB and jump-cache entries (all if large)
++    void (*tlb_flush_range)(struct uc_struct *uc, uint64_t begin, uint64_t size);
+     uc_mem_unmap_t memory_moveout;
+     uc_mem_unmap_t memory_movein;
+     uc_readonly_mem_t readonly_mem;
+@@ -355,6 +357,10 @@
+     QTAILQ_HEAD(, AddressSpace) address_spaces;
+     GHashTable *flat_views;
+     bool memory_region_update_pending;
++    // Champagne: uc_mem_map_ptr/unmap/protect flush the TLB pages they change
++    // themselves; while set, a memory-map commit skips its full TLB flush,
++    // which would also empty the jump cache.
++    bool tlb_flush_scoped;
+ 
+     uc_set_tlb_t set_tlb;
+ 
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -1183,7 +1183,20 @@
+     if (hostp) {
+         *hostp = p;
+     }
+-    return qemu_ram_addr_from_host_nofail(env->uc, p);
++    // Champagne: a RAM page's iotlb entry is its ram_addr minus its vaddr
++    // (tlb_set_page_with_attrs), so the code's ram_addr is one addition away.
++    // qemu_ram_addr_from_host walks every RAM block (one per mapping) and ran
++    // on every translated-block lookup that missed the jump cache.
++    {
++        tb_page_addr_t r = (tb_page_addr_t)(env_tlb(env)->d[mmu_idx].iotlb[index].addr + addr);
++#ifdef CHAMPAGNE_CHECK_RAM_ADDR
++        if (r != qemu_ram_addr_from_host_nofail(env->uc, p)) {
++            fprintf(stderr, "ram_addr mismatch at %llx\n", (unsigned long long)addr);
++            abort();
++        }
++#endif
++        return r;
++    }
+ }
+ 
+ tb_page_addr_t get_page_addr_code(CPUArchState *env, target_ulong addr)
+--- a/qemu/exec.c
++++ b/qemu/exec.c
+@@ -1494,6 +1494,10 @@
+      */
+     d = address_space_to_dispatch(cpuas->as);
+     cpuas->memory_dispatch = d;
++    // Champagne: the caller already flushed the pages it changed.
++    if (cpuas->cpu->uc->tlb_flush_scoped) {
++        return;
++    }
+     tlb_flush(cpuas->cpu);
+ }
+ 
+--- a/qemu/include/exec/gen-icount.h
++++ b/qemu/include/exec/gen-icount.h
+@@ -32,8 +32,31 @@
+ 
+ static inline void gen_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
+ {
+-    TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
+-    TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
++    TCGv_ptr puc;
++    TCGv_i32 tmp;
++
++    // Champagne: test the exit request inline (cpu_loop_exit_requested:
++    // icount_decr.u32 < 0) and call the helper only when one is pending,
++    // instead of calling it on entry to every block. Targets with delay
++    // slots keep the unconditional call.
++    if (tcg_ctx->delay_slot_flag == NULL) {
++        TCGLabel *pass = gen_new_label(tcg_ctx);
++        TCGv_i32 count = tcg_temp_new_i32(tcg_ctx);
++        tcg_gen_ld_i32(tcg_ctx, count, tcg_ctx->cpu_env,
++                       offsetof(ArchCPU, neg.icount_decr.u32) - offsetof(ArchCPU, env));
++        tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_GE, count, 0, pass);
++        tcg_temp_free_i32(tcg_ctx, count);
++        puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
++        tmp = tcg_const_i32(tcg_ctx, 0);
++        gen_helper_check_exit_request(tcg_ctx, puc, tmp);
++        tcg_temp_free_i32(tcg_ctx, tmp);
++        tcg_temp_free_ptr(tcg_ctx, puc);
++        gen_set_label(tcg_ctx, pass);
++        return;
++    }
++
++    puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
++    tmp = tcg_const_i32(tcg_ctx, 0);
+     // Unicorn:
+     //    We CANT'T use brcondi_i32 here or we will fail liveness analysis
+     //    because it marks the end of BB
+--- a/qemu/include/hw/core/cpu.h
++++ b/qemu/include/hw/core/cpu.h
+@@ -170,7 +170,7 @@
+     QTAILQ_ENTRY(CPUWatchpoint) entry;
+ };
+ 
+-#define TB_JMP_CACHE_BITS 12
++#define TB_JMP_CACHE_BITS 14     /* Champagne: 12 missed often on returns */
+ #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
+ 
+ /* work queue */
+--- a/qemu/softmmu/memory.c
++++ b/qemu/softmmu/memory.c
+@@ -41,6 +41,20 @@
+     Int128 size;
+ };
+ 
++// Champagne: flush the TLB entries (and jump-cache entries) of a range, or
++// everything when the range is large.
++void tlb_flush_range_or_all(struct uc_struct *uc, hwaddr begin, uint64_t size)
++{
++    hwaddr addr;
++    if (size > 1024 * (uint64_t)uc->target_page_size) {
++        tlb_flush(uc->cpu);
++        return;
++    }
++    for (addr = begin; addr < begin + size; addr += uc->target_page_size) {
++        tlb_flush_page(uc->cpu, addr);
++    }
++}
++
+ // Unicorn engine
+ MemoryRegion *memory_map(struct uc_struct *uc, hwaddr begin, size_t size, uint32_t perms)
+ {
+@@ -77,7 +91,8 @@
+     memory_region_add_subregion(uc->system_memory, begin, ram);
+ 
+     if (uc->cpu) {
+-        tlb_flush(uc->cpu);
++        // Champagne: only the new range can have changed.
++        tlb_flush_range_or_all(uc, begin, size);
+     }
+ 
+     return ram;
+--- a/qemu/unicorn_common.h
++++ b/qemu/unicorn_common.h
+@@ -10,6 +10,8 @@
+ // This header define common patterns/codes that will be included in all arch-sepcific
+ // codes for unicorns purposes.
+ 
++void tlb_flush_range_or_all(struct uc_struct *uc, hwaddr begin, uint64_t size);
++
+ void vm_start(struct uc_struct*);
+ void tcg_exec_init(struct uc_struct *uc, uint32_t tb_size);
+ bool unicorn_fill_tlb(CPUState *cs, vaddr address, int size,
+@@ -197,6 +199,7 @@
+     uc->memory_map = memory_map;
+     uc->memory_map_ptr = memory_map_ptr;
+     uc->memory_unmap = memory_unmap;
++    uc->tlb_flush_range = tlb_flush_range_or_all;
+     uc->memory_moveout = memory_moveout;
+     uc->memory_movein = memory_movein;
+     uc->readonly_mem = memory_region_set_readonly;
+--- a/qemu/x86_64.h
++++ b/qemu/x86_64.h
+@@ -126,6 +126,7 @@
+ #define memory_map memory_map_x86_64
+ #define memory_map_io memory_map_io_x86_64
+ #define memory_map_ptr memory_map_ptr_x86_64
++#define tlb_flush_range_or_all tlb_flush_range_or_all_x86_64
+ #define memory_cow memory_cow_x86_64
+ #define memory_unmap memory_unmap_x86_64
+ #define memory_moveout memory_moveout_x86_64
+--- a/uc.c
++++ b/uc.c
+@@ -1405,9 +1405,8 @@
+     return res;
+ }
+ 
+-UNICORN_EXPORT
+-uc_err uc_mem_map_ptr(uc_engine *uc, uint64_t address, uint64_t size,
+-                      uint32_t perms, void *ptr)
++static uc_err uc_mem_map_ptr_impl(uc_engine *uc, uint64_t address, uint64_t size,
++                           uint32_t perms, void *ptr)
+ {
+     uc_err res;
+ 
+@@ -1427,8 +1426,23 @@
+     res = mem_map(uc, uc->memory_map_ptr(uc, address, size, perms, ptr));
+     restore_jit_state(uc);
+     return res;
++}
++
++// Champagne: uc_mem_map_ptr flushes the TLB pages it changes itself, so the
++// memory-map commits inside it skip their full flush (uc->tlb_flush_scoped).
++UNICORN_EXPORT
++uc_err uc_mem_map_ptr(uc_engine *uc, uint64_t address, uint64_t size,
++                      uint32_t perms, void *ptr)
++{
++    bool scoped = uc->tlb_flush_scoped;
++    uc_err err;
++    uc->tlb_flush_scoped = true;
++    err = uc_mem_map_ptr_impl(uc, address, size, perms, ptr);
++    uc->tlb_flush_scoped = scoped;
++    return err;
+ }
+ 
++
+ UNICORN_EXPORT
+ uc_err uc_mmio_map(uc_engine *uc, uint64_t address, uint64_t size,
+                    uc_cb_mmio_read_t read_cb, void *user_data_read,
+@@ -1709,9 +1723,8 @@
+     return false;
+ }
+ 
+-UNICORN_EXPORT
+-uc_err uc_mem_protect(struct uc_struct *uc, uint64_t address, uint64_t size,
+-                      uint32_t perms)
++static uc_err uc_mem_protect_impl(struct uc_struct *uc, uint64_t address, uint64_t size,
++                           uint32_t perms)
+ {
+     MemoryRegion *mr;
+     uint64_t addr = address;
+@@ -1809,6 +1822,25 @@
+     return UC_ERR_OK;
+ }
+ 
++// Champagne: uc_mem_protect flushes the TLB pages it changes itself, so the
++// memory-map commits inside it skip their full flush (uc->tlb_flush_scoped).
++UNICORN_EXPORT
++uc_err uc_mem_protect(struct uc_struct *uc, uint64_t address, uint64_t size,
++                      uint32_t perms)
++{
++    bool scoped = uc->tlb_flush_scoped;
++    uc_err err;
++    uc->tlb_flush_scoped = true;
++    err = uc_mem_protect_impl(uc, address, size, perms);
++    uc->tlb_flush_scoped = scoped;
++    if (uc->cpu) {
++        // The permissions of [address, address + size) may have changed.
++        uc->tlb_flush_range(uc, address, size);
++    }
++    return err;
++}
++
++
+ static uc_err uc_mem_unmap_snapshot(struct uc_struct *uc, uint64_t address,
+                                     uint64_t size, MemoryRegion **ret)
+ {
+@@ -1832,8 +1864,7 @@
+     return UC_ERR_OK;
+ }
+ 
+-UNICORN_EXPORT
+-uc_err uc_mem_unmap(struct uc_struct *uc, uint64_t address, uint64_t size)
++static uc_err uc_mem_unmap_impl(struct uc_struct *uc, uint64_t address, uint64_t size)
+ {
+     MemoryRegion *mr;
+     uint64_t addr;
+@@ -1902,8 +1933,22 @@
+ 
+     restore_jit_state(uc);
+     return UC_ERR_OK;
++}
++
++// Champagne: uc_mem_unmap flushes the TLB pages it changes itself, so the
++// memory-map commits inside it skip their full flush (uc->tlb_flush_scoped).
++UNICORN_EXPORT
++uc_err uc_mem_unmap(struct uc_struct *uc, uint64_t address, uint64_t size)
++{
++    bool scoped = uc->tlb_flush_scoped;
++    uc_err err;
++    uc->tlb_flush_scoped = true;
++    err = uc_mem_unmap_impl(uc, address, size);
++    uc->tlb_flush_scoped = scoped;
++    return err;
+ }
+ 
++
+ UNICORN_EXPORT
+ uc_err uc_hook_add(uc_engine *uc, uc_hook *hh, int type, void *callback,
+                    void *user_data, uint64_t begin, uint64_t end, ...)

@@ -154,6 +154,38 @@ differing by less than about 30 % are within noise.
 * It also explains why wasm typing is only 1.2× native: both are bound by
   the same lookup overhead rather than by guest code.
 
+**Since: cheaper block lookup** (Unicorn patch 0007). Counters on a native
+typing run gave, per keystroke, about 360,000 indirect-branch lookups (every
+`ret`), 39,000 of them missing the jump cache, and about four full TLB
+flushes, each of which empties the jump cache. Four changes:
+
+* The block-entry exit check is now inline, with the helper as the slow
+  path, instead of a helper call on entry to every block.
+* `get_page_addr_code` takes the RAM address from the code TLB's I/O entry
+  in constant time, instead of `qemu_ram_addr_from_host`'s walk over every
+  RAM block.
+* `uc_mem_map_ptr`, `uc_mem_unmap` and `uc_mem_protect` flush only the
+  pages they change. The memory-map commit inside them skips its full
+  flush; every other path keeps it.
+* The jump cache has 16,384 entries instead of 4,096.
+
+Per keystroke that halved the hash-table lookups (39 K to 19 K) and left
+almost no full flushes. Busy CPU against `main` `767dc81` (medians of three,
+interleaved):
+
+| Workload | Native before → after | Wasm before → after |
+| --- | --- | --- |
+| TextEdit typing, per keystroke | 45.2 → 36.1 ms (−20 %) | 55.2 → 53.2 ms |
+| TextEdit editing | 0.70 → 0.50 s | 6.10 → 5.26 s |
+| TextEdit resizing | 0.73 → 0.49 s | 1.14 → 0.84 s |
+| Calculator | 12.26 → 11.71 s | 31.34 → 31.50 s |
+| Font Book scrolling | 2.83 → 1.62 s (−43 %; p95 latency 516 → 97 ms) | 11.18 → 11.10 s |
+| bc (process CPU) | 0.95 → 0.57 s (−40 %) | 2.40 → 2.47 s |
+| Python (process CPU) | 1.48 → 1.03 s (−30 %) | 2.99 → 2.91 s |
+
+What is left in native typing is mostly guest code: about 360,000 function
+returns per keystroke.
+
 **Font Book falls behind under wasm.** Scrolling is busy for its whole wall
 time (11.16 of 11.21 s), and its latency median is 2.0 s against 20 ms
 natively. Drawing a sample per font is the heaviest drawing measured here.
