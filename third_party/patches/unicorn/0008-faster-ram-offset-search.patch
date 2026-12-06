@@ -1,0 +1,109 @@
+--- a/qemu/exec.c
++++ b/qemu/exec.c
+@@ -955,12 +955,17 @@
+     register_subpage(uc, fv, &remain);
+ }
+ 
++/* Champagne: past the highest block. Unicorn used ram_list.last_block, the
++ * tail of a list sorted by size, which is not the highest block once a
++ * block was inserted before it: blocks were handed overlapping ranges. */
+ static ram_addr_t find_ram_offset_last(struct uc_struct *uc, ram_addr_t size)
+ {
+     ram_addr_t result = 0;
+-    RAMBlock *block = uc->ram_list.last_block;
++    RAMBlock *block;
+ 
+-    result = block->offset + block->max_length;
++    RAMBLOCK_FOREACH(block) {
++        result = MAX(result, block->offset + block->max_length);
++    }
+ 
+     if (result + size > RAM_ADDR_MAX) {
+         abort();
+@@ -968,14 +973,29 @@
+     return result;
+ }
+ 
++static int ram_range_cmp(const void *a, const void *b)
++{
++    const ram_addr_t *x = a, *y = b;
++    return x[0] < y[0] ? -1 : x[0] > y[0];
++}
++
+ /* Allocate space within the ram_addr_t space that governs the
+  * dirty bitmaps.
+  * Called with the ramlist lock held.
++ *
++ * Champagne: QEMU's best fit (the smallest gap after an aligned block end
++ * that holds `size`), found over the blocks sorted by offset: QEMU compared
++ * every block with every other, O(n^2) per mapping, a visible share of the
++ * CPU with a mapping per guest region. Also, a candidate inside a block is
++ * rejected: Unicorn's blocks need not be aligned, and QEMU's search could
++ * hand out a range overlapping one.
+  */
+ static ram_addr_t find_ram_offset(struct uc_struct *uc, ram_addr_t size)
+ {
+-    RAMBlock *block, *next_block;
++    RAMBlock *block;
+     ram_addr_t offset = RAM_ADDR_MAX, mingap = RAM_ADDR_MAX;
++    ram_addr_t *ranges;
++    size_t n = 0, i, j;
+ 
+     assert(size != 0); /* it would hand out same offset multiple times */
+ 
+@@ -988,32 +1008,41 @@
+     }
+ 
+     RAMBLOCK_FOREACH(block) {
+-        ram_addr_t candidate, next = RAM_ADDR_MAX;
++        n++;
++    }
++    ranges = g_new(ram_addr_t, 2 * n);
++    i = 0;
++    RAMBLOCK_FOREACH(block) {
++        ranges[2 * i] = block->offset;
++        ranges[2 * i + 1] = block->offset + block->max_length;
++        i++;
++    }
++    qsort(ranges, n, 2 * sizeof(ram_addr_t), ram_range_cmp);
+ 
++    for (i = 0, j = 0; i < n; i++) {
+         /* Align blocks to start on a 'long' in the bitmap
+          * which makes the bitmap sync'ing take the fast path.
+          */
+-        candidate = block->offset + block->max_length;
+-        candidate = ROUND_UP(candidate, BITS_PER_LONG << TARGET_PAGE_BITS);
++        ram_addr_t candidate = ROUND_UP(ranges[2 * i + 1], BITS_PER_LONG << TARGET_PAGE_BITS);
++        ram_addr_t next = RAM_ADDR_MAX;
+ 
+-        /* Search for the closest following block
+-         * and find the gap.
+-         */
+-        RAMBLOCK_FOREACH(next_block) {
+-            if (next_block->offset >= candidate) {
+-                next = MIN(next, next_block->offset);
++        /* The first block that ends after the candidate (blocks don't
++         * overlap, so ends grow with offsets and with i). */
++        while (j < n && ranges[2 * j + 1] <= candidate) {
++            j++;
++        }
++        if (j < n) {
++            if (ranges[2 * j] < candidate) {
++                continue;                   /* the candidate is inside block j */
+             }
++            next = ranges[2 * j];
+         }
+-
+-        /* If it fits remember our place and remember the size
+-         * of gap, but keep going so that we might find a smaller
+-         * gap to fill so avoiding fragmentation.
+-         */
+         if (next - candidate >= size && next - candidate < mingap) {
+             offset = candidate;
+             mingap = next - candidate;
+         }
+     }
++    g_free(ranges);
+ 
+     if (offset == RAM_ADDR_MAX) {
+         fprintf(stderr, "Failed to find gap of requested size: %" PRIu64 "\n",
