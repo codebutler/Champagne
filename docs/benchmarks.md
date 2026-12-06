@@ -397,7 +397,7 @@ Font Book natively):
 | --- | --- | --- |
 | Font Book scrolling, process CPU | 5.80 → 5.42 s | 29.7 → 27.6 s |
 | Font Book scrolling, steady busy CPU | 0.92 → 0.96 s | 12.1 → 10.9 s |
-| Font Book scrolling, latency median / p95 | 11 / 17 → 12 / 17 ms | 63 / 90 → 53 / 74 ms |
+| Font Book scrolling, latency median / p95 | 11 / 17 → 13 / 18 ms | 63 / 90 → 53 / 74 ms |
 | bc (process CPU) | 0.60 → 0.59 s | 2.78 → 2.51 s |
 | Python (process CPU) | 1.04 → 1.01 s | 3.01 → 2.69 s |
 
