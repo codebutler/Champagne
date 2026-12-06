@@ -1,7 +1,6 @@
 // Types for champagne-browser.mjs, the launcher for a module worker
 // (src/host/wasm/browser.js documents every field; docs/browser.md the API).
 
-import type { VolumeChannelConfig } from "./volume-host.mjs";
 
 /** One change of the overlay (persist: "embedder"); paths start with "/". */
 export type OverlayChange =
@@ -43,6 +42,20 @@ export interface DisplayConfig {
   readonly height: number;
 }
 
+/** What the launcher accepts as `volumes` (browser.js); a VolumeChannelConfig is one. */
+export interface LauncherVolumes {
+  /** The volumes' names, in the order their indexes refer to. */
+  readonly names: readonly string[];
+  /** Where requests go (the page's serveVolumes answers). */
+  readonly port: MessagePort;
+  /** Replies: 16 bytes of header, then the largest reply. */
+  readonly buffer: SharedArrayBuffer;
+  /** The ring of changes the page pushes (notify); without it, none reach the guest. */
+  readonly changes?: SharedArrayBuffer;
+  /** How long a request may wait for the page before failing with ETIMEDOUT (default 120000). */
+  readonly timeoutMs?: number;
+}
+
 export interface HostConfig {
   /** The root image's URL: a packed image (`champagne --pack-root`), or a piece image with rootFormat "pieces". */
   readonly root: string;
@@ -59,8 +72,8 @@ export interface HostConfig {
   readonly persist?: boolean | "embedder";
   readonly overlay?: readonly OverlayChange[];
   readonly env?: Record<string, string>;
-  /** Disks the page supplies, at /Volumes/<name> (volume-host.mjs's createVolumeChannel; transfer its port). */
-  readonly volumes?: VolumeChannelConfig;
+  /** Disks the page supplies, at /Volumes/<name>: volume-host.mjs's createVolumeChannel's `config` (transfer its port). */
+  readonly volumes?: LauncherVolumes;
   /** The tier's store of compiled code (a URL prefix), in Cache Storage with storeCache. */
   readonly store?: string | null;
   readonly storeCache?: boolean;
