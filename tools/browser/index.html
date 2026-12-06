@@ -14,13 +14,14 @@
 // The page of the browser host. champagneStart(config) starts the launcher in a worker and resolves
 // with { status, marks, stdout, stderr, files, ... } when the guest has exited. config is the
 // worker's (worker.js), with arguments being the launcher's command line after --root and
-// --overlay, plus serviceWorker: true to serve the store from Cache Storage and keepWorker: true
+// --overlay, plus serviceWorker: true (or a mode of sw.js) to put a service worker in front of the
+// store, and keepWorker: true
 // to leave the worker alive after the guest exits.
 const status = document.getElementById('status'), log = document.getElementById('log');
 window.champagneStart = async (config) => {
   if (!crossOriginIsolated) throw new Error('this page is not cross-origin isolated');
   if (config.serviceWorker) {
-    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.register('/sw.js' + (typeof config.serviceWorker === 'string' ? '?mode=' + config.serviceWorker : ''), { scope: '/' });
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) {
       await new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
