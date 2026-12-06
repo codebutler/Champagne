@@ -75,7 +75,12 @@ static unsigned tw_shared_n, tw_share_hits, tw_share_probes;   /* the shared-fun
 #define TCI_WASM_BUILD "dev"
 #endif
 static int tw_store = -1;       /* -1: not looked for yet, 0: none, 1: open */
-unsigned tci_wasm_pack_size = 1u << 20;         /* a pack is written once its code is this large */
+/*
+ * A pack is written once its code is this large. V8 hands the embedder a
+ * module's optimized code for caching at once only when 1 MB of it is new;
+ * packs of this size reach that during a launch.
+ */
+unsigned tci_wasm_pack_size = 8u << 20;
 
 /* What the store is keyed on, for an embedder that prepares the store's modules before the first run. */
 EMSCRIPTEN_KEEPALIVE const char *uc_tci_wasm_build(void)
@@ -222,11 +227,12 @@ EM_JS(int, tci_wasm_install, (const uint8_t *bytes, int len, int pack, int base,
         if (pack >= 0) {
             module = Module['tierStore'].module(pack, len);
         } else {
+            bytes >>>= 0;               /* a pointer above 2 GiB arrives negative */
             var code = HEAPU8.slice(bytes, bytes + len);
             if (Module['onTierModule']) Module['onTierModule'](code);      /* for inspection */
             module = new WebAssembly.Module(code);
         }
-        var h = {}, k = helpers >> 2, imports = WebAssembly.Module.imports(module);
+        var h = {}, k = helpers >>> 2, imports = WebAssembly.Module.imports(module);
         for (var i = 0; i < imports.length; i++) {
             if (imports[i].module === 'h') h[imports[i].name] = wasmTable.get(HEAPU32[k++]);
         }
@@ -1510,7 +1516,7 @@ EM_JS(int, tci_wasm_store_open, (const char *build), {
     var store = Module['tierStore'];
     if (!store) return -1;
     try {
-        return store.open(UTF8ToString(build));
+        return store.open(UTF8ToString(build >>> 0));
     } catch (e) {
         err('tci-wasm: ' + e);
         return -1;
@@ -1520,7 +1526,7 @@ EM_JS(int, tci_wasm_store_index, (int pack, uint8_t *to), {
     try {
         var store = Module['tierStore'];
         if (!to) return (store.read = store.index(pack)).length;
-        HEAPU8.set(store.read, to);
+        HEAPU8.set(store.read, to >>> 0);
         store.read = null;
         return 1;
     } catch (e) {
@@ -1530,6 +1536,8 @@ EM_JS(int, tci_wasm_store_index, (int pack, uint8_t *to), {
 });
 EM_JS(void, tci_wasm_store_put, (const uint8_t *wasm, int wasm_len, const uint8_t *index, int index_len), {
     try {
+        wasm >>>= 0;                    /* pointers above 2 GiB arrive negative */
+        index >>>= 0;
         Module['tierStore'].put(HEAPU8.slice(wasm, wasm + wasm_len), HEAPU8.slice(index, index + index_len));
     } catch (e) {
         err('tci-wasm: ' + e);

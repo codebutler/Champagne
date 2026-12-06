@@ -141,7 +141,7 @@ void configure_wasm_tier() {
     // CHAMPAGNE_WASM_TIER_BATCH: blocks compiled into one module (default 32, at most 512).
     if (const std::string batch = host::getenv("CHAMPAGNE_WASM_TIER_BATCH"); !batch.empty())
         uc_tci_wasm_batch(unsigned(std::strtoul(batch.c_str(), nullptr, 10)));
-    // CHAMPAGNE_WASM_TIER_PACK_MB: the size of the modules written to the tier's store (default 1).
+    // CHAMPAGNE_WASM_TIER_PACK_MB: the size of the modules written to the tier's store (default 8).
     if (const std::string pack = host::getenv("CHAMPAGNE_WASM_TIER_PACK_MB"); !pack.empty())
         uc_tci_wasm_pack(unsigned(std::strtoul(pack.c_str(), nullptr, 10)) << 20);
     if (const std::string mb = host::getenv("CHAMPAGNE_WASM_TIER_MB"); !mb.empty())

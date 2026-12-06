@@ -89,3 +89,108 @@ memory budget sweep, warm TextEdit	budget 4 MB	21.41	21.66	18.8	3320	4.8
 memory budget sweep, warm TextEdit	budget 2 MB	24.95	25.20	22.1	3410	3.4
 memory budget sweep, warm TextEdit	budget 2 MB	24.10	24.34	21.6	3396	4.0
 memory budget sweep, warm TextEdit	tier off	39.51	39.74	39.3	3105	3.3
+store, merged build, warm TextEdit	native	4.58	4.66	4.9	581	2.5
+store, merged build, warm TextEdit	main 9b1269c	16.53	16.81	14.9	3357	2.5
+store, merged build, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	11.25	11.47	10.6	3154	2.8
+store, merged build, warm TextEdit	native	4.69	4.76	4.9	586	2.6
+store, merged build, warm TextEdit	main 9b1269c	16.46	16.73	15.0	3361	2.6
+store, merged build, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	11.80	12.04	11.1	3150	2.4
+store, merged build, warm TextEdit	native	4.62	4.70	4.9	580	2.5
+store, merged build, warm TextEdit	main 9b1269c	16.32	16.59	14.7	3361	2.5
+store, merged build, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	11.27	11.50	10.6	3156	2.5
+store, merged build, warm Calculator	native	4.51	4.61	4.9	592	2.6
+store, merged build, warm Calculator	main 9b1269c	18.22	18.54	16.5	3315	2.5
+store, merged build, warm Calculator	store, 8 MB packs, V8 cache, V8 trigger	13.68	13.95	12.9	3337	2.7
+store, merged build, warm Calculator	native	5.32	5.42	5.7	597	2.7
+store, merged build, warm Calculator	main 9b1269c	17.20	17.50	15.7	3310	2.7
+store, merged build, warm Calculator	store, 8 MB packs, V8 cache, V8 trigger	13.54	13.82	12.6	3336	2.6
+store, merged build, warm Calculator	native	4.54	4.64	4.9	592	2.5
+store, merged build, warm Calculator	main 9b1269c	18.47	18.77	16.7	3311	2.5
+store, merged build, warm Calculator	store, 8 MB packs, V8 cache, V8 trigger	14.19	14.47	13.4	3340	2.7
+store, session 3, warm TextEdit	native	4.66	4.74	4.9	582	2.4
+store, session 3, warm TextEdit	main 9b1269c	16.80	17.06	15.2	3361	2.3
+store, session 3, warm TextEdit	store, 1 MB packs	14.17	14.42	12.9	3219	2.5
+store, session 3, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	12.14	12.37	11.3	3153	2.9
+store, session 3, warm TextEdit	store, 8 MB packs, V8 cache at exit	11.62	11.89	10.6	3150	2.9
+store, session 3, warm TextEdit	store, 1 MB packs, V8 cache at exit	11.78	12.06	10.8	3139	2.9
+store, session 3, warm TextEdit	native	3.99	4.07	4.1	578	3.1
+store, session 3, warm TextEdit	main 9b1269c	16.10	16.37	14.7	3362	3.1
+store, session 3, warm TextEdit	store, 1 MB packs	13.40	13.63	12.2	3095	3.5
+store, session 3, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	12.04	12.27	11.3	3148	3.6
+store, session 3, warm TextEdit	store, 8 MB packs, V8 cache at exit	11.50	11.78	10.6	3150	3.6
+store, session 3, warm TextEdit	store, 1 MB packs, V8 cache at exit	11.98	12.25	11.0	3134	3.4
+store, session 3, warm TextEdit	native	4.14	4.22	4.4	576	3.2
+store, session 3, warm TextEdit	main 9b1269c	17.08	17.34	15.5	3358	3.5
+store, session 3, warm TextEdit	store, 1 MB packs	13.57	13.80	12.4	3099	3.3
+store, session 3, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	12.11	12.34	11.3	3149	3.4
+store, session 3, warm TextEdit	store, 8 MB packs, V8 cache at exit	11.77	12.04	10.8	3164	3.3
+store, session 3, warm TextEdit	store, 1 MB packs, V8 cache at exit	11.91	12.18	11.1	3137	3.1
+store, session 2, warm TextEdit	native	4.07	4.15	4.4	577	4.2
+store, session 2, warm TextEdit	main 9b1269c	13.92	14.15	12.6	3132	4.2
+store, session 2, warm TextEdit	store, 1 MB packs	12.45	12.67	11.4	3093	3.8
+store, session 2, warm TextEdit	store, packs compiled by streaming	12.41	12.64	11.4	3139	3.4
+store, session 2, warm TextEdit	store, 1 MB packs, V8 cache, V8 trigger	12.15	12.37	11.3	3139	2.9
+store, session 2, warm TextEdit	store, 1 MB packs, V8 cache at exit	11.11	11.38	10.3	3140	2.8
+store, session 2, warm TextEdit	native	3.88	3.96	4.1	579	2.6
+store, session 2, warm TextEdit	main 9b1269c	17.85	18.10	16.2	3342	2.6
+store, session 2, warm TextEdit	store, 1 MB packs	12.64	12.87	11.6	3090	3.0
+store, session 2, warm TextEdit	store, packs compiled by streaming	12.32	12.54	11.3	3144	2.8
+store, session 2, warm TextEdit	store, 1 MB packs, V8 cache, V8 trigger	11.89	12.10	11.1	3134	2.6
+store, session 2, warm TextEdit	store, 1 MB packs, V8 cache at exit	10.66	10.93	10.0	3123	2.4
+store, session 2, warm TextEdit	native	3.91	3.98	4.1	578	2.3
+store, session 2, warm TextEdit	main 9b1269c	16.85	17.11	15.4	3359	2.3
+store, session 2, warm TextEdit	store, 1 MB packs	16.50	16.75	15.0	3318	2.4
+store, session 2, warm TextEdit	store, packs compiled by streaming	15.56	15.80	14.2	3379	3.1
+store, session 2, warm TextEdit	store, 1 MB packs, V8 cache, V8 trigger	13.69	13.94	12.6	3279	3.1
+store, session 2, warm TextEdit	store, 1 MB packs, V8 cache at exit	12.33	12.62	11.6	3145	3.1
+store, session 2, warm Calculator	native	5.44	5.54	5.7	600	3.5
+store, session 2, warm Calculator	main 9b1269c	18.86	19.16	17.2	3320	3.6
+store, session 2, warm Calculator	store, 1 MB packs	16.30	16.58	14.9	3267	4.3
+store, session 2, warm Calculator	store, 1 MB packs, V8 cache, V8 trigger	16.55	16.83	15.3	3325	3.8
+store, session 2, warm Calculator	store, 1 MB packs, V8 cache at exit	15.46	15.81	14.4	3310	4.2
+store, session 2, warm Calculator	native	4.46	4.55	4.6	592	4.4
+store, session 2, warm Calculator	main 9b1269c	18.58	18.88	16.7	3313	4.2
+store, session 2, warm Calculator	store, 1 MB packs	16.95	17.23	15.4	3260	4.0
+store, session 2, warm Calculator	store, 1 MB packs, V8 cache, V8 trigger	16.42	16.71	15.4	3332	4.0
+store, session 2, warm Calculator	store, 1 MB packs, V8 cache at exit	14.49	14.82	13.4	3312	4.9
+store, session 2, warm Calculator	native	5.49	5.59	5.7	599	4.6
+store, session 2, warm Calculator	main 9b1269c	19.89	20.21	18.0	3316	4.5
+store, session 2, warm Calculator	store, 1 MB packs	16.28	16.55	15.1	3277	4.7
+store, session 2, warm Calculator	store, 1 MB packs, V8 cache, V8 trigger	15.44	15.73	14.2	3325	4.4
+store, session 2, warm Calculator	store, 1 MB packs, V8 cache at exit	12.53	12.85	11.6	3209	4.3
+store, session 1, warm TextEdit	native	4.40	4.49	4.6	582	5.4
+store, session 1, warm TextEdit	main 9b1269c	18.02	18.32	16.4	3362	5.6
+store, session 1, warm TextEdit	store branch, no store	17.24	17.54	15.8	3355	5.2
+store, session 1, warm TextEdit	store, first launch	17.88	18.17	16.4	3351	5.2
+store, session 1, warm TextEdit	store, 1 MB packs	16.83	17.11	15.4	3322	5.4
+store, session 1, warm TextEdit	store, 1 MB packs, V8 cache, V8 trigger	14.90	15.15	13.8	3379	5.1
+store, session 1, warm TextEdit	store, 1 MB packs, V8 cache at exit	13.50	13.82	12.5	3250	4.8
+store, session 1, warm TextEdit	native	5.09	5.19	5.3	585	5.3
+store, session 1, warm TextEdit	main 9b1269c	19.84	20.14	17.9	3345	5.4
+store, session 1, warm TextEdit	store branch, no store	19.81	20.10	17.9	3330	5.5
+store, session 1, warm TextEdit	store, first launch	20.29	20.58	18.4	3337	7.1
+store, session 1, warm TextEdit	store, 1 MB packs	17.64	17.88	15.9	3299	7.1
+store, session 1, warm TextEdit	store, 1 MB packs, V8 cache, V8 trigger	15.37	15.63	14.1	3269	6.9
+store, session 1, warm TextEdit	store, 1 MB packs, V8 cache at exit	15.71	16.02	14.6	3354	6.3
+store, session 1, warm TextEdit	native	5.19	5.27	5.4	586	6.3
+store, session 1, warm TextEdit	main 9b1269c	19.19	19.49	17.4	3345	11.0
+store, session 1, warm TextEdit	store branch, no store	19.98	20.25	18.1	3337	9.8
+store, session 1, warm TextEdit	store, first launch	21.22	21.49	19.0	3343	8.8
+store, session 1, warm TextEdit	store, 1 MB packs	17.85	18.10	16.1	3310	8.2
+store, session 1, warm TextEdit	store, 1 MB packs, V8 cache, V8 trigger	16.78	17.05	15.6	3350	7.9
+store, session 1, warm TextEdit	store, 1 MB packs, V8 cache at exit	13.49	13.82	12.8	3256	7.5
+store, session 1, warm Calculator	native	4.89	4.99	5.1	596	7.1
+store, session 1, warm Calculator	main 9b1269c	19.70	20.03	18.0	3316	6.9
+store, session 1, warm Calculator	store, 1 MB packs, V8 cache, V8 trigger	17.00	17.31	16.0	3336	6.5
+store, session 1, warm Calculator	TextEdit-trained store and V8 cache	17.51	17.82	16.3	3336	5.4
+store, session 1, warm Calculator	native	5.59	5.69	5.9	598	5.0
+store, session 1, warm Calculator	main 9b1269c	19.72	20.03	17.7	3313	4.8
+store, session 1, warm Calculator	store, 1 MB packs, V8 cache, V8 trigger	16.87	17.17	15.7	3329	4.8
+store, session 1, warm Calculator	TextEdit-trained store and V8 cache	17.16	17.45	16.0	3331	4.5
+store, session 1, warm Calculator	native	4.75	4.85	5.1	592	4.3
+store, session 1, warm Calculator	main 9b1269c	19.02	19.34	17.3	3310	4.3
+store, session 1, warm Calculator	store, 1 MB packs, V8 cache, V8 trigger	15.97	16.26	14.9	3328	4.0
+store, session 1, warm Calculator	TextEdit-trained store and V8 cache	17.05	17.37	15.8	3326	4.1
+store, session 1, cold TextEdit	main 9b1269c	30.11	30.42	27.6	3493	4.0
+store, session 1, cold TextEdit	warm-TextEdit-trained store and V8 cache	27.06	27.35	25.3	3516	5.3
+store, session 1, cold TextEdit	native	8.34	8.43	8.5	622	4.9

@@ -11,7 +11,7 @@
 //                       the code it compiles, for later launches
 //                       (docs/wasm-emitter.md)
 //   CHAMPAGNE_WASM_TIER_V8CACHE  path of the v8cache addon
-//                       (docs/wasm-emitter/v8cache): the store's modules are
+//                       (tools/v8cache): the store's modules are
 //                       then compiled before the guest starts, through V8's
 //                       streaming API with the optimized code V8 serialized
 //                       for them in an earlier run, as a browser's code
@@ -133,7 +133,7 @@ Module.preRun = [() => {
 if (process.env.CHAMPAGNE_WASM_TIER_STORE && process.env.CHAMPAGNE_WASM_TIER_V8CACHE) {
   Module.preRun.push(() => {
     addRunDependency('tier-packs');
-    Module.tierStore.preload(UTF8ToString(_uc_tci_wasm_build()))
+    Module.tierStore.preload(UTF8ToString(_uc_tci_wasm_build() >>> 0))
       .catch((e) => console.error('tier store: ' + e))
       .finally(() => removeRunDependency('tier-packs'));
   });
