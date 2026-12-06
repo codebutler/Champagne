@@ -98,7 +98,7 @@ Reading the two sessions together:
 | | s | |
 | --- | --- | --- |
 | Compiled blocks | 3.88 | The guest's code as the tier compiled it. |
-| Translating blocks | 1.33 | Each of the launch's 11 processes translates its own blocks before any compiled function can be reused. Sharing translations was measured, before the database was seeded, to save 0.45 to 0.57 s of it ([shared-translations.md](shared-translations.md)). |
+| Translating blocks | 1.33 | Each of the launch's 11 processes translates its own blocks before any compiled function can be reused. Sharing translations was measured, before the database was seeded, to save 0.45 to 0.57 s of it ([shared-translations.md](shared-translations.md)). Since: a quarter fewer translations and no TLB scan after each, 1.5 s to 1.1 s by Unicorn's own counters ([benchmarks.md](benchmarks.md#findings)). |
 | Guest memory map changes in Unicorn | 0.96 | Every `uc_mem_map`, unmap and protect rebuilds the engine's view of guest memory (`memory_region_transaction_commit`: 0.75 s, most of it `generate_memory_topology` and `phys_page_compact`). Since changed in place: 0.4 s of commits became 0.01 ([benchmarks.md](benchmarks.md#findings)). |
 | The emulated kernel | 0.53 | System calls, Mach messages and files, less the memory map changes they cause. |
 | The interpreter | 0.45 | Blocks not yet hot, and the loop that enters compiled ones. |
