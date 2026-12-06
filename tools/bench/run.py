@@ -73,6 +73,9 @@ WORKLOADS = {
         argv=[TEXTEDIT], watchdog=(900, 3600),
         script=steps("type " + prose(4000, seed=7), "wait 5", "mark resizing",
                      *["drag 470,437,620,537; drag 620,537,470,437"] * 10, "wait 2")),
+    # TextEdit open with nothing to do for a minute: what an idle guest costs.
+    "textedit-idle": dict(
+        argv=[TEXTEDIT], watchdog=(600, 3600), script=steps("mark idle", "wait 60")),
     # Thirty multiplications typed on the keyboard, cleared in between.
     "calculator": dict(
         argv=[CALCULATOR], watchdog=(600, 3600),
