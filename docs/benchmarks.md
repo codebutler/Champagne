@@ -219,23 +219,94 @@ idle and scrolling (the minified JS function that shows as `u` is the idle
   here, so there is nothing to hand to the tier.
 * **Memory-map rebuilds** are `qemu_ram_alloc_from_ptr`,
   `phys_page_compact`, `render_memory_region` and `mmap`. Every Unicorn map
-  or unmap rebuilds the memory topology at a cost proportional to the number
+  or unmap rebuilt the memory topology at a cost proportional to the number
   of regions. Font Book's launch window makes about 1,100
   `vm_allocate`/`vm_deallocate` calls and 450 `mmap`s, plus out-of-line Mach
-  messages. Batching these commits needs a new Unicorn API; not done yet.
-* **`find_ram_offset`** (Unicorn) compares every RAM block with every other
-  once any block has been freed: O(n²) per mapping.
+  messages. Since changed in place (below).
+* **`find_ram_offset`** (Unicorn) compared every RAM block with every other
+  once any block had been freed: O(n²) per mapping. Also fixed below.
 * **Overlapping RAM ranges.** Before the first free, Unicorn hands out the
   end of `ram_list.last_block`. That block is the tail of a list sorted by
   size, not the highest block, so most mappings get the same RAM range.
   Aliasing is safe, since unmapping invalidates all translations in the
-  range, but it over-invalidates.
-* **A fix was tried and not landed.** A sorted, overlap-free search
+  range, but it over-invalidates. Unchanged.
+* **A first fix was tried and not landed.** A sorted, overlap-free search
   (branch `ram-offset-search`) gave no clear
   gain and an 8–10 % regression on the command-line workloads (wasm bc 2.50
-  → 2.70 s, Python 3.01 → 3.24 s). It is left for a closer look, together
-  with batching.
+  → 2.70 s, Python 3.01 → 3.24 s). What landed below leaves allocation
+  before the first free alone, and the command-line workloads did not move.
 
 **Other interactive work keeps up.** Calculator and TextEdit typing and
 editing keep their latency medians at 29–32 ms. Calculator costs 2.7× native
 CPU, with a p95 of 99 ms against 39 ms natively.
+
+**Since: memory-map changes in place** (Unicorn patches 0008 and 0009).
+Every `uc_mem_map_ptr`, `uc_mem_unmap` and `uc_mem_protect` ends in a
+"commit", and a commit rendered every region of the guest's memory into a
+new flat view and built a new page map for it. An `mprotect` of the middle
+of a region is four or five commits (unmap, map three pieces, mark one
+read-only). A warm TextEdit launch to its first document makes 5,460
+changes across its processes (3,700 regions mapped, 1,590 unmapped, 175
+protection changes): 10,600 views rendered, 692,000 ranges in all. Closing
+an engine added a commit for every region still mapped, 2,100 more.
+
+* **Changes are made in place.** A guest's memory is page-aligned RAM
+  regions that do not overlap, and for those the view is one range per
+  region: a commit now inserts, removes or re-marks that one range and its
+  one section in the page map. The page map is no longer compacted, so that
+  it can be changed (a lookup walks a level or two more, on a TLB miss), and
+  the section numbers of removed regions are used again. Anything else
+  (containers, priorities, MMIO, snapshots, an overlap, a lone region at
+  address 0) renders from scratch as before, and so does every change after
+  it until a rendered view is simple again. 5,450 of the launch's 5,460
+  changes are made in place; the rest are each process's first mapping.
+* **Closing an engine** takes every region out with one commit.
+* **A RAM address for a new block** is past the last live block while there
+  is room (always, on a 64-bit host), and otherwise the smallest gap that
+  fits among the blocks in address order, found by sorting them once.
+* **`CHAMPAGNE_MEMMAP=verify`** renders from scratch after every change made
+  in place and aborts if the view or the page map differs; `=rebuild` is the
+  old way. The native test suite passes with `verify` set, as do a TextEdit
+  launch (5,450 changes) and the new unit tests (13,000 random changes,
+  among them the cases a page map changed in place has to split).
+* **Two holes in how permissions reach the TLB**, found by those tests and
+  fixed in patch 0009. Both let a guest do what the kernel had not allowed,
+  on a page it had touched before. A region mapped read-only with
+  `uc_mem_map_ptr` was not marked read-only, so a page that was read first
+  got a TLB entry that let later stores through (patch 0003's fast path for
+  data pages skips the permission check; `uc_mem_protect` did mark it). And
+  a store that faulted on a page with no read permission left a TLB entry
+  that let later loads through.
+
+Time in commits, from counters in Unicorn (`CHAMPAGNE_UNICORN_TIMES`), for
+that launch: 317–350 ms natively and 380–460 ms under wasm before; 3.5 ms
+and 7–11 ms now. So this cost was nearly the same natively, not an excess
+of the wasm build.
+
+Warm TextEdit to its first document against `main` `9e2aa72`, interleaved,
+stores and Chrome profiles made afresh for both builds and trained alike
+(CPU s, median [range], launches). The Node and Chrome rows are compared
+within one outcome ([browser.md](browser.md#where-it-stands)):
+
+| | `main` | In place |
+| --- | --- | --- |
+| Native | 3.31 [3.17–3.68], 9 | 2.79 [2.49–3.02], 9 |
+| Node, no store | 13.6 [12.6–14.8], 8 | 13.6 [11.7–16.0], 8 |
+| Node, store and V8's cache, service first | 12.20 [11.44–12.34], 3 | 10.86 [10.59–11.50], 3 |
+| Chrome worker, service first | 9.79 [8.82–10.62], 7 | 9.06 [8.62–10.11], 5 |
+| Chrome worker, document first | 8.51 and 8.67 | 7.81 [7.38–8.14], 4 |
+
+Without a store the half second is lost in the noise of V8 compiling the
+tier's modules. All 42 renders compared are pixel-identical to native's.
+
+`tools/bench`, medians, interleaved (three rounds; eight for Font Book
+under wasm, whose runs vary most):
+
+| Workload | Native, `main` → in place | Wasm, `main` → in place |
+| --- | --- | --- |
+| Font Book scrolling, process CPU | 8.18 → 6.91 s | 33.4 → 29.1 s |
+| Font Book scrolling, steady busy CPU | 1.79 → 1.17 s | 15.2 → 11.4 s |
+| Font Book scrolling, latency median / p95 | 13 / 42 → 13 / 16 ms | 61 / 122 → 64 / 92 ms |
+| bc (process CPU) | 0.59 → 0.59 s | 2.60 → 2.62 s |
+| Python (process CPU) | 1.04 → 1.06 s | 2.89 → 2.84 s |
+

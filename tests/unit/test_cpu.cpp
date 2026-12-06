@@ -310,6 +310,210 @@ static void write_fault_resumes(bool hole) {
 TEST(cpu_write_fault_on_read_only_page_resumes_exactly) { write_fault_resumes(false); }
 TEST(cpu_write_fault_on_unmapped_page_resumes_exactly) { write_fault_resumes(true); }
 
+// Mapping, unmapping and protecting ranges in every order leaves the guest
+// seeing exactly the pages, contents and protections a model of them has.
+// Unicorn changes its view of guest memory in place (patch 0008); `mode` is
+// CHAMPAGNE_MEMMAP for the CPU: "verify" also checks every change against a
+// view rendered from scratch, "rebuild" is Unicorn's own way.
+namespace {
+struct MemoryMapProbe {
+    static constexpr uint64_t kPage = 0x1000, kCode = 0x300000000, kBase = 0x400000000;
+    struct NoTouch final : cpu::TrapHandler {
+        bool on_trap(cpu::ThreadState&) override { return false; }
+    };
+
+    std::unique_ptr<cpu::Cpu> c;
+    uint8_t* mem;
+    uint64_t pages;
+    std::vector<int> prot;              // per page: -1 unmapped, or its protection
+    uint64_t seed = 0x2545F4914F6CDD1Dull;
+    NoTouch handler;
+
+    MemoryMapProbe(const char* mode, uint64_t pages) : pages(pages), prot(pages, -1) {
+        setenv("CHAMPAGNE_MEMMAP", mode, 1);
+        c = cpu::create_backend()->create_cpu();
+        unsetenv("CHAMPAGNE_MEMMAP");
+        mem = host::allocate(pages * kPage);
+        for (uint64_t p = 0; p < pages; p++) std::memcpy(mem + p * kPage + 16, &p, 8);
+        uint8_t* code_mem = host::allocate(kPage);
+        // 0: mov rax,[rdi]; syscall        8: mov [rdi],rsi; syscall
+        const uint8_t prog[] = {0x48, 0x8b, 0x07, 0x0f, 0x05, 0x90, 0x90, 0x90, 0x48, 0x89, 0x37, 0x0f, 0x05};
+        std::memcpy(code_mem, prog, sizeof prog);
+        c->map(kCode, kPage, code_mem, cpu::kProtRead | cpu::kProtExec);
+    }
+    uint64_t random(uint64_t n) {
+        seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+        return seed % n;
+    }
+    void map(uint64_t first, uint64_t n, int p) {
+        c->map(kBase + first * kPage, n * kPage, mem + first * kPage, p);
+        for (uint64_t i = first; i < first + n; i++) prot[i] = p;
+    }
+    void unmap(uint64_t first, uint64_t n) {
+        c->unmap(kBase + first * kPage, n * kPage);
+        for (uint64_t i = first; i < first + n; i++) prot[i] = -1;
+    }
+    void protect(uint64_t first, uint64_t n, int p) {
+        c->protect(kBase + first * kPage, n * kPage, p);
+        for (uint64_t i = first; i < first + n; i++) prot[i] = p;
+    }
+    // The pages from `first` on that are all mapped, or all unmapped, as `first` is; at most `limit`.
+    uint64_t run_length(uint64_t first, uint64_t limit) const {
+        uint64_t n = 1;
+        while (n < limit && first + n < pages && (prot[first + n] < 0) == (prot[first] < 0)) n++;
+        return n;
+    }
+    // A load from page `p` and a store to it do what its protection says.
+    bool check(uint64_t p) {
+        if (p >= pages) return true;
+        const uint64_t at = kBase + p * kPage + 16;
+        cpu::ThreadState ts;
+        ts.gpr.rip = kCode;
+        ts.gpr.rdi = at;
+        const auto load = c->run(ts, handler);
+        bool ok = prot[p] >= 0 && (prot[p] & cpu::kProtRead)
+                      ? load.reason == cpu::Stop::Trap && ts.gpr.rax == p
+                      : load.reason == cpu::Stop::Fault && load.fault_addr == at && !load.fault_write;
+        cpu::ThreadState ws;
+        ws.gpr.rip = kCode + 8;
+        ws.gpr.rdi = at + 8;
+        ws.gpr.rsi = ++stores;
+        auto r = c->run(ws, handler);
+        uint64_t stored;
+        std::memcpy(&stored, mem + p * kPage + 24, 8);
+        if (prot[p] >= 0 && (prot[p] & cpu::kProtWrite)) ok &= r.reason == cpu::Stop::Trap && stored == stores;
+        else ok &= r.reason == cpu::Stop::Fault && r.fault_addr == at + 8 && r.fault_write && stored != stores;
+        if (!ok)
+            std::fprintf(stderr, "  page %llu (protection %d) behaves differently: load %d rax %#llx, store %d at %#llx write %d\n",
+                         (unsigned long long)p, prot[p], int(load.reason), (unsigned long long)ts.gpr.rax, int(r.reason),
+                         (unsigned long long)r.fault_addr, int(r.fault_write));
+        return ok;
+    }
+    bool check_around(uint64_t first, uint64_t n) {
+        bool ok = check(first) && check(first + n - 1) && check(first + n);
+        if (first > 0) ok &= check(first - 1);
+        for (int i = 0; i < 3; i++) ok &= check(random(pages));
+        return ok;
+    }
+    bool check_all() {
+        bool ok = true;
+        for (uint64_t p = 0; p < pages; p++) ok &= check(p);
+        return ok;
+    }
+    uint64_t stores = 0;
+};
+
+void memory_map_changes(const char* mode) {
+    // 2 MiB-aligned, and longer than 4 MiB: whole 2 MiB spans get one entry in
+    // Unicorn's page map, which later changes inside them have to split.
+    MemoryMapProbe m(mode, 1100);
+    const int prots[] = {cpu::kProtRead, cpu::kProtRead | cpu::kProtWrite, cpu::kProtNone};
+    bool ok = true;
+
+    m.map(0, 1024, cpu::kProtRead | cpu::kProtWrite);       // two whole spans
+    ok &= m.check_all();
+    m.unmap(700, 1);                                        // a page inside one
+    m.protect(100, 3, cpu::kProtRead);
+    ok &= m.check_around(700, 1) && m.check_around(100, 3);
+    m.unmap(0, 512);                                        // a whole span, then part of it again
+    m.map(17, 2, cpu::kProtRead);
+    ok &= m.check_all();
+
+    for (int op = 0; op < 1500 && ok; op++) {
+        const uint64_t first = m.random(m.pages);
+        const uint64_t limit = m.random(8) ? 1 + m.random(6) : 1 + m.random(600);
+        const uint64_t n = m.run_length(first, limit);
+        if (m.prot[first] < 0) m.map(first, n, prots[m.random(3)]);
+        else if (m.random(3)) m.unmap(first, n);
+        else m.protect(first, n, prots[m.random(3)]);
+        ok &= m.check_around(first, n);
+        if (op % 250 == 249) ok &= m.check_all();
+    }
+    CHECK(ok);
+
+    // More regions over a CPU's life than its page map has section numbers (4096).
+    for (uint64_t p = 0; p < m.pages; p++)
+        if (m.prot[p] >= 0) m.unmap(p, m.run_length(p, m.pages));
+    for (int i = 0; i < 5000; i++) {
+        const uint64_t p = uint64_t(i) % 7 * 3;
+        m.map(p, 2, cpu::kProtRead | cpu::kProtWrite);
+        if (i % 500 == 0) ok &= m.check_around(p, 2);
+        m.unmap(p, 2);
+    }
+    ok &= m.check_all();
+    CHECK(ok);
+}
+}  // namespace
+
+TEST(cpu_memory_map_changes_in_place) { memory_map_changes("verify"); }
+TEST(cpu_memory_map_changes_rebuilt) { memory_map_changes("rebuild"); }
+
+// One region at address 0 is by itself the root of Unicorn's view, which the
+// in-place path must not take for the guest's memory as a whole.
+TEST(cpu_memory_map_region_at_zero) {
+    setenv("CHAMPAGNE_MEMMAP", "verify", 1);
+    auto c = cpu::create_backend()->create_cpu();
+    unsetenv("CHAMPAGNE_MEMMAP");
+    uint8_t* low = host::allocate(0x2000);
+    uint8_t* high = host::allocate(0x1000);
+    const uint8_t prog[] = {0x48, 0x8b, 0x07, 0x0f, 0x05};  // mov rax,[rdi]; syscall
+    std::memcpy(low + 0x100, prog, sizeof prog);
+    const uint64_t value = 0x1122334455667788ull;
+    std::memcpy(high + 8, &value, 8);
+    Recorder h;
+    auto load = [&](uint64_t at) {
+        cpu::ThreadState ts;
+        ts.gpr.rip = 0x100;
+        ts.gpr.rdi = at;
+        return c->run(ts, h);
+    };
+    c->map(0, 0x2000, low, cpu::kProtRead | cpu::kProtExec);
+    CHECK(load(0x400000008).reason == cpu::Stop::Fault);
+    c->map(0x400000000, 0x1000, high, cpu::kProtRead);
+    CHECK(load(0x400000008).reason == cpu::Stop::Trap);
+    c->unmap(0x400000000, 0x1000);                          // the region at 0 is alone again
+    CHECK(load(0x400000008).reason == cpu::Stop::Fault);
+    c->map(0x400000000, 0x1000, high, cpu::kProtRead);
+    CHECK(load(0x400000008).reason == cpu::Stop::Trap);
+    c->unmap(0, 0x1000);                                    // splits it: code stays at 0x1000? no, unmapped
+    c->map(0, 0x1000, low, cpu::kProtRead | cpu::kProtExec);
+    CHECK(load(0x400000008).reason == cpu::Stop::Trap);
+}
+
+// Unicorn gives every mapping a range of "RAM addresses", past the last one
+// while there is room. On a 32-bit host (wasm32) there are only 4 GiB of
+// them: big mappings that come and go, each followed by a small one that
+// stays, use them up, and the search for a gap among the live ones takes over.
+TEST(cpu_memory_map_reuses_ram_addresses) {
+    auto c = cpu::create_backend()->create_cpu();
+    const uint64_t kBig = 512ull << 20, kCode = 0x300000000, kBase = 0x400000000, kSmall = 0x7000000000;
+    uint8_t* big = host::allocate(kBig);
+    uint8_t* small = host::allocate(0x1000 * 12);
+    uint8_t* code_mem = host::allocate(0x1000);
+    const uint8_t prog[] = {0x48, 0x8b, 0x07, 0x0f, 0x05};  // mov rax,[rdi]; syscall
+    std::memcpy(code_mem, prog, sizeof prog);
+    c->map(kCode, 0x1000, code_mem, cpu::kProtRead | cpu::kProtExec);
+    MemoryMapProbe::NoTouch h;
+    bool ok = true;
+    for (uint64_t i = 0; i < 12; i++) {
+        const uint64_t value = 0xabc000 + i;
+        std::memcpy(big + kBig - 8, &value, 8);
+        std::memcpy(small + i * 0x1000, &value, 8);
+        c->map(kBase, kBig, big, cpu::kProtRead | cpu::kProtWrite);
+        c->map(kSmall + i * 0x1000, 0x1000, small + i * 0x1000, cpu::kProtRead);
+        for (uint64_t at : {kBase + kBig - 8, kSmall + i * 0x1000}) {
+            cpu::ThreadState ts;
+            ts.gpr.rip = kCode;
+            ts.gpr.rdi = at;
+            const auto r = c->run(ts, h);
+            ok &= r.reason == cpu::Stop::Trap && ts.gpr.rax == value;
+        }
+        c->unmap(kBase, kBig);
+    }
+    CHECK(ok);
+    host::release(big, kBig);
+}
+
 #ifdef __EMSCRIPTEN__
 // The same tests with the tier on, so each fault, trap and budget stop above is
 // raised from compiled code. A test fails if a block it ran was not compiled.

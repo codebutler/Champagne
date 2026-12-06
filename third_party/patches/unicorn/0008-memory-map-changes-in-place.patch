@@ -1,0 +1,759 @@
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -269,6 +269,15 @@ static inline bool _hook_exists_bounded(struct list_item *cur, uint64_t addr)
+ typedef struct TargetPageBits TargetPageBits;
+ typedef struct TCGContext TCGContext;
+ 
++// Champagne: see uc_champagne_get_counters().
++extern uc_champagne_counters_t uc_champagne_counters;
++extern bool uc_champagne_counters_timed;
++uint64_t uc_champagne_clock_ns(void);
++static inline uint64_t uc_champagne_clock(void)
++{
++    return uc_champagne_counters_timed ? uc_champagne_clock_ns() : 0;
++}
++
+ struct uc_struct {
+     uc_arch arch;
+     uc_mode mode;
+@@ -439,6 +448,8 @@ struct uc_struct {
+     bool thread_executable_entry;
+     bool current_executable;
+     bool skip_sync_pc_on_exit;
++    // Champagne: how memory-map changes are made, a uc_champagne_memmap_mode
++    int champagne_memmap;
+ };
+ 
+ // Metadata stub for the variable-size cpu context used with uc_context_*()
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1458,6 +1458,43 @@ size_t uc_context_size(uc_engine *uc);
+ UNICORN_EXPORT
+ uc_err uc_context_free(uc_context *context);
+ 
++/*
++ Champagne: how uc_mem_map, uc_mem_unmap and uc_mem_protect update the
++ engine's view of guest memory. In place (the default): the one range and
++ section that changed, when the memory is plain RAM regions. Rebuild: render
++ every region again, as Unicorn does. Verify: in place, then compare with a
++ rebuild and abort if they differ.
++*/
++typedef enum uc_champagne_memmap_mode {
++    UC_CHAMPAGNE_MEMMAP_IN_PLACE = 0,
++    UC_CHAMPAGNE_MEMMAP_REBUILD,
++    UC_CHAMPAGNE_MEMMAP_VERIFY,
++} uc_champagne_memmap_mode;
++
++UNICORN_EXPORT
++uc_err uc_champagne_set_memmap(uc_engine *uc, uc_champagne_memmap_mode mode);
++
++/*
++ Champagne: counters over every engine of the process. The times are 0
++ unless uc_champagne_time_counters(true) was called first.
++*/
++typedef struct uc_champagne_counters_t {
++    uint64_t memmap_changes[4];     // commits: other, region added, removed, write protection changed
++    uint64_t memmap_in_place;       // of them, made in place
++    uint64_t memmap_rebuilds;       // views rendered from scratch
++    uint64_t memmap_rebuild_ranges; // and the ranges in them
++    uint64_t memmap_verified;
++    uint64_t memmap_ns;             // in commits
++    uint64_t translations;          // tb_gen_code calls
++    uint64_t translation_ns;
++} uc_champagne_counters_t;
++
++UNICORN_EXPORT
++void uc_champagne_get_counters(uc_champagne_counters_t *counters);
++
++UNICORN_EXPORT
++void uc_champagne_time_counters(bool on);
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -1729,10 +1729,27 @@ tb_link_page(struct uc_struct *uc, TranslationBlock *tb, tb_page_addr_t phys_pc,
+     return tb;
+ }
+ 
+-/* Called with mmap_lock held for user mode emulation.  */
++static TranslationBlock *tb_gen_code_untimed(CPUState *cpu,
++                                             target_ulong pc, target_ulong cs_base,
++                                             uint32_t flags, int cflags);
++
++// Champagne: counted, and timed when uc_champagne_time_counters() asked.
+ TranslationBlock *tb_gen_code(CPUState *cpu,
+                               target_ulong pc, target_ulong cs_base,
+                               uint32_t flags, int cflags)
++{
++    uint64_t began = uc_champagne_clock();
++    TranslationBlock *tb = tb_gen_code_untimed(cpu, pc, cs_base, flags, cflags);
++
++    uc_champagne_counters.translations++;
++    uc_champagne_counters.translation_ns += uc_champagne_clock() - began;
++    return tb;
++}
++
++/* Called with mmap_lock held for user mode emulation.  */
++static TranslationBlock *tb_gen_code_untimed(CPUState *cpu,
++                                             target_ulong pc, target_ulong cs_base,
++                                             uint32_t flags, int cflags)
+ {
+ #ifdef TARGET_ARM
+     struct uc_struct *uc = cpu->uc;
+--- a/qemu/exec.c
++++ b/qemu/exec.c
+@@ -73,6 +73,10 @@ typedef struct PhysPageMap {
+     unsigned nodes_nb_alloc;
+     Node *nodes;
+     MemoryRegionSection *sections;
++    // Champagne: the section numbers of regions removed in place, to use again.
++    uint16_t *free_sections;
++    unsigned free_nb;
++    unsigned free_nb_alloc;
+ } PhysPageMap;
+ 
+ struct AddressSpaceDispatch {
+@@ -83,6 +87,8 @@ struct AddressSpaceDispatch {
+     PhysPageEntry phys_map;
+     PhysPageMap map;
+     struct uc_struct *uc;
++    // Champagne: phys_page_set() only works on a map that was never compacted.
++    bool compacted;
+ };
+ 
+ #define SUBPAGE_IDX(addr) ((addr) & ~TARGET_PAGE_MASK)
+@@ -161,6 +167,19 @@ static void phys_page_set_level(PhysPageMap *map, PhysPageEntry *lp,
+             *index += step;
+             *nb -= step;
+         } else {
++            if (!lp->skip) {
++                // Champagne: this entry was set as one leaf for its whole span,
++                // and now part of the span changes (only possible when a map
++                // is changed in place): make it a node of such leaves first.
++                uint32_t section = lp->ptr, node = phys_map_node_alloc(map, true);
++                unsigned i;
++
++                for (i = 0; i < P_L2_SIZE; ++i) {
++                    map->nodes[node][i].ptr = section;
++                }
++                lp->skip = 1;
++                lp->ptr = node;
++            }
+             phys_page_set_level(map, lp, index, nb, leaf, level - 1);
+         }
+         ++lp;
+@@ -236,6 +255,7 @@ static void phys_page_compact(struct uc_struct *uc, PhysPageEntry *lp, Node *nod
+ 
+ void address_space_dispatch_compact(AddressSpaceDispatch *d)
+ {
++    d->compacted = true;
+     if (d->phys_map.skip) {
+         phys_page_compact(d->uc, &d->phys_map, d->map.nodes);
+     }
+@@ -278,6 +298,93 @@ static MemoryRegionSection *phys_page_find(AddressSpaceDispatch *d, hwaddr addr)
+     }
+ }
+ 
++// Champagne: changing a dispatch in place, for memory.c's flatview_change().
++// Each of these changes nothing when it returns false.
++
++static uint16_t phys_section_add(struct uc_struct *uc, PhysPageMap *map,
++                                 MemoryRegionSection *section);
++
++MemoryRegionSection *address_space_dispatch_find(AddressSpaceDispatch *d, hwaddr addr)
++{
++    return phys_page_find(d, addr);
++}
++
++// The section at @addr, if it is exactly @size bytes of @mr from its start.
++static MemoryRegionSection *dispatch_region_section(AddressSpaceDispatch *d, MemoryRegion *mr,
++                                                    hwaddr addr, uint64_t size)
++{
++    MemoryRegionSection *section = phys_page_find(d, addr);
++
++    if (section == &d->map.sections[PHYS_SECTION_UNASSIGNED] || section->mr != mr ||
++        section->offset_within_address_space != addr || section->offset_within_region ||
++        int128_gethi(section->size) || int128_getlo(section->size) != size) {
++        return NULL;
++    }
++    return section;
++}
++
++bool address_space_dispatch_add(AddressSpaceDispatch *d, MemoryRegionSection *section)
++{
++    PhysPageMap *map = &d->map;
++    uint16_t index;
++
++    if (d->compacted) {
++        return false;
++    }
++    if (map->free_nb) {
++        index = map->free_sections[--map->free_nb];
++        map->sections[index] = *section;
++    } else {
++        // Section numbers share an iotlb entry with a page-aligned address.
++        if (map->sections_nb >= TARGET_PAGE_SIZE - 1) {
++            return false;
++        }
++        index = phys_section_add(d->uc, map, section);
++    }
++    d->mru_section = NULL;
++    phys_page_set(d, section->offset_within_address_space >> TARGET_PAGE_BITS,
++                  int128_getlo(section->size) >> TARGET_PAGE_BITS, index);
++    return true;
++}
++
++bool address_space_dispatch_remove(AddressSpaceDispatch *d, MemoryRegion *mr, hwaddr addr, uint64_t size)
++{
++    PhysPageMap *map = &d->map;
++    MemoryRegionSection *section;
++    uint16_t index;
++
++    if (d->compacted) {
++        return false;
++    }
++    section = dispatch_region_section(d, mr, addr, size);
++    if (!section) {
++        return false;
++    }
++    index = section - map->sections;
++    if (map->free_nb == map->free_nb_alloc) {
++        map->free_nb_alloc = MAX(map->free_nb_alloc * 2, 16);
++        map->free_sections = g_renew(uint16_t, map->free_sections, map->free_nb_alloc);
++    }
++    map->free_sections[map->free_nb++] = index;
++    // The region is about to be freed: leave nothing that points to it.
++    *section = map->sections[PHYS_SECTION_UNASSIGNED];
++    d->mru_section = NULL;
++    phys_page_set(d, addr >> TARGET_PAGE_BITS, size >> TARGET_PAGE_BITS, PHYS_SECTION_UNASSIGNED);
++    return true;
++}
++
++bool address_space_dispatch_set_readonly(AddressSpaceDispatch *d, MemoryRegion *mr, hwaddr addr,
++                                         uint64_t size, bool readonly)
++{
++    MemoryRegionSection *section = dispatch_region_section(d, mr, addr, size);
++
++    if (!section) {
++        return false;
++    }
++    section->readonly = readonly;
++    return true;
++}
++
+ /* Called from RCU critical section */
+ static MemoryRegionSection *address_space_lookup_region(AddressSpaceDispatch *d,
+                                                         hwaddr addr,
+@@ -864,6 +971,7 @@ static void phys_sections_free(PhysPageMap *map)
+     }
+     g_free(map->sections);
+     g_free(map->nodes);
++    g_free(map->free_sections);
+ }
+ 
+ static void register_subpage(struct uc_struct *uc, FlatView *fv, MemoryRegionSection *section)
+@@ -968,13 +1076,20 @@ static ram_addr_t find_ram_offset_last(struct uc_struct *uc, ram_addr_t size)
+     return result;
+ }
+ 
++static int ram_block_offset_cmp(const void *a, const void *b)
++{
++    ram_addr_t x = (*(RAMBlock *const *)a)->offset, y = (*(RAMBlock *const *)b)->offset;
++
++    return x < y ? -1 : x > y;
++}
++
+ /* Allocate space within the ram_addr_t space that governs the
+  * dirty bitmaps.
+  * Called with the ramlist lock held.
+  */
+ static ram_addr_t find_ram_offset(struct uc_struct *uc, ram_addr_t size)
+ {
+-    RAMBlock *block, *next_block;
++    RAMBlock *block;
+     ram_addr_t offset = RAM_ADDR_MAX, mingap = RAM_ADDR_MAX;
+ 
+     assert(size != 0); /* it would hand out same offset multiple times */
+@@ -987,32 +1102,61 @@ static ram_addr_t find_ram_offset(struct uc_struct *uc, ram_addr_t size)
+         return find_ram_offset_last(uc, size);
+     }
+ 
+-    RAMBLOCK_FOREACH(block) {
+-        ram_addr_t candidate, next = RAM_ADDR_MAX;
++    // Champagne: this compared every block with every other one at each
++    // allocation once any block had been freed, and a guest that maps and
++    // unmaps has hundreds of blocks. Past the last block there is nearly
++    // always room; when there is not, look for the smallest gap that fits
++    // among the blocks in address order.
++    {
++        ram_addr_t end = 0, candidate, next;
++        RAMBlock **sorted;
++        unsigned count = 0, i, j;
+ 
+-        /* Align blocks to start on a 'long' in the bitmap
+-         * which makes the bitmap sync'ing take the fast path.
+-         */
+-        candidate = block->offset + block->max_length;
+-        candidate = ROUND_UP(candidate, BITS_PER_LONG << TARGET_PAGE_BITS);
++        RAMBLOCK_FOREACH(block) {
++            end = MAX(end, block->offset + block->max_length);
++            count++;
++        }
++        candidate = ROUND_UP(end, BITS_PER_LONG << TARGET_PAGE_BITS);
++        if (candidate >= end && RAM_ADDR_MAX - candidate >= size) {
++            return candidate;
++        }
+ 
+-        /* Search for the closest following block
+-         * and find the gap.
+-         */
+-        RAMBLOCK_FOREACH(next_block) {
+-            if (next_block->offset >= candidate) {
+-                next = MIN(next, next_block->offset);
++        sorted = g_new(RAMBlock *, count);
++        count = 0;
++        RAMBLOCK_FOREACH(block) {
++            sorted[count++] = block;
++        }
++        qsort(sorted, count, sizeof(*sorted), ram_block_offset_cmp);
++        for (i = 0; i < count; i++) {
++            /* Align blocks to start on a 'long' in the bitmap
++             * which makes the bitmap sync'ing take the fast path.
++             */
++            candidate = sorted[i]->offset + sorted[i]->max_length;
++            candidate = ROUND_UP(candidate, BITS_PER_LONG << TARGET_PAGE_BITS);
++
++            if (candidate < sorted[i]->offset) {
++                continue; /* past the end of the address space */
++            }
++
++            /* The closest following block, and so the gap. */
++            next = RAM_ADDR_MAX;
++            for (j = i + 1; j < count; j++) {
++                if (sorted[j]->offset >= candidate) {
++                    next = sorted[j]->offset;
++                    break;
++                }
++            }
++
++            /* If it fits remember our place and remember the size
++             * of gap, but keep going so that we might find a smaller
++             * gap to fill so avoiding fragmentation.
++             */
++            if (next >= candidate && next - candidate >= size && next - candidate < mingap) {
++                offset = candidate;
++                mingap = next - candidate;
+             }
+         }
+-
+-        /* If it fits remember our place and remember the size
+-         * of gap, but keep going so that we might find a smaller
+-         * gap to fill so avoiding fragmentation.
+-         */
+-        if (next - candidate >= size && next - candidate < mingap) {
+-            offset = candidate;
+-            mingap = next - candidate;
+-        }
++        g_free(sorted);
+     }
+ 
+     if (offset == RAM_ADDR_MAX) {
+@@ -1470,6 +1614,7 @@ void address_space_dispatch_clear(AddressSpaceDispatch *d)
+     }
+     g_free(d->map.sections);
+     g_free(d->map.nodes);
++    g_free(d->map.free_sections);
+     g_free(d);
+ }
+ 
+--- a/qemu/include/exec/memory-internal.h
++++ b/qemu/include/exec/memory-internal.h
+@@ -44,6 +44,12 @@ bool memory_region_access_valid(struct uc_struct *uc, MemoryRegion *mr, hwaddr a
+ void flatview_add_to_dispatch(struct uc_struct *uc, FlatView *fv, MemoryRegionSection *section);
+ AddressSpaceDispatch *address_space_dispatch_new(struct uc_struct *uc, FlatView *fv);
+ void address_space_dispatch_compact(AddressSpaceDispatch *d);
++// Champagne: changing a dispatch in place (exec.c).
++MemoryRegionSection *address_space_dispatch_find(AddressSpaceDispatch *d, hwaddr addr);
++bool address_space_dispatch_add(AddressSpaceDispatch *d, MemoryRegionSection *section);
++bool address_space_dispatch_remove(AddressSpaceDispatch *d, MemoryRegion *mr, hwaddr addr, uint64_t size);
++bool address_space_dispatch_set_readonly(AddressSpaceDispatch *d, MemoryRegion *mr, hwaddr addr,
++                                         uint64_t size, bool readonly);
+ void address_space_dispatch_free(AddressSpaceDispatch *d);
+ void address_space_dispatch_clear(AddressSpaceDispatch *d);
+ 
+--- a/qemu/include/exec/memory.h
++++ b/qemu/include/exec/memory.h
+@@ -445,6 +445,9 @@ struct FlatView {
+     unsigned nr_allocated;
+     struct AddressSpaceDispatch *dispatch;
+     MemoryRegion *root;
++    // Champagne: one whole range per top-level RAM region and nothing else,
++    // so a region can be added, removed or write-protected in place.
++    bool simple;
+ };
+ 
+ static inline FlatView *address_space_to_flatview(AddressSpace *as)
+--- a/qemu/softmmu/memory.c
++++ b/qemu/softmmu/memory.c
+@@ -28,6 +28,10 @@
+ 
+ void memory_region_transaction_begin(void);
+ static void memory_region_transaction_commit(MemoryRegion *mr);
++// Champagne: what a commit changed, when it is one region of the guest's
++// memory (see flatview_change()).
++enum { MEMMAP_OTHER, MEMMAP_ADD, MEMMAP_REMOVE, MEMMAP_READONLY };
++static void memory_region_transaction_commit_change(MemoryRegion *mr, int kind, MemoryRegion *changed);
+ static void memory_region_destructor_container(MemoryRegion *mr);
+ 
+ typedef struct AddrRange AddrRange;
+@@ -324,10 +328,21 @@ int memory_free(struct uc_struct *uc)
+ {
+     MemoryRegion *subregion, *subregion_next;
+     MemoryRegion *mr = uc->system_memory;
++    QTAILQ_HEAD(, MemoryRegion) removed;
+ 
++    // Champagne: take every region out of the view with one commit, where
++    // there was a commit (rendering all that were left) for each of them.
++    QTAILQ_INIT(&removed);
+     QTAILQ_FOREACH_SAFE(subregion, &mr->subregions, subregions_link, subregion_next) {
+         subregion->enabled = false;
+-        memory_region_del_subregion(uc->system_memory, subregion);
++        subregion->container = NULL;
++        QTAILQ_REMOVE(&mr->subregions, subregion, subregions_link);
++        QTAILQ_INSERT_TAIL(&removed, subregion, subregions_link);
++    }
++    uc->memory_region_update_pending = true;
++    memory_region_transaction_commit(mr);
++    QTAILQ_FOREACH_SAFE(subregion, &removed, subregions_link, subregion_next) {
++        QTAILQ_REMOVE(&removed, subregion, subregions_link);
+         subregion->destructor(subregion);
+         /* destroy subregion */
+         g_free(subregion);
+@@ -829,6 +844,8 @@ static MemoryRegion *memory_region_get_flatview_root(MemoryRegion *mr)
+     return NULL;
+ }
+ 
++static bool flatview_is_simple(struct uc_struct *uc, FlatView *view);
++
+ /* Render a memory topology into a list of disjoint absolute ranges. */
+ static FlatView *generate_memory_topology(struct uc_struct *uc, MemoryRegion *mr)
+ {
+@@ -850,12 +867,205 @@ static FlatView *generate_memory_topology(struct uc_struct *uc, MemoryRegion *mr
+             section_from_flat_range(&view->ranges[i], view);
+         flatview_add_to_dispatch(uc, view, &mrs);
+     }
+-    address_space_dispatch_compact(view->dispatch);
++    // Champagne: the dispatch is not compacted, so that it can be changed in
++    // place; a lookup walks a level or two more, on a TLB miss.
++    view->simple = flatview_is_simple(uc, view);
+     g_hash_table_replace(uc->flat_views, mr, view);
++    uc_champagne_counters.memmap_rebuilds++;
++    uc_champagne_counters.memmap_rebuild_ranges += view->nr;
+ 
+     return view;
+ }
+ 
++// Champagne: changing the view of guest memory in place.
++//
++// Every uc_mem_map, unmap and protect ends in a commit, and a commit used to
++// render every region into a new view and build a new dispatch for it: work
++// proportional to the number of mappings, for each change to one of them. A
++// guest's memory is top-level, page-aligned RAM regions that do not overlap,
++// and for those a view is simply one range per region, so adding, removing or
++// write-protecting one is a change to one range and one section. Anything
++// else (containers, priorities, MMIO, snapshots, overlaps) makes the view not
++// "simple", and then every commit renders from scratch as before.
++
++static bool memmap_region_simple(MemoryRegion *mr)
++{
++    return mr->enabled && mr->ram && mr->terminates && !mr->priority &&
++           QTAILQ_EMPTY(&mr->subregions) && !int128_gethi(mr->size) &&
++           int128_getlo(mr->size) && !(int128_getlo(mr->size) & ~TARGET_PAGE_MASK) &&
++           !(mr->addr & ~TARGET_PAGE_MASK);
++}
++
++// Whether @view, just rendered, is one whole range per region of system
++// memory, all of them simple.
++static bool flatview_is_simple(struct uc_struct *uc, FlatView *view)
++{
++    MemoryRegion *mr;
++    unsigned i, regions = 0;
++
++    if (view->root != uc->system_memory || uc->snapshot_level) {
++        return false;
++    }
++    QTAILQ_FOREACH(mr, &uc->system_memory->subregions, subregions_link) {
++        if (!memmap_region_simple(mr)) {
++            return false;
++        }
++        regions++;
++    }
++    if (regions != view->nr) {
++        return false;
++    }
++    for (i = 0; i < view->nr; i++) {
++        FlatRange *fr = &view->ranges[i];
++
++        if (fr->mr->container != uc->system_memory || fr->offset_in_region ||
++            int128_ne(fr->addr.start, int128_make64(fr->mr->addr)) ||
++            int128_ne(fr->addr.size, fr->mr->size) || fr->readonly != fr->mr->readonly) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// The first range of @view that starts at or after @addr.
++static unsigned flatview_lower_bound(FlatView *view, hwaddr addr)
++{
++    unsigned lo = 0, hi = view->nr;
++
++    while (lo < hi) {
++        unsigned mid = lo + (hi - lo) / 2;
++
++        if (int128_getlo(view->ranges[mid].addr.start) < addr) {
++            lo = mid + 1;
++        } else {
++            hi = mid;
++        }
++    }
++    return lo;
++}
++
++// Makes the change @kind to @mr in the current view, if it can be made in
++// place. The view is untouched when this returns false.
++static bool flatview_change(struct uc_struct *uc, int kind, MemoryRegion *mr)
++{
++    FlatView *view = uc->address_space_memory.current_map;
++    AddressSpace *as;
++    FlatRange fr, *at;
++    hwaddr addr;
++    uint64_t size;
++    unsigned pos;
++
++    if (kind == MEMMAP_OTHER || uc->champagne_memmap == UC_CHAMPAGNE_MEMMAP_REBUILD ||
++        !view || !view->simple || !view->dispatch || uc->snapshot_level || !memmap_region_simple(mr)) {
++        return false;
++    }
++    if (mr->container != (kind == MEMMAP_REMOVE ? NULL : uc->system_memory)) {
++        return false;
++    }
++    QTAILQ_FOREACH(as, &uc->address_spaces, address_spaces_link) {
++        if (as->root == uc->system_memory && as->current_map != view) {
++            return false;
++        }
++    }
++    addr = mr->addr;
++    size = int128_getlo(mr->size);
++    pos = flatview_lower_bound(view, addr);
++    at = &view->ranges[pos];
++
++    if (kind == MEMMAP_ADD) {
++        if (pos > 0 && int128_gt(addrrange_end(at[-1].addr), int128_make64(addr))) {
++            return false;
++        }
++        if (pos < view->nr && int128_getlo(at->addr.start) - addr < size) {
++            return false;
++        }
++        fr.mr = mr;
++        fr.offset_in_region = 0;
++        fr.addr = addrrange_make(int128_make64(addr), mr->size);
++        fr.readonly = mr->readonly;
++        {
++            MemoryRegionSection section = section_from_flat_range(&fr, view);
++
++            if (!address_space_dispatch_add(view->dispatch, &section)) {
++                return false;
++            }
++        }
++        flatview_insert(view, pos, &fr);
++        return true;
++    }
++
++    if (pos == view->nr || at->mr != mr || int128_getlo(at->addr.start) != addr ||
++        int128_ne(at->addr.size, mr->size) || at->offset_in_region) {
++        return false;
++    }
++    if (kind == MEMMAP_REMOVE) {
++        if (!address_space_dispatch_remove(view->dispatch, mr, addr, size)) {
++            return false;
++        }
++        memmove(at, at + 1, (view->nr - pos - 1) * sizeof(FlatRange));
++        view->nr--;
++        return true;
++    }
++    if (!address_space_dispatch_set_readonly(view->dispatch, mr, addr, size, mr->readonly)) {
++        return false;
++    }
++    at->readonly = mr->readonly;
++    return true;
++}
++
++// UC_CHAMPAGNE_MEMMAP_VERIFY: after a change in place, the view and its
++// dispatch must be what rendering from scratch gives.
++static void flatview_verify(struct uc_struct *uc, int kind, MemoryRegion *mr)
++{
++    FlatView *view = uc->address_space_memory.current_map;
++    FlatView *fresh = flatview_new(uc->system_memory);
++    MemoryRegionSection *unassigned = address_space_dispatch_find(view->dispatch, 0);
++    const char *wrong = NULL;
++    hwaddr at = 0, gap = 0;
++    unsigned i;
++
++    render_memory_region(fresh, uc->system_memory, int128_zero(),
++                         addrrange_make(int128_zero(), int128_2_64()), false);
++    flatview_simplify(fresh);
++    if (fresh->nr != view->nr) {
++        wrong = "the number of ranges";
++    }
++    for (i = 0; !wrong && i < view->nr; i++) {
++        FlatRange *fr = &view->ranges[i];
++        hwaddr start = int128_getlo(fr->addr.start), last = start + int128_getlo(fr->addr.size) - 1;
++        MemoryRegionSection *first = address_space_dispatch_find(view->dispatch, start);
++        MemoryRegionSection *end = address_space_dispatch_find(view->dispatch, last);
++
++        at = start;
++        if (!flatrange_equal(fr, &fresh->ranges[i])) {
++            wrong = "a range";
++        } else if (first != end || first->mr != fr->mr || first->offset_within_address_space != start ||
++                   int128_ne(first->size, fr->addr.size) || first->offset_within_region ||
++                   first->readonly != fr->readonly || first->fv != view) {
++            wrong = "a range's section";
++        } else if (gap < start && (address_space_dispatch_find(view->dispatch, gap)->mr != &uc->io_mem_unassigned ||
++                                   address_space_dispatch_find(view->dispatch, start - 1)->mr != &uc->io_mem_unassigned)) {
++            wrong = "the gap before a range";
++        }
++        gap = last + 1;
++    }
++    if (!wrong && view->nr && gap && address_space_dispatch_find(view->dispatch, gap)->mr != &uc->io_mem_unassigned) {
++        wrong = "the gap after the last range";
++    }
++    if (!wrong && unassigned->mr != &uc->io_mem_unassigned && (!view->nr || int128_nz(view->ranges[0].addr.start))) {
++        wrong = "address 0";
++    }
++    if (wrong) {
++        fprintf(stderr, "champagne: memory map changed in place differs from a rebuild: %s at 0x%" PRIx64
++                " (change %d to 0x%" PRIx64 "+0x%" PRIx64 ", %u ranges)\n", wrong, (uint64_t)at, kind,
++                (uint64_t)mr->addr, (uint64_t)int128_getlo(mr->size), view->nr);
++        abort();
++    }
++    g_free(fresh->ranges);
++    g_free(fresh);
++    uc_champagne_counters.memmap_verified++;
++}
++
+ FlatView *address_space_get_flatview(AddressSpace *as)
+ {
+     FlatView *view;
+@@ -1078,15 +1288,29 @@ void memory_region_transaction_begin(void)
+ 
+ static void memory_region_transaction_commit(MemoryRegion *mr)
+ {
++    memory_region_transaction_commit_change(mr, MEMMAP_OTHER, NULL);
++}
++
++static void memory_region_transaction_commit_change(MemoryRegion *mr, int kind, MemoryRegion *changed)
++{
++    struct uc_struct *uc = mr->uc;
+     AddressSpace *as = memory_region_to_address_space(mr);
+     FlatView *fv = NULL;
++    uint64_t began;
+     if (as)
+         fv = address_space_to_flatview(as);
+ 
+     if (mr->uc->memory_region_update_pending) {
++        began = uc_champagne_clock();
++        uc_champagne_counters.memmap_changes[kind]++;
+         MEMORY_LISTENER_CALL_GLOBAL(mr->uc, begin, Forward);
+ 
+-        if (!fv || !flatview_update(fv, mr)) {
++        if (flatview_change(uc, kind, changed)) {
++            uc_champagne_counters.memmap_in_place++;
++            if (uc->champagne_memmap == UC_CHAMPAGNE_MEMMAP_VERIFY) {
++                flatview_verify(uc, kind, changed);
++            }
++        } else if (!fv || !flatview_update(fv, mr)) {
+             flatviews_reset(mr->uc);
+             QTAILQ_FOREACH(as, &mr->uc->address_spaces, address_spaces_link) {
+                 address_space_set_flatview(as);
+@@ -1095,6 +1319,7 @@ static void memory_region_transaction_commit(MemoryRegion *mr)
+ 
+         mr->uc->memory_region_update_pending = false;
+         MEMORY_LISTENER_CALL_GLOBAL(mr->uc, commit, Forward);
++        uc_champagne_counters.memmap_ns += uc_champagne_clock() - began;
+     }
+ }
+ 
+@@ -1301,7 +1526,7 @@ void memory_region_set_readonly(MemoryRegion *mr, bool readonly)
+         memory_region_transaction_begin();
+         mr->readonly = readonly;
+         mr->uc->memory_region_update_pending |= mr->enabled;
+-        memory_region_transaction_commit(mr);
++        memory_region_transaction_commit_change(mr, MEMMAP_READONLY, mr);
+     }
+ }
+ 
+@@ -1349,7 +1574,7 @@ static void memory_region_update_container_subregions(MemoryRegion *subregion)
+ 
+ done:
+     mr->uc->memory_region_update_pending = true;
+-    memory_region_transaction_commit(subregion);
++    memory_region_transaction_commit_change(subregion, MEMMAP_ADD, subregion);
+ }
+ 
+ static void memory_region_add_subregion_common(MemoryRegion *mr,
+@@ -1388,7 +1613,7 @@ void memory_region_del_subregion(MemoryRegion *mr,
+     subregion->container = NULL;
+     QTAILQ_REMOVE(&mr->subregions, subregion, subregions_link);
+     mr->uc->memory_region_update_pending = true;
+-    memory_region_transaction_commit(mr);
++    memory_region_transaction_commit_change(mr, MEMMAP_REMOVE, subregion);
+ }
+ 
+ static int cmp_flatrange_addr(const void *addr_, const void *fr_)
+--- a/uc.c
++++ b/uc.c
+@@ -3120,3 +3120,41 @@ void trace_end(uc_tracer *tracer, trace_loc loc, const char *fmt, ...)
+             (double)(end - tracer->starts[loc]) / (double)(1000));
+ }
+ #endif
++
++// Champagne: counters, and how the memory map is updated (unicorn.h).
++uc_champagne_counters_t uc_champagne_counters;
++bool uc_champagne_counters_timed;
++
++uint64_t uc_champagne_clock_ns(void)
++{
++#ifdef _WIN32
++    return 0;
++#else
++    struct timespec ts;
++
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (uint64_t)ts.tv_sec * 1000000000u + ts.tv_nsec;
++#endif
++}
++
++UNICORN_EXPORT
++void uc_champagne_get_counters(uc_champagne_counters_t *counters)
++{
++    *counters = uc_champagne_counters;
++}
++
++UNICORN_EXPORT
++void uc_champagne_time_counters(bool on)
++{
++    uc_champagne_counters_timed = on;
++}
++
++UNICORN_EXPORT
++uc_err uc_champagne_set_memmap(uc_engine *uc, uc_champagne_memmap_mode mode)
++{
++    if (mode > UC_CHAMPAGNE_MEMMAP_VERIFY) {
++        return UC_ERR_ARG;
++    }
++    uc->champagne_memmap = mode;
++    return UC_ERR_OK;
++}
