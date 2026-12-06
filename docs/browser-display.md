@@ -28,6 +28,11 @@ page ── input ring (SharedArrayBuffer) ────────────�
   word), and `Display::pump`, which `HostSink`'s poller calls on the kernel's
   thread, takes the records. An idle guest uses no CPU and still reacts at
   once.
+* **Minimized windows.** A window the guest minimized (its yellow button,
+  Window > Minimize) is ordered out with `minimized: true` in its update;
+  the embedder shows it as its own minimized window. `ring.restore(id)` asks
+  for it back, as clicking its Dock tile does: the application restores it
+  and orders it in again (`docs/dock.md`).
 * **Ending.** `ring.end()` asks the kernel to stop (`Kernel::request_stop`);
   the launcher exits within a time slice, so its exit work (the tier's store,
   the overlay's last changes) runs.

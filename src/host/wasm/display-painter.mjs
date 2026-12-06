@@ -9,7 +9,8 @@
 //
 // Options (all optional):
 //   window(info)  each window update without its pixels: { id, x, y, width,
-//                 height, level, visible, alpha, restack, shadow, framed }
+//                 height, level, visible, minimized, alpha, restack, shadow,
+//                 framed }
 //                 (framed: it carried a frame), so the embedder can place it
 //   close(id)     the window is gone
 //   drawn(id, width, height)

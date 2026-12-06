@@ -501,10 +501,29 @@ void WindowServer::set_ordered(Window& w, bool on, bool front) {
     if (on && (!w.ordered || front)) raise(w, front);
     if (w.ordered == on) return;
     w.ordered = on;
+    if (on) w.minimized = false;
     fill_window_info(w);
     CHP_LOG(Ws, "window {} ordered {}", w.wid, on ? "in" : "out");
     if (on && w.conn && !front_) activate(*w.conn);  // the first application to show a window
     notify(w, kOrdered);
+}
+
+void WindowServer::set_minimized(uint32_t wid, bool on) {
+    auto it = windows_.find(wid);
+    if (it == windows_.end() || it->second->minimized == on) return;
+    it->second->minimized = on;
+    if (on) last_minimized_ = wid;
+    CHP_LOG(Ws, "window {} {}", wid, on ? "minimized" : "no longer minimized");
+    // Ordered out already: say so now (otherwise the order-out says it).
+    if (!it->second->ordered) notify(*it->second, kOrdered);
+}
+
+void WindowServer::restore_minimized(uint32_t wid) {
+    if (!wid) wid = last_minimized_;
+    auto it = windows_.find(wid);
+    if (it == windows_.end() || !it->second->minimized) return;
+    CHP_LOG(Ws, "window {}: restore asked", wid);
+    if (dock_restore_) dock_restore_(wid);
 }
 
 void WindowServer::reshape(Window* w, const std::vector<int32_t>& region) {

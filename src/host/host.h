@@ -263,6 +263,7 @@ struct WindowUpdate {
     float shadow_std = 0, shadow_density = 0;
     int shadow_dx = 0, shadow_dy = 0;
     int restack = 0;                            // 1: to the front, -1: to the back
+    bool minimized = false;                     // not visible: in the Dock (the host shows it minimized)
 };
 
 class Display {
@@ -283,6 +284,8 @@ public:
         std::function<void(double gx, double gy, double dy, double dx, double py, double px, bool continuous)> scroll;
         // The host asks to end the session (its window or tab is closing).
         std::function<void()> end;
+        // The host asks for a minimized window back (its own restore).
+        std::function<void(uint32_t id)> restore;
     };
     // Thread-safe. Once it returns, the previous handlers are never called
     // again (set_input({}) before destroying what they point to).

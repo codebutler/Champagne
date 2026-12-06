@@ -23,6 +23,8 @@ export interface WindowInfo {
   /** The guest's CGWindowLevel: 0 normal, 3 floating, 8 modal panel, 24 the menu bar, 101 pop-up menus. */
   readonly level: number;
   readonly visible: boolean;
+  /** Not visible because it is minimized (in the Dock): the embedder shows it minimized, and asks for it back with the input ring's restore(id). */
+  readonly minimized: boolean;
   readonly alpha: number;
   /** 1: to the front, -1: to the back, 0: unchanged. */
   readonly restack: number;
