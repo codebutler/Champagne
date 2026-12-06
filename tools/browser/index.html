@@ -12,9 +12,10 @@
 <pre id="log"></pre>
 <script type="module">
 // The page of the browser host. champagneStart(config) starts the launcher in a worker and resolves
-// with { status, marks, stdout, stderr, files, ... } when the guest has exited. config: see
-// src/host/wasm/browser.js, plus arguments (the launcher's command line after --root and --overlay)
-// and serviceWorker: true to serve the store from Cache Storage.
+// with { status, marks, stdout, stderr, files, ... } when the guest has exited. config is the
+// worker's (worker.js), with arguments being the launcher's command line after --root and
+// --overlay, plus serviceWorker: true to serve the store from Cache Storage and keepWorker: true
+// to leave the worker alive after the guest exits.
 const status = document.getElementById('status'), log = document.getElementById('log');
 window.champagneStart = async (config) => {
   if (!crossOriginIsolated) throw new Error('this page is not cross-origin isolated');
@@ -44,7 +45,7 @@ window.champagneStart = async (config) => {
         resolve({ ...result, ...data, type: undefined, elapsed: performance.now() - result.created });
       }
     };
-    worker.postMessage({ root: '/root.img', store: null, ...config,
+    worker.postMessage({ root: '/root.img', seed: null, persist: false, env: {}, store: null, storeCache: false, ...config,
       arguments: ['--root', '/guest', '--overlay', '/overlay', ...config.arguments] });
   });
 };

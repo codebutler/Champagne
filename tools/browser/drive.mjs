@@ -2,7 +2,10 @@
 //
 //   node tools/browser/drive.mjs --build BUILD --root ROOT.img [--seed OVERLAY.json] [--store DIR]
 //       [--store-cache] [--persist] [--profile DIR] [--out DIR] [--env NAME=VALUE]... [--trace]
-//       [--chrome-flag FLAG]... [--linger MS] -- LAUNCHER ARGUMENTS
+//       [--chrome-flag FLAG]... [--linger MS] [--keep-worker] [--port N] -- LAUNCHER ARGUMENTS
+//
+// --linger keeps the page open after the guest exits, and --keep-worker its worker with it:
+// what a tab left open would give V8 time to cache.
 //
 // BUILD is a tools/build-node-wasm.sh build made with CHAMPAGNE_BROWSER=ON. The profile directory
 // is Chrome's; keep it between runs for its caches (V8's code cache among them). Prints one JSON
@@ -24,7 +27,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a === '--') { rest = argv.slice(i + 1); break; }
   else if (a === '--env') { const [name, ...v] = value().split('='); options.env[name] = v.join('='); }
   else if (a === '--chrome-flag') options.flags.push(value());
-  else if (a === '--trace' || a === '--store-cache' || a === '--persist') options[a.slice(2)] = true;
+  else if (a === '--trace' || a === '--store-cache' || a === '--persist' || a === '--keep-worker') options[a.slice(2)] = true;
   else if (a.startsWith('--')) options[a.slice(2)] = value();
 }
 if (!options.build || !options.root || !rest.length) {
@@ -36,7 +39,8 @@ const mounts = ['index.html=' + path.join(here, 'index.html'), 'worker.js=' + pa
   'sw.js=' + path.join(here, 'sw.js'), 'launcher=' + path.join(options.build, 'launcher'), 'root.img=' + options.root];
 if (options.seed) mounts.push('seed.json=' + options.seed);
 if (options.store) { fs.mkdirSync(options.store, { recursive: true }); mounts.push('store!=' + options.store); }
-const server = await serve(0, mounts);
+// One port for every run: the origin is part of what the browser's caches are keyed on.
+const server = await serve(Number(options.port || 8517), mounts);
 const origin = 'http://127.0.0.1:' + server.address().port;
 
 const browser = await launch(profile, options.flags);
@@ -44,7 +48,7 @@ const version = await browser.send('Browser.getVersion');
 const cpu = async () => Object.fromEntries((await browser.send('SystemInfo.getProcessInfo')).processInfo.map((p) => [p.type + ' ' + p.id, p.cpuTime]));
 const config = { arguments: rest, env: options.env, seed: options.seed ? '/seed.json' : null, persist: !!options.persist,
   store: options.store || options['store-cache'] ? '/store/' : null, storeCache: !!options['store-cache'],
-  serviceWorker: !!options['store-cache'] };
+  serviceWorker: !!options['store-cache'], keepWorker: !!options['keep-worker'] };
 
 async function run() {
   const tab = await page(browser, origin + '/index.html');
@@ -86,14 +90,17 @@ if (traced) {
   const marks = events.filter((e) => e.cat && e.cat.includes('blink.user_timing') && String(e.name).startsWith('champagne-'));
   const tid = marks[0]?.tid, pid = marks[0]?.pid;
   const onThread = events.filter((e) => e.tid === tid && e.pid === pid && e.tts !== undefined);
-  const first = Math.min(...onThread.map((e) => e.tts));
+  const first = onThread.reduce((least, e) => Math.min(least, e.tts), Infinity);
   summary.worker_cpu_s = Object.fromEntries(marks.filter((e) => e.tts !== undefined).map((e) => [e.name.replace('champagne-', ''), +((e.tts - first) / 1e6).toFixed(3)]));
-  const t0 = Math.min(...events.filter((e) => e.ts).map((e) => e.ts));
+  const t0 = events.reduce((least, e) => (e.ts ? Math.min(least, e.ts) : least), Infinity);
   summary.wasm_cache = events.filter((e) => /v8\.wasm\.(cachedModule|moduleCacheHit|moduleCacheInvalid|compiledModule|streamFromResponseCallback)$/.test(e.name))
-    .map((e) => `${e.name.replace('v8.wasm.', '')}@${((e.ts - t0) / 1e6).toFixed(1)}`);
+    .map((e) => {
+      const data = e.args?.data || e.args || {}, size = data.producedCacheSize ?? data.consumedCacheSize ?? data.producedCachedSize;
+      const url = data.url || data.URL;
+      return `${e.name.replace('v8.wasm.', '')}@${((e.ts - t0) / 1e6).toFixed(1)}` + (url ? ' ' + url.split('/').pop().slice(0, 14) : '') + (size ? ' ' + size : '') + (process.env.DRIVE_DEBUG ? ' ' + JSON.stringify(e.args) : '');
+    });
   summary.wasm_compile = {};
   for (const e of events) if (/^wasm\.(Deserialize|TopTierCompilation|BaselineCompilation|CompileLazy|SyncCompile|StartStreamingCompilation)$/.test(e.name)) summary.wasm_compile[e.name.slice(5)] = (summary.wasm_compile[e.name.slice(5)] || 0) + 1;
-  if (options.out) fs.writeFileSync(path.join(options.out, 'trace.json'), JSON.stringify(events));
 }
 if (options.out) {
   fs.mkdirSync(options.out, { recursive: true });

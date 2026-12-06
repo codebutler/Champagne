@@ -17,7 +17,7 @@ if(EMSCRIPTEN)
     add_executable(champagne_browser main.cpp)
     target_link_libraries(champagne_browser PRIVATE champagne_services champagne_hle champagne_kernel)
     set_target_properties(champagne_browser PROPERTIES OUTPUT_NAME champagne-browser SUFFIX .mjs EXCLUDE_FROM_ALL TRUE)
-    target_link_options(champagne_browser PRIVATE -lidbfs.js -sALLOW_MEMORY_GROWTH=1 -sALLOW_TABLE_GROWTH=1
+    target_link_options(champagne_browser PRIVATE -sALLOW_MEMORY_GROWTH=1 -sALLOW_TABLE_GROWTH=1
         -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB -sENVIRONMENT=worker -sEXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1
         -sEXPORT_NAME=createChampagne --pre-js ${PROJECT_SOURCE_DIR}/src/host/wasm/browser.js)
     set_property(TARGET champagne_browser APPEND PROPERTY LINK_DEPENDS ${PROJECT_SOURCE_DIR}/src/host/wasm/browser.js)

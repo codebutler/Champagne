@@ -1,21 +1,12 @@
-// Browser host of the wasm32 launcher (tools/browser, docs/browser.md). The
-// launcher runs in a module worker and blocks it until the guest exits;
-// everything it needs asynchronously is prepared before main:
+// Browser host of the wasm32 launcher: the part linked into
+// launcher/champagne-browser.mjs. The launcher runs in a worker and blocks
+// it until the guest exits, so everything it needs asynchronously is
+// prepared before main. Module.champagne is the worker's configuration
+// (tools/browser/worker.js documents it) plus post(message), which sends
+// the worker's messages. Nothing here knows about a page.
 //
-//   Module.champagne = {
-//     root:    URL of a root image (--pack-root), read with range requests
-//     seed:    URL of an overlay bundle (tools/browser/bundle.mjs) for an empty overlay
-//     persist: keep the overlay in IndexedDB between runs
-//     env:     the guest-side environment (CHAMPAGNE_* variables)
-//     store:   URL prefix of the WebAssembly tier's store of compiled code
-//     storeCache: keep the store in Cache Storage (a service worker serves it
-//              under `store`) instead of PUTting packs to the server
-//     post:    function(message) for output: {type: 'stdout' | 'stderr', text},
-//              {type: 'mark', label, at}, {type: 'exit', status, files, tier}
-//   }
-//
-// The launcher is given --root /guest --overlay /overlay; /out is in memory
-// and its files come back with the exit message.
+// The launcher is run with --root /guest --overlay /overlay; /out is in
+// memory and its files come back with the exit message.
 var champagneHost = Module.champagne;
 
 // One file whose contents are fetched in ranges, synchronously (a worker may),
@@ -135,23 +126,63 @@ function champagneStore(prefix, inCache) {
   };
 }
 
-// An overlay bundle: [[path, mode, mtime ms, contents (base64) | {link} | null for a directory], ...]
+// An overlay bundle: [[path, mode, mtime ms, contents | {link} | null for a directory], ...],
+// parents first. Contents are base64 in a bundle file (tools/browser/bundle.mjs) and bytes
+// in IndexedDB.
 function champagneUnbundle(entries, under) {
   entries.forEach(function(entry) {
-    var path = under + entry[0];
-    if (entry[3] === null) {
+    var path = under + entry[0], data = entry[3];
+    if (data === null) {
       FS.mkdirTree(path);
-    } else if (typeof entry[3] === 'object') {
-      FS.symlink(entry[3].link, path);
+    } else if (typeof data === 'object' && typeof data.link === 'string') {
+      FS.symlink(data.link, path);
       return;
     } else {
-      var text = atob(entry[3]), data = new Uint8Array(text.length);
-      for (var i = 0; i < text.length; i++) data[i] = text.charCodeAt(i);
+      if (typeof data === 'string') {
+        var text = atob(data);
+        data = new Uint8Array(text.length);
+        for (var i = 0; i < text.length; i++) data[i] = text.charCodeAt(i);
+      }
       FS.writeFile(path, data);
     }
     FS.chmod(path, entry[1]);
     FS.utime(path, entry[2], entry[2]);
   });
+}
+
+// The directories, files and links under a directory, as a bundle. Sockets and pipes the guest
+// left behind are not kept.
+function champagneBundle(under) {
+  var entries = [];
+  (function walk(at) {
+    FS.readdir(under + at).sort().forEach(function(name) {
+      if (name === '.' || name === '..') return;
+      var path = at + '/' + name, stat = FS.lstat(under + path), entry = [path, stat.mode & 4095, stat.mtime.getTime()];
+      if (FS.isLink(stat.mode)) entries.push(entry.concat([{ link: FS.readlink(under + path) }]));
+      else if (FS.isDir(stat.mode)) { entries.push(entry.concat([null])); walk(path); }
+      else if (FS.isFile(stat.mode)) entries.push(entry.concat([FS.readFile(under + path)]));
+    });
+  })('');
+  return entries;
+}
+
+// One value in IndexedDB: the overlay between runs.
+function champagneKept(write, value) {
+  return new Promise(function(resolve, reject) {
+    var open = indexedDB.open('champagne', 1);
+    open.onupgradeneeded = function() { open.result.createObjectStore('kept'); };
+    open.onerror = function() { reject(open.error); };
+    open.onsuccess = function() {
+      var transaction = open.result.transaction('kept', write ? 'readwrite' : 'readonly'), store = transaction.objectStore('kept');
+      var request = write ? store.put(value, 'overlay') : store.get('overlay');
+      transaction.oncomplete = function() { open.result.close(); resolve(request.result); };
+      transaction.onerror = transaction.onabort = function() { reject(transaction.error); };
+    };
+  });
+}
+
+function champagneError(e) {
+  return e && (e.stack || e.message || (e.errno !== undefined ? 'errno ' + e.errno : JSON.stringify(e))) || String(e);
 }
 
 if (champagneHost) {
@@ -181,17 +212,13 @@ if (champagneHost) {
       if (!head.ok) throw new Error('root image: HTTP ' + head.status);
       Module.champagneRoot = champagneRangeFile('/guest.d', 'root.img', champagneHost.root, Number(head.headers.get('Content-Length')));
       FS.symlink('/guest.d/root.img', '/guest');
-      if (champagneHost.persist) {
-        FS.mount(IDBFS, {}, '/overlay');
-        await new Promise(function(resolve, reject) { FS.syncfs(true, function(e) { e ? reject(e) : resolve(); }); });
-      }
-      if (champagneHost.seed && FS.readdir('/overlay').length <= 2) {
-        champagneUnbundle(await (await fetch(champagneHost.seed)).json(), '/overlay');
-      }
+      var kept = champagneHost.persist ? await champagneKept(false) : null;
+      if (kept) champagneUnbundle(kept, '/overlay');
+      else if (champagneHost.seed) champagneUnbundle(await (await fetch(champagneHost.seed)).json(), '/overlay');
       if (Module.tierStore) await Module.tierStore.preload(UTF8ToString(_uc_tci_wasm_build() >>> 0));
       champagneHost.post({ type: 'mark', label: 'ready', at: performance.now() });
     })().then(function() { removeRunDependency('champagne-host'); }, function(e) {
-      champagneHost.post({ type: 'stderr', text: 'champagne host: ' + e });
+      champagneHost.post({ type: 'stderr', text: 'champagne host: ' + champagneError(e) });
       champagneHost.post({ type: 'exit', status: 127, files: {} });
     });
   }];
@@ -204,10 +231,8 @@ if (champagneHost) {
     });
     var store = Module.tierStore;
     var last = [store ? store.saved_all() : null];
-    if (champagneHost.persist) {
-      last.push(new Promise(function(resolve) { FS.syncfs(false, function() { resolve(); }); }));
-    }
-    Promise.all(last).catch(function(e) { champagneHost.post({ type: 'stderr', text: 'champagne host: ' + e }); }).then(function() {
+    if (champagneHost.persist) last.push(champagneKept(true, champagneBundle('/overlay')));
+    Promise.all(last).catch(function(e) { champagneHost.post({ type: 'stderr', text: 'champagne host: ' + champagneError(e) }); }).then(function() {
       champagneHost.post({ type: 'exit', status: status, files: files, at: performance.now(), root: Module.champagneRoot,
         store: store ? { packs: store.packs.length, saved: store.saved } : null });
     });
