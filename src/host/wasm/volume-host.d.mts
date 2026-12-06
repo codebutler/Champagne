@@ -102,6 +102,8 @@ export interface VolumeChannelConfig {
   readonly buffer: SharedArrayBuffer;
   /** The ring of changes the page pushes (notify). */
   readonly changes: SharedArrayBuffer;
+  /** How long a request may wait for the page before failing with ETIMEDOUT (default 120000; set it here by hand). */
+  readonly timeoutMs?: number;
 }
 
 export interface VolumeChannel {
