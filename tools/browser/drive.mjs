@@ -1,11 +1,14 @@
 // Run the browser host once in headless Chrome and report what it measured.
 //
-//   node tools/browser/drive.mjs --build BUILD --root ROOT.img [--seed OVERLAY.json] [--store DIR]
+//   node tools/browser/drive.mjs --build BUILD --root ROOT.img|ROOT.pieces [--root-cache NAME]
+//       [--seed OVERLAY.json] [--store DIR]
 //       [--store-cache | --service-worker network|fill] [--persist] [--profile DIR] [--out DIR] [--env NAME=VALUE]... [--trace]
-//       [--chrome-flag FLAG]... [--linger MS] [--keep-worker] [--port N] -- LAUNCHER ARGUMENTS
+//       [--chrome-flag FLAG]... [--linger MS] [--keep-worker] [--port N] [--cpu-profile FILE]
+//       -- LAUNCHER ARGUMENTS
 //
 // --linger keeps the page open after the guest exits, and --keep-worker its worker with it:
-// what a tab left open would give V8 time to cache.
+// what a tab left open would give V8 time to cache. --cpu-profile writes V8's sampling profile of
+// the worker (a .cpuprofile, 1 ms samples); it implies --keep-worker and costs some CPU itself.
 //
 // BUILD is a tools/build-node-wasm.sh build made with CHAMPAGNE_BROWSER=ON. The profile directory
 // is Chrome's; keep it between runs for its caches (V8's code cache among them). Prints one JSON
@@ -35,8 +38,12 @@ if (!options.build || !options.root || !rest.length) {
   process.exit(2);
 }
 const profile = options.profile || fs.mkdtempSync(path.join(os.tmpdir(), 'champagne-chrome-'));
+// A root packed in pieces (pack-image.mjs) is fetched a piece at a time and, with --root-cache,
+// kept in the origin-private file system under that name.
+const pieces = options.root.endsWith('.pieces');
 const mounts = ['index.html=' + path.join(here, 'index.html'), 'worker.js=' + path.join(here, 'worker.js'),
-  'sw.js=' + path.join(here, 'sw.js'), 'launcher=' + path.join(options.build, 'launcher'), 'root.img=' + options.root];
+  'sw.js=' + path.join(here, 'sw.js'), 'launcher=' + path.join(options.build, 'launcher'),
+  (pieces ? 'root.pieces=' : 'root.img=') + options.root];
 if (options.seed) mounts.push('seed.json=' + options.seed);
 if (options.store) { fs.mkdirSync(options.store, { recursive: true }); mounts.push('store!=' + options.store); }
 // One port for every run: the origin is part of what the browser's caches are keyed on.
@@ -46,13 +53,31 @@ const origin = 'http://127.0.0.1:' + server.address().port;
 const browser = await launch(profile, options.flags);
 const version = await browser.send('Browser.getVersion');
 const cpu = async () => Object.fromEntries((await browser.send('SystemInfo.getProcessInfo')).processInfo.map((p) => [p.type + ' ' + p.id, p.cpuTime]));
-const config = { arguments: rest, env: options.env, seed: options.seed ? '/seed.json' : null, persist: !!options.persist,
+const config = { arguments: rest, env: options.env, root: pieces ? '/root.pieces' : '/root.img',
+  rootFormat: pieces ? 'pieces' : undefined, rootCache: options['root-cache'] || null, seed: options.seed ? '/seed.json' : null, persist: !!options.persist,
   store: options.store || options['store-cache'] ? '/store/' : null, storeCache: !!options['store-cache'],
-  serviceWorker: options['service-worker'] || !!options['store-cache'], keepWorker: !!options['keep-worker'] };
+  serviceWorker: options['service-worker'] || !!options['store-cache'],
+  keepWorker: !!options['keep-worker'] || !!options['cpu-profile'] };
 
 async function run() {
   const tab = await page(browser, origin + '/index.html');
   await tab.evaluate('new Promise((resolve) => { const wait = () => window.champagneStart ? resolve() : setTimeout(wait, 10); wait(); })');
+  // Profile the worker: have it wait at its start, turn the profiler on, let it go.
+  let worker = null;
+  if (options['cpu-profile']) {
+    browser.on(async (message) => {
+      if (message.method !== 'Target.attachedToTarget' || message.sessionId !== tab.sessionId) return;
+      const session = message.params.sessionId;
+      if (message.params.targetInfo.type === 'worker' && !worker) {
+        worker = session;
+        await browser.send('Profiler.enable', {}, session);
+        await browser.send('Profiler.setSamplingInterval', { interval: 1000 }, session);
+        await browser.send('Profiler.start', {}, session);
+      }
+      await browser.send('Runtime.runIfWaitingForDebugger', {}, session);
+    });
+    await tab.s('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+  }
   const before = await cpu(), started = performance.now();
   const result = await tab.evaluate(`champagneStart(${JSON.stringify(config)}).then((r) => {
     const files = {};
@@ -63,6 +88,10 @@ async function run() {
     return { ...r, files };
   })`);
   const wall = performance.now() - started, after = await cpu();
+  if (worker) {
+    const { profile } = await browser.send('Profiler.stop', {}, worker);
+    fs.writeFileSync(options['cpu-profile'], JSON.stringify(profile));
+  }
   // The page's renderer is the process that worked.
   const deltas = Object.entries(after).map(([name, t]) => [name, t - (before[name] || 0)]).sort((a, b) => b[1] - a[1]);
   if (Number(options.linger)) await new Promise((resolve) => setTimeout(resolve, Number(options.linger)));
