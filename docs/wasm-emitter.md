@@ -196,6 +196,17 @@ The machine was busy, so every figure is inflated; the columns are comparable. A
 
 **Whose work it was.** The guest's. Nothing in the kernel or the scheduler misbehaved: a process lost a race that it would rarely lose on a multi-core Mac, where `lsregister` runs beside TextEdit instead of taking turns with it, and all of them repeated work that a system which has been up for two minutes never repeats.
 
+### The guest clock and time-sharing
+
+The guest's threads share one CPU, and the progress clock advances with the emulator's CPU time whichever of them is running. A timer therefore expires after less work has been done by the threads it waits on than it would on a Mac with a core for each: `lssave`'s start above is such a timer. A prototype (`CHAMPAGNE_CLOCK=shared`, not merged) credited the clock with a slice's CPU time divided by the number of runnable guest threads, as if each had its own CPU.
+
+- **It does stretch the timer.** In a traced launch `lssave` started 1.66 s after TextEdit registered instead of 0.79 s, `lsregister` had set the database by then, and `lssave` did not clean. So that delay is a guest timer.
+- **It did not remove the race.** In three untraced launches from an unseeded overlay `lssave` cleaned every time, as without it: 17.16, 15.95 and 15.58 CPU s against 18.32, 15.97 and 15.41, all at 62.6 M dispatcher entries. How far the timer stretches depends on how many threads happen to be runnable while it runs.
+- **From a seeded overlay it changes little**: 13.22, 11.60 and 11.84 CPU s against 12.98, 12.55 and 12.67. Two of the three launches reached the document before the spell-checking service was launched (32.8 M entries instead of 34.2 M), which is the whole difference.
+- **A cold launch was not helped**: 25.17 CPU s against 23.69, one run each.
+
+**The clock stays as it is.** The guest is told it has one CPU (`hw.ncpu` and the rest are 1), and on a one-CPU Mac threads take turns while the clock runs at full speed: the progress clock already describes the machine the guest believes it is on, only a slower one. Dividing time among runnable threads would describe a machine with as many CPUs as there are runnable threads while reporting one, and would make every guest sleep and timeout last longer in real time whenever something else is running. With the database seeded, the race that motivated it is gone.
+
 ### Ahead of time
 
 `tools/build-tier-packs.sh BUILD STORE OVERLAY PROGRAM...` launches programs with the store on and reports what it then holds: packs to ship with a page, so that a first visit starts where a second would.
