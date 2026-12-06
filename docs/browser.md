@@ -79,7 +79,7 @@ How it got here from the 7.9 s of the day before (each row measured against its 
 | Less translation (#29) | 7.52 → 7.27 | 2.79 → 2.39 |
 | One LaunchServices session per user (#26, the file system work's) and an overlay made after it | 5.51 | 2.04 |
 
-The last row is the largest. Before #26 a second, root LaunchServices session ran its own seeder on every launch; without it a launch runs 24 M dispatcher entries where it ran 33 to 35 M.
+The last row is the largest, and it is not one change measured alone: the code, the overlay and the training of Chrome's profile (nine launches where the earlier rows had four) all differ from the row above. What the code changed is visible in a launch's processes: before #26 a second, root LaunchServices session ran its own seeder, so a launch had two `lsregister` and two `lssave` processes; now it has one of each, runs 24 M dispatcher entries where it ran 33 to 35 M, and native went from 2.39 to 2.04 CPU s. **An overlay made before #26 is stale on this build**: its database is where LaunchServices no longer looks, everything is registered again, and a launch under Node takes 12.8 CPU s and 49 M dispatcher entries against 9.0 and 23.6 M. Make overlays again with `tools/make-warm-overlay.sh`.
 
 ### What remains
 
@@ -105,7 +105,7 @@ On 5 December a launch had two outcomes, by whether the guest launched `AppleSpe
 
 - When TextEdit's new document turns on continuous spell checking, `-[NSTextView setContinuousSpellCheckingEnabled:]` asks for `_preflightSpellChecker:` to be performed one second later (`performSelector:withObject:afterDelay:inModes:`; the 1.0 is a constant in AppKit). That method launches `AppleSpell` through LaunchServices from the main thread, which waits for it.
 - Natively the document's first flush comes 0.3 to 0.4 s after that call, so the document is always first and the service follows 0.6 s later.
-- Under wasm the same stretch takes 1.2 to 1.7 s. When the run loop comes round after the first second and before the pass that draws the window, the timer's method runs first (1.17 s after the call in the launch traced) and the document waits for the launch; when it does not, the timer fires right after the flush.
+- Under wasm the same stretch takes 1.3 to 1.7 s when nothing intervenes. When the run loop comes round after the first second and before the pass that draws the window, the timer's method runs first (1.17 s after the call in the launch traced) and the document waits for the launch; when it does not, the timer fires right after the flush.
 - A Mac three or four times slower would do the same. The guest clock is the kernel thread's CPU time, which is the speed the guest really runs at; host load moves the outcome only by making that CPU time longer, and nothing in the scheduler prefers either order.
 - The faster the stretch, the rarer the service comes first: 4 of 12 store-backed launches before #29, none of 12 after it, and none of 19 on `fc9cc28` (where the stretch still takes 1.3 to 1.6 s). Without a store it was seen once in nine launches.
 
