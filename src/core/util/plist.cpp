@@ -65,6 +65,10 @@ private:
     void skip_ws() {
         while (pos_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[pos_]))) pos_++;
     }
+    // Space and comments (a dict or array may end with comments).
+    void skip_ws_and_comments() {
+        for (skip_ws(); s_.compare(pos_, 4, "<!--") == 0; skip_ws()) skip_comment();
+    }
     void skip_comment() {
         size_t e = s_.find("-->", pos_);
         pos_ = e == std::string_view::npos ? s_.size() : e + 3;
@@ -135,7 +139,7 @@ private:
             auto d = std::make_shared<Dict>();
             if (!empty) {
                 for (;;) {
-                    skip_ws();
+                    skip_ws_and_comments();
                     if (s_.compare(pos_, 7, "</dict>") == 0) {
                         pos_ += 7;
                         break;
@@ -154,7 +158,7 @@ private:
             auto a = std::make_shared<Array>();
             if (!empty) {
                 for (;;) {
-                    skip_ws();
+                    skip_ws_and_comments();
                     if (s_.compare(pos_, 8, "</array>") == 0) {
                         pos_ += 8;
                         break;
