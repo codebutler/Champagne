@@ -53,7 +53,7 @@ export interface HostConfig {
   readonly prefetchOnly?: boolean;
   /** An overlay bundle (tools/browser/bundle.mjs) unpacked into an empty overlay. */
   readonly seed?: string | null;
-  /** true: the overlay in IndexedDB, saved at exit; "embedder": overlay messages, and `overlay` restores it. */
+  /** true: the overlay as one bundle in IndexedDB, saved at exit; "embedder": overlay messages, and `overlay` restores it. */
   readonly persist?: boolean | "embedder";
   readonly overlay?: readonly OverlayChange[];
   readonly env?: Record<string, string>;
