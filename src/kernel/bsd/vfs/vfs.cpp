@@ -305,6 +305,17 @@ std::string Vfs::for_create(const std::string& g) {
 }
 
 int Vfs::remove(const std::string& g, bool dir) {
+    FsChange c{FsChange::Removed, g, "", dir};
+    if (!watchers_.empty() || !vnodes_.empty()) {
+        c.dev = fs_info(g).dev;
+        c.id = exists(g) ? file_id(g) : 0;
+    }
+    int r = remove_entry(g, dir);
+    if (r == 0) changed(std::move(c));
+    return r;
+}
+
+int Vfs::remove_entry(const std::string& g, bool dir) {
     if (Mount* m = mount_of(g)) {
         if (g == m->point) return -kEBUSY;
         m->changed();
@@ -333,6 +344,18 @@ int Vfs::remove(const std::string& g, bool dir) {
 }
 
 int Vfs::rename(const std::string& from, const std::string& to) {
+    FsChange c{FsChange::Renamed, to, from};
+    if ((!watchers_.empty() || !vnodes_.empty()) && exists(from)) {
+        c.dir = is_dir(from);
+        c.dev = fs_info(from).dev;
+        c.id = file_id(from);
+    }
+    int r = rename_entry(from, to);
+    if (r == 0) changed(std::move(c));
+    return r;
+}
+
+int Vfs::rename_entry(const std::string& from, const std::string& to) {
     for (auto& m : mounts_)
         if (at_or_under(m->point, from) || at_or_under(m->point, to)) return -kEBUSY;
     Mount* mf = mount_of(from);
@@ -382,6 +405,65 @@ int Vfs::rename(const std::string& from, const std::string& to) {
 
 void Vfs::created(const std::string& g, uint32_t uid, uint32_t gid) {
     if (!on_volume(g)) meta_.set_owner(g, uid, gid);
+    changed(g, FsChange::Created);
+}
+
+int Vfs::watch(std::function<void(const FsChange&)> fn) {
+    watchers_.emplace_back(next_watch_, std::move(fn));
+    return next_watch_++;
+}
+
+void Vfs::unwatch(int handle) {
+    std::erase_if(watchers_, [handle](auto& w) { return w.first == handle; });
+}
+
+void Vfs::changed(FsChange c) {
+    if ((watchers_.empty() && vnodes_.empty()) || c.path.empty()) return;
+    if (!c.dev) c.dev = fs_info(c.path).dev;
+    if (!vnodes_.empty()) notify_vnodes(c);
+    auto watchers = watchers_;          // a watcher may watch or unwatch
+    for (auto& [h, fn] : watchers) fn(c);
+}
+
+void Vfs::changed(const std::string& g, uint32_t what) {
+    if (watchers_.empty() && vnodes_.empty()) return;
+    changed(FsChange{what, g, "", is_dir(g)});
+}
+
+int Vfs::watch_vnode(int32_t dev, uint64_t id, std::function<bool(uint32_t)> fn, std::string path) {
+    vnodes_.push_back({next_watch_, dev, id, std::move(fn), std::move(path)});
+    return next_watch_++;
+}
+
+void Vfs::unwatch_vnode(int handle) {
+    std::erase_if(vnodes_, [handle](const VnodeWatch& w) { return w.handle == handle; });
+}
+
+void Vfs::notify_vnodes(const FsChange& c) {
+    // What each watched vnode hears: the entry itself, and the directories
+    // an entry appeared in or left.
+    std::vector<std::pair<std::pair<int32_t, uint64_t>, uint32_t>> notes;
+    uint32_t own = (c.what & FsChange::Removed ? kNOTE_DELETE : 0) | (c.what & FsChange::Renamed ? kNOTE_RENAME : 0) |
+                   (c.what & FsChange::Data ? kNOTE_WRITE : 0) | (c.what & FsChange::Extended ? kNOTE_EXTEND : 0) |
+                   (c.what & FsChange::Attrib ? kNOTE_ATTRIB : 0) | (c.what & FsChange::Link ? kNOTE_LINK : 0);
+    if (own) {
+        uint64_t id = c.id ? c.id : exists(c.path) ? file_id(c.path) : 0;
+        if (id) notes.push_back({{c.dev, id}, own});
+    }
+    if (c.what & (FsChange::Created | FsChange::Removed | FsChange::Renamed)) {
+        uint32_t dirnotes = kNOTE_WRITE | (c.dir ? kNOTE_LINK : 0);
+        for (const std::string* p : {&c.path, &c.from}) {
+            if (p->empty() || *p == "/") continue;
+            std::string d = dirname(*p);
+            if (exists(d)) notes.push_back({{fs_info(d).dev, file_id(d)}, dirnotes});
+        }
+    }
+    auto watches = vnodes_;
+    std::vector<int> dead;
+    for (auto& w : watches)
+        for (auto& [key, bits] : notes)
+            if (key.first == w.dev && key.second == w.id && !w.fn(bits)) dead.push_back(w.handle);
+    for (int h : dead) unwatch_vnode(h);
 }
 
 void Vfs::adjust(const std::string& g, host::FileStat* st) {
@@ -425,6 +507,7 @@ int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
         std::string rel = m->rel(g);
         std::vector<host::VolumeEntry> entries;
         if (int r = m->vol->list(rel, &entries); r < 0) return r;
+        m->listed[rel] = host::monotonic_ns();
         for (auto& e : entries) {
             m->remember(rel == "/" ? "/" + e.name : rel + "/" + e.name, e.st);
             names->push_back(std::move(e.name));
@@ -480,7 +563,9 @@ int Vfs::mkdir(const std::string& g, uint32_t mode, uint32_t uid, uint32_t gid) 
     if (!is_dir(dirname(g))) return exists(dirname(g)) ? -kENOTDIR : -kENOENT;
     if (Mount* m = mount_of(g)) {
         m->changed();
-        return m->vol->mkdir(m->rel(g), mode & 07777);
+        int r = m->vol->mkdir(m->rel(g), mode & 07777);
+        if (r == 0) changed(FsChange{FsChange::Created, g, "", true});
+        return r;
     }
     if (int r = host::fs::mkdir(for_create(g), 0755); r < 0) return r;
     created(g, uid, gid);
@@ -489,33 +574,46 @@ int Vfs::mkdir(const std::string& g, uint32_t mode, uint32_t uid, uint32_t gid) 
 }
 
 int Vfs::truncate(const std::string& g, int64_t size) {
+    int r;
     if (Mount* m = mount_of(g)) {
         host::VolumeStat v;
-        if (int r = m->stat(m->rel(g), &v); r < 0) return r;
+        if (int e = m->stat(m->rel(g), &v); e < 0) return e;
         if ((v.mode & kS_IFMT) == kS_IFDIR) return -kEISDIR;
         m->changed();
-        return m->vol->truncate(m->rel(g), size);
+        r = m->vol->truncate(m->rel(g), size);
+    } else {
+        r = host::fs::truncate(for_write(g), size);
     }
-    return host::fs::truncate(for_write(g), size);
+    if (r == 0) changed(g, FsChange::Data | FsChange::Attrib);
+    return r;
 }
 
 int Vfs::set_times(const std::string& g, int64_t atime_ns, int64_t mtime_ns) {
+    int r;
     if (Mount* m = mount_of(g)) {
         m->changed();
-        return m->vol->set_times(m->rel(g), atime_ns, mtime_ns);
+        r = m->vol->set_times(m->rel(g), atime_ns, mtime_ns);
+    } else {
+        r = host::fs::utimes(for_write(g), atime_ns, mtime_ns);
     }
-    return host::fs::utimes(for_write(g), atime_ns, mtime_ns);
+    changed(g, FsChange::Attrib);       // (the system's own times may not be settable: changed anyway)
+    return r;
 }
 
 int Vfs::setxattr(const std::string& g, const std::string& name, std::vector<uint8_t> value) {
-    if (Mount* m = mount_of(g)) return m->vol->setxattr(m->rel(g), name, value);
-    meta_.set_xattr(g, name, std::move(value));
-    return 0;
+    int r = 0;
+    if (Mount* m = mount_of(g)) r = m->vol->setxattr(m->rel(g), name, value);
+    else meta_.set_xattr(g, name, std::move(value));
+    if (r == 0) changed(g, FsChange::Attrib);
+    return r;
 }
 
 int Vfs::removexattr(const std::string& g, const std::string& name) {
-    if (Mount* m = mount_of(g)) return m->vol->removexattr(m->rel(g), name);
-    return meta_.remove_xattr(g, name) ? 0 : -kENOATTR;
+    int r;
+    if (Mount* m = mount_of(g)) r = m->vol->removexattr(m->rel(g), name);
+    else r = meta_.remove_xattr(g, name) ? 0 : -kENOATTR;
+    if (r == 0) changed(g, FsChange::Attrib);
+    return r;
 }
 
 int Vfs::exchange(const std::string& a, const std::string& b) {
@@ -523,7 +621,12 @@ int Vfs::exchange(const std::string& a, const std::string& b) {
     if (ma != mount_of(b)) return -kEXDEV;
     if (ma) {
         ma->changed();
-        return ma->vol->exchange(ma->rel(a), ma->rel(b));
+        int r = ma->vol->exchange(ma->rel(a), ma->rel(b));
+        if (r == 0) {
+            changed(a, FsChange::Data | FsChange::Attrib);
+            changed(b, FsChange::Data | FsChange::Attrib);
+        }
+        return r;
     }
     // The overlay: swap the two host files. Ids, owners and attributes are
     // kept by path, so each path keeps its own.
@@ -539,6 +642,10 @@ int Vfs::exchange(const std::string& a, const std::string& b) {
     }
     int r = host::fs::rename(tmp, hb);
     upper_cache_.clear();
+    if (r == 0) {
+        changed(a, FsChange::Data | FsChange::Attrib);
+        changed(b, FsChange::Data | FsChange::Attrib);
+    }
     return r;
 }
 

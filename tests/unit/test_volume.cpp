@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,7 @@ std::string scratch_dir() {
     return d;
 }
 
+std::span<const uint8_t> bytes(const std::string& s) { return {reinterpret_cast<const uint8_t*>(s.data()), s.size()}; }
 std::string text(const std::vector<uint8_t>& v) { return std::string(v.begin(), v.end()); }
 
 // An in-memory volume. Names are case-sensitive; ids never change.
@@ -46,7 +48,12 @@ public:
     std::map<std::string, Node> nodes_;
     int calls = 0;
 
-    // Changes made by someone other than the guest.
+    // Changes made by someone other than the guest (pushed with push()).
+    std::vector<std::string> pushed, watched;
+    void push(const std::string& p) { pushed.push_back(p); }
+    void watch(const std::vector<std::string>& dirs) override { watched = dirs; }
+    std::vector<std::string> changes() override { return std::exchange(pushed, {}); }
+    void outside_remove(const std::string& p) { nodes_.erase(p); }
     void outside_put(const std::string& p, const std::string& data) { nodes_[p] = {next_++, false, data, {}}; }
     void outside_mkdir(const std::string& p) { nodes_[p] = {next_++, true, {}, {}}; }
     void outside_rename(const std::string& from, const std::string& to) { move(from, to); }
@@ -561,4 +568,146 @@ TEST(directory_volume_times_keep_nanoseconds) {
     CHECK_EQ(host::fs::lstat(dir + "/f", &h), 0);
     CHECK_EQ(st.ctime_ns, h.ctime_ns);
     if (h.birthtime_ns) CHECK_EQ(st.birthtime_ns, h.birthtime_ns);     // the host's, where it keeps one
+}
+
+// ---- change notifications ---------------------------------------------------------
+
+namespace {
+struct Recorder {
+    std::vector<champagne::kernel::bsd::FsChange> seen;
+    std::string list() const {
+        std::string s;
+        for (auto& c : seen) s += std::format("{:#x} {}{}{};", c.what, c.from.empty() ? "" : c.from + " -> ", c.path, c.dir ? "/" : "");
+        return s;
+    }
+};
+}  // namespace
+
+TEST(vfs_reports_guest_changes) {
+    using champagne::kernel::bsd::FsChange;
+    World w;
+    Recorder r;
+    int h = w.vfs->watch([&](const FsChange& c) { r.seen.push_back(c); });
+    // the overlay
+    std::string g = "/Users/alpine/a.txt";
+    CHECK_EQ(host::fs::write_file(w.vfs->for_create(g), bytes("a")), 0);
+    w.vfs->created(g, 501, 20);
+    CHECK_EQ(w.vfs->rename(g, "/Users/alpine/b.txt"), 0);
+    CHECK_EQ(w.vfs->setxattr("/Users/alpine/b.txt", "k", {1}), 0);
+    CHECK_EQ(w.vfs->remove("/Users/alpine/b.txt", false), 0);
+    CHECK_EQ(w.vfs->mkdir("/Users/alpine/d", 0755, 501, 20), 0);
+    CHECK_EQ(r.list(), std::string("0x1 /Users/alpine/a.txt;0x4 /Users/alpine/a.txt -> /Users/alpine/b.txt;"
+                                   "0x20 /Users/alpine/b.txt;0x2 /Users/alpine/b.txt;0x1 /Users/alpine/d/;"));
+    CHECK(r.seen[1].id != 0);               // a rename knows the id it moved
+    // a volume
+    r.seen.clear();
+    w.save("/Volumes/Fake/n.txt", "n");
+    CHECK_EQ(w.vfs->mkdir("/Volumes/Fake/sub", 0755, 501, 20), 0);
+    CHECK_EQ(w.vfs->rename("/Volumes/Fake/n.txt", "/Volumes/Fake/sub/n.txt"), 0);
+    CHECK_EQ(r.list(), std::string("0x1 /Volumes/Fake/n.txt;0x1 /Volumes/Fake/sub/;"
+                                   "0x4 /Volumes/Fake/n.txt -> /Volumes/Fake/sub/n.txt;"));
+    CHECK_EQ(r.seen[0].dev, w.vfs->fs_info("/Volumes/Fake").dev);
+    w.vfs->unwatch(h);
+    w.save("/Volumes/Fake/m.txt", "m");
+    CHECK_EQ(r.seen.size(), size_t(3));
+}
+
+TEST(vfs_vnode_watches) {
+    World w;
+    auto key = [&](const std::string& g) { return std::make_pair(w.vfs->fs_info(g).dev, w.vfs->file_id(g)); };
+    for (std::string dir : {"/Users/alpine", "/Volumes/Fake"}) {
+        std::string f = dir + "/f.txt";
+        if (dir[1] == 'U') {
+            CHECK_EQ(host::fs::write_file(w.vfs->for_create(f), bytes("f")), 0);
+            w.vfs->created(f, 501, 20);
+        } else {
+            w.save(f, "f");
+        }
+        uint32_t on_dir = 0, on_file = 0;
+        auto [dd, di] = key(dir);
+        auto [fd, fi] = key(f);
+        int hd = w.vfs->watch_vnode(dd, di, [&](uint32_t n) { on_dir |= n; return true; });
+        int hf = w.vfs->watch_vnode(fd, fi, [&](uint32_t n) { on_file |= n; return true; });
+        CHECK_EQ(w.vfs->set_times(f, 1, 2), 0);
+        CHECK_EQ(on_file, uint32_t(kNOTE_ATTRIB));
+        CHECK_EQ(on_dir, 0u);
+        CHECK_EQ(w.vfs->mkdir(dir + "/sub", 0755, 501, 20), 0);
+        CHECK_EQ(on_dir, uint32_t(kNOTE_WRITE | kNOTE_LINK));
+        on_dir = on_file = 0;
+        CHECK_EQ(w.vfs->rename(f, dir + "/sub/g.txt"), 0);       // the watch follows the file
+        CHECK_EQ(on_file, uint32_t(kNOTE_RENAME));
+        CHECK_EQ(on_dir, uint32_t(kNOTE_WRITE));
+        on_file = 0;
+        w.vfs->changed(champagne::kernel::bsd::FsChange{champagne::kernel::bsd::FsChange::Data |
+                                                         champagne::kernel::bsd::FsChange::Extended, dir + "/sub/g.txt"});
+        CHECK_EQ(on_file, uint32_t(kNOTE_WRITE | kNOTE_EXTEND));
+        on_file = 0;
+        CHECK_EQ(w.vfs->remove(dir + "/sub/g.txt", false), 0);
+        CHECK_EQ(on_file, uint32_t(kNOTE_DELETE));
+        w.vfs->unwatch_vnode(hd);
+        w.vfs->unwatch_vnode(hf);
+    }
+    CHECK(!w.vfs->vnodes_watched());
+}
+
+// ---- changes made by others -------------------------------------------------------
+
+TEST(volume_outside_changes_are_reported) {
+    using champagne::kernel::bsd::FsChange;
+    World w;
+    w.fake->outside_mkdir("/Docs");
+    w.fake->outside_put("/Docs/old.txt", "o");
+    std::vector<std::string> names;
+    CHECK_EQ(w.vfs->list("/Volumes/Fake/Docs", &names), 0);      // the guest looks at /Docs
+    uint64_t old_id = w.id("/Volumes/Fake/Docs/old.txt");
+    Recorder r;
+    w.vfs->watch([&](const FsChange& c) { r.seen.push_back(c); });
+    uint32_t on_dir = 0;
+    w.vfs->watch_vnode(w.vfs->fs_info("/Volumes/Fake").dev, w.id("/Volumes/Fake/Docs"),
+                       [&](uint32_t n) { on_dir |= n; return true; });
+    w.vfs->poll_volumes();
+    CHECK(std::find(w.fake->watched.begin(), w.fake->watched.end(), "/Docs") != w.fake->watched.end());
+    CHECK(r.seen.empty());
+    // someone else adds a file and removes another
+    w.fake->outside_put("/Docs/new.txt", "n");
+    w.fake->outside_remove("/Docs/old.txt");
+    w.fake->push("/Docs/new.txt");
+    w.fake->push("/Docs/old.txt");
+    w.vfs->poll_volumes();
+    CHECK_EQ(r.list(), std::string("0x1 /Volumes/Fake/Docs/new.txt;0x2 /Volumes/Fake/Docs/old.txt;"));
+    CHECK(r.seen[0].outside && r.seen[1].outside);
+    CHECK_EQ(r.seen[1].id, old_id);                 // a removed file's id, from what was known of it
+    CHECK_EQ(on_dir, uint32_t(kNOTE_WRITE));
+    // and the guest sees it at once, not after the cached answers expire
+    CHECK(w.vfs->exists("/Volumes/Fake/Docs/new.txt"));
+    CHECK(!w.vfs->exists("/Volumes/Fake/Docs/old.txt"));
+}
+
+TEST(directory_volume_finds_changes_by_others) {
+    std::string d = scratch_dir(), dir = d + "/tree";
+    host::fs::mkdirs(dir + "/sub");
+    CHECK_EQ(host::fs::write_file(dir + "/sub/a.txt", bytes("a")), 0);
+    auto v = host::directory_volume("Tree", dir, false, "");
+    v->watch({"/sub"});
+    CHECK(v->changes().empty());
+    // the guest's own changes, through the volume, are not news
+    CHECK_EQ(v->create("/sub/mine.txt", 0644), 0);
+    CHECK_EQ(v->write("/sub/mine.txt", 0, "m", 1), int64_t(1));
+    CHECK_EQ(v->rename("/sub/a.txt", "/sub/b.txt"), 0);
+    CHECK(v->changes().empty());
+    // someone else's are
+    CHECK_EQ(host::fs::write_file(dir + "/sub/theirs.txt", bytes("t")), 0);
+    CHECK_EQ(host::fs::unlink(dir + "/sub/b.txt"), 0);
+    CHECK_EQ(host::fs::write_file(dir + "/sub/mine.txt", bytes("longer")), 0);
+    auto c = v->changes();
+    std::sort(c.begin(), c.end());
+    CHECK_EQ(c.size(), size_t(3));
+    CHECK_EQ(c[0], std::string("/sub/b.txt"));
+    CHECK_EQ(c[1], std::string("/sub/mine.txt"));
+    CHECK_EQ(c[2], std::string("/sub/theirs.txt"));
+    CHECK(v->changes().empty());                    // once
+    // a directory no longer watched is not looked at
+    v->watch({});
+    CHECK_EQ(host::fs::write_file(dir + "/sub/later.txt", bytes("l")), 0);
+    CHECK(v->changes().empty());
 }

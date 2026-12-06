@@ -92,10 +92,11 @@ match what the emulated CPU reports through `cpuid`.
   matching (by class and name), properties, iterators and notification
   registration work; user-client methods answer `kIOReturnUnsupported` and
   notifications never fire. No framebuffer or HID services.
-* **No file-system change notifications** (FSEvents, `EVFILT_VNODE` never
-  fires): changes made outside the guest app don't show in open panels until
-  they resync. Nothing polls for them; on a local volume DesktopServices
-  doesn't use kqueue at all (only for volumes with `VOL_CAP_INT_REMOTE_EVENT`).
+* **File-system change notifications** ([fsevents.md](fsevents.md)):
+  `kqueue` vnode events and FSEvents streams (answered natively for
+  `com.apple.FSEvents`) report what the guest changes, so Open panels and
+  the Finder refresh. Not seen: changes made outside the guest to the
+  overlay or the 10.6 system; no `/dev/fsevents`.
 * **Pulsing default buttons cost CPU.** AppKit's heartbeat thread redraws a
   default button (the open panel's Open) about 30 times a second, as on 10.6;
   emulated, that is about 20% of a core while one is on screen, and the
@@ -106,7 +107,7 @@ match what the emulated CPU reports through `cpuid`.
   and the Finder work. launchd ignores most job keys (KeepAlive, throttling,
   standard file paths), and nothing relaunches a job that exits.
 * **Services nobody answers** (clients tolerate it): DirectoryService,
-  notifyd, configd, distnoted, DiskArbitration, FSEvents, the pasteboard,
+  notifyd, configd, distnoted, DiskArbitration, the pasteboard,
   mds, the Dock, `tsm.uiserver`.
 * **10.6's `perl` does not start.** `/usr/bin/perl5.10.0` exits with status
   1 and prints nothing.

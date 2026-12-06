@@ -3,6 +3,9 @@
 // everywhere else; file ids are the volume's own, narrowed to the guest's
 // 32 bits; a rename over a file and exchangedata are one call to the
 // volume, which keeps the destination's id (docs/volumes.md).
+#include <algorithm>
+#include <optional>
+
 #include "core/abi/bsd.h"
 #include "core/abi/errno.h"
 #include "kernel/bsd/vfs/fold.h"
@@ -197,10 +200,12 @@ int Vfs::open_volume_file(const std::string& g, uint32_t flags, uint32_t mode, s
         if ((flags & kO_TRUNC) && st.size) {
             m->changed();
             if (int e = m->vol->truncate(rel, 0); e < 0) return e;
+            changed(g, FsChange::Data | FsChange::Attrib);
         }
     } else if (r == -kENOENT && (flags & kO_CREAT)) {
         m->changed();
         if (int e = m->vol->create(rel, mode & 07777); e < 0) return e;
+        changed(FsChange{FsChange::Created, g});
     } else {
         return r;
     }
@@ -246,6 +251,60 @@ int Vfs::fstat(const VolumeFile& f, host::FileStat* st) {
     if (int r = m->stat(f.path, &v); r < 0) return r;
     *st = host_stat(*m, v);
     return 0;
+}
+
+void Vfs::poll_volumes() {
+    uint64_t now = host::monotonic_ns();
+    for (auto& mp : mounts_) {
+        Mount& m = *mp;
+        // what the guest is looking at here
+        std::vector<std::string> dirs;
+        std::erase_if(m.listed, [now](auto& e) { return now - e.second > 60'000'000'000ull; });
+        for (auto& [rel, at] : m.listed) dirs.push_back(rel);
+        for (auto& w : vnodes_)
+            if (w.dev == m.dev && under(w.path, m.point)) {
+                std::string rel = m.rel(w.path);
+                auto it = m.stats.find(rel);
+                bool dir = it != m.stats.end() && (it->second.st.mode & kS_IFMT) == kS_IFDIR;
+                size_t slash = rel.find_last_of('/');
+                dirs.push_back(dir || rel == "/" ? rel : slash ? rel.substr(0, slash) : "/");
+            }
+        std::sort(dirs.begin(), dirs.end());
+        dirs.erase(std::unique(dirs.begin(), dirs.end()), dirs.end());
+        if (dirs != m.watching) {
+            m.watching = dirs;
+            m.vol->watch(dirs);
+        }
+        std::vector<std::string> paths = m.vol->changes();
+        if (paths.empty()) continue;
+        // what was known of each before (a removed file's id), then forget it all
+        std::vector<std::pair<std::string, std::optional<host::VolumeStat>>> before;
+        for (auto& rel : paths) {
+            auto it = m.stats.find(rel);
+            before.push_back({rel, it == m.stats.end() ? std::nullopt : std::optional(it->second.st)});
+        }
+        m.changed();
+        for (auto& [rel, old] : before) {
+            FsChange c;
+            c.outside = true;
+            c.path = m.guest(rel);
+            c.dev = m.dev;
+            host::VolumeStat st;
+            if (m.stat(rel, &st) == 0) {
+                c.what = old ? FsChange::Data | FsChange::Attrib : FsChange::Created;
+                c.dir = (st.mode & kS_IFMT) == kS_IFDIR;
+                c.id = m.guest_id(st.id);
+            } else {
+                c.what = FsChange::Removed;
+                if (old) {
+                    c.dir = (old->mode & kS_IFMT) == kS_IFDIR;
+                    c.id = m.guest_id(old->id);
+                }
+            }
+            if (rel == "/") c.what = FsChange::Data;        // somewhere: the root says rescan
+            changed(std::move(c));
+        }
+    }
 }
 
 int Vfs::check_write(const std::string& g) {

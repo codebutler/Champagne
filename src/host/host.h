@@ -201,6 +201,16 @@ public:
     // The path of the file with id `id`, wherever it has moved (FSRefs and
     // /.vol paths name files by id). -ENOENT if no file has it.
     virtual int path_of(uint64_t id, std::string* path) = 0;
+
+    // ---- changes made by others (docs/volumes.md#changes-made-by-others) ----
+    // The directories the guest lists or watches now, each time the set
+    // changes: changes in them matter most. A hint: a volume may report
+    // changes anywhere.
+    virtual void watch(const std::vector<std::string>& dirs) {}
+    // Paths of entries someone other than the guest created, removed or
+    // changed since the last call ("/" when it can't tell which). Called on
+    // the kernel's thread about twice a second while the volume is mounted.
+    virtual std::vector<std::string> changes() { return {}; }
 };
 
 // A host directory as a volume. File ids are the host's inode numbers; a
@@ -208,8 +218,9 @@ public:
 // `state` (a host file; "" keeps them in memory) so they last across
 // sessions. Extended attributes are the host's, or, where it has none,
 // AppleDouble files ("._name") beside the files, as macOS keeps them on
-// such disks. Symbolic links in it are neither followed nor shown.
-// nullptr if `dir` is not a directory.
+// such disks. Symbolic links in it are neither followed nor shown. Changes
+// made by others are found by comparing the watched directories' listings
+// at each changes() call. nullptr if `dir` is not a directory.
 std::shared_ptr<Volume> directory_volume(const std::string& name, const std::string& dir, bool read_only,
                                          const std::string& state);
 

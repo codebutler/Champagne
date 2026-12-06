@@ -34,6 +34,8 @@ struct Knote {
     uint64_t deadline = 0;          // EVFILT_TIMER, monotonic ns
     uint64_t period = 0;
     uint64_t callout = 0;
+    int vnode = 0;                  // EVFILT_VNODE: the VFS's watch
+    uint32_t pending = 0;           // EVFILT_VNODE: NOTE_* bits seen since last reported
 };
 
 class FileDescription {

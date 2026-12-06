@@ -157,6 +157,7 @@ public:
     std::shared_ptr<vm::MemObject> commpage() const { return commpage_; }
 
 private:
+    void poll_volumes();
     void loop_once(bool* idle);
     void run_thread(Thread* t);
     void reap();

@@ -1,11 +1,13 @@
 // kqueue / kevent / kevent64, as libdispatch uses them: EVFILT_USER,
 // EVFILT_MACHPORT on port sets, EVFILT_TIMER, EVFILT_READ/WRITE on host
-// descriptors; EV_DISPATCH, EV_CLEAR, EV_RECEIPT and timeouts.
+// descriptors, EVFILT_VNODE on files and directories (the VFS's change
+// notifications); EV_DISPATCH, EV_CLEAR, EV_RECEIPT and timeouts.
 #include <format>
 
 #include "core/abi/bsd.h"
 #include "core/log.h"
 #include "kernel/bsd/syscall.h"
+#include "kernel/bsd/vfs/vfs.h"
 #include "kernel/mach/ipc_space.h"
 #include "kernel/mach/mach_msg.h"
 
@@ -39,12 +41,42 @@ void arm_timer(Kernel& k, FileDescription& kq, Knote& kn) {
     kn.callout = k.callout(kn.deadline, [q] { q->wake_all(); });
 }
 
-int change(Kernel& k, FileDescription& kq, const Event& ev) {
+// EVFILT_VNODE: watch the file descriptor `ident` names, by file system
+// and id (so the watch follows renames).
+int watch_vnode(Sys& s, const FileRef& kqref, Knote& kn) {
+    auto it = s.p.fds.find(int(kn.ident));
+    if (it == s.p.fds.end()) return kEBADF;
+    const std::string& p = it->second.file->current_path();
+    if (p.empty() || p[0] != '/' || p.rfind("/dev/", 0) == 0) return kEINVAL;
+    Vfs& vfs = s.k.vfs();
+    std::weak_ptr<FileDescription> wkq = kqref;
+    auto key = std::make_pair(kn.ident, kn.filter);
+    int handle = 0;
+    handle = vfs.watch_vnode(vfs.fs_info(p).dev, vfs.file_id(p), [wkq, key](uint32_t notes) {
+        auto q = wkq.lock();
+        if (!q) return false;
+        auto k = q->knotes.find(key);
+        if (k == q->knotes.end()) return false;
+        uint32_t hit = notes & k->second.fflags;
+        if (hit) {
+            k->second.pending |= hit;
+            q->kq_waitq.wake_all();
+        }
+        return true;
+    }, p);
+    kn.vnode = handle;
+    return 0;
+}
+
+int change(Sys& s, const FileRef& kqref, const Event& ev) {
+    Kernel& k = s.k;
+    FileDescription& kq = *kqref;
     auto key = std::make_pair(ev.ident, ev.filter);
     auto it = kq.knotes.find(key);
     if (ev.flags & kEV_DELETE) {
         if (it == kq.knotes.end()) return kENOENT;
         if (it->second.callout) k.cancel(it->second.callout);
+        if (it->second.vnode) k.vfs().unwatch_vnode(it->second.vnode);
         kq.knotes.erase(it);
         return 0;
     }
@@ -77,6 +109,15 @@ int change(Kernel& k, FileDescription& kq, const Event& ev) {
             kn.fflags = ev.fflags;
             kn.ext[0] = ev.ext[0];
             kn.ext[1] = ev.ext[1];
+            break;
+        case kEVFILT_VNODE:
+            kn.fflags = ev.fflags;
+            if (!kn.vnode) {
+                if (int err = watch_vnode(s, kqref, kn); err) {
+                    kq.knotes.erase(it);
+                    return err;
+                }
+            }
             break;
         default:
             kn.fflags = ev.fflags;
@@ -145,8 +186,13 @@ std::optional<Event> ready(Thread& t, Knote& kn) {
     case kEVFILT_WRITE:
         e.data = 65536;
         return e;
+    case kEVFILT_VNODE:
+        if (!kn.pending) return std::nullopt;
+        e.fflags = kn.pending;
+        if (kn.flags & (kEV_CLEAR | kEV_ONESHOT | kEV_DISPATCH)) kn.pending = 0;
+        return e;
     default:
-        return std::nullopt;                // PROC, SIGNAL, VNODE, FS: never fire
+        return std::nullopt;                // PROC, SIGNAL, FS: never fire
     }
 }
 
@@ -167,6 +213,7 @@ std::vector<Event> collect(Thread& t, FileDescription& kq, size_t max) {
         if (kn.filter == kEVFILT_USER && (kn.flags & kEV_CLEAR)) kn.triggered = false;
         if (kn.flags & kEV_ONESHOT) {
             if (kn.callout) t.task().kernel().cancel(kn.callout);
+            if (kn.vnode) t.task().kernel().vfs().unwatch_vnode(kn.vnode);
             it = kq.knotes.erase(it);
             continue;
         }
@@ -207,7 +254,7 @@ int64_t do_kevent(Sys& s, int kqfd, uint64_t changes, uint32_t nchanges, uint64_
         }
         if (log::trace())
             CHP_LOG(Sys, "  change ident {} filter {} flags {:#x} fflags {:#x}", ev.ident, ev.filter, ev.flags, ev.fflags);
-        int err = change(s.k, *kq, ev);
+        int err = change(s, kq, ev);
         if (err || (ev.flags & kEV_RECEIPT)) {
             Event out = ev;
             out.flags |= kEV_ERROR;

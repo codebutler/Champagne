@@ -20,6 +20,7 @@ Kernel::Kernel(Config cfg, std::unique_ptr<cpu::Backend> backend)
     vfs_ = std::make_unique<bsd::Vfs>(cfg_.root, cfg_.overlay, bsd::Vfs::User{cfg_.uid, cfg_.gid, cfg_.home});
     for (auto& v : cfg_.volumes)
         if (!vfs_->mount(v)) CHP_WARN("[vfs] volume {} not shown: its name is taken or unusable", v->info().name);
+    if (vfs_->has_volumes()) poll_volumes();
     host_port_ = std::make_shared<mach::Port>("host");
     host_port_->kobj = mach::HostObj{};
     clock_port_ = std::make_shared<mach::Port>("clock");
@@ -29,6 +30,12 @@ Kernel::Kernel(Config cfg, std::unique_ptr<cpu::Backend> backend)
 #ifndef __EMSCRIPTEN__
     breaker_ = std::make_unique<std::thread>([this] { stall_breaker(); });
 #endif
+}
+
+// Changes others make to volumes, twice a second (docs/volumes.md).
+void Kernel::poll_volumes() {
+    vfs_->poll_volumes();
+    callout(now() + 500'000'000, [this] { poll_volumes(); });
 }
 
 Kernel::~Kernel() {

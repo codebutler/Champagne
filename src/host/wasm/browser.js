@@ -10,7 +10,8 @@
 var champagneHost = Module.champagne;
 
 // Volumes the page supplies (docs/volumes.md): config.volumes is
-// { names: [...], port: MessagePort, buffer: SharedArrayBuffer }. A call
+// { names: [...], port: MessagePort, buffer: SharedArrayBuffer, changes:
+// SharedArrayBuffer (the ring of changes the page pushes) }. A call
 // posts { type: 'volume', volume, request, data } on the port and sleeps
 // on the buffer's first word until the page has written the reply:
 // word 1 the result, word 2 the reply's length, its bytes from offset 16.
@@ -35,7 +36,38 @@ if (champagneHost && champagneHost.volumes) (function(cfg) {
       last = bytes.slice(0, Math.min(words[2], bytes.length));
       return words[1];
     },
+    // The guest looks at these directories: a hint for the page (no reply).
+    watch: function(index, dirs) {
+      cfg.port.postMessage({ type: 'volume-watch', volume: cfg.names[index], dirs: dirs });
+    },
+    // Paths the page pushed for volume `index` since the last call.
+    changes: function(index) {
+      drain();
+      var p = pending[index] || [];
+      pending[index] = [];
+      return p;
+    },
   };
+  // The page pushes changes into a ring of its own (volume-host.mjs's
+  // notify): words [write, read, lost], records from offset 16 of
+  // u16 volume, u16 length, the UTF-8 path, wrapping around.
+  var pending = [], ring = cfg.changes ? new Int32Array(cfg.changes, 0, 4) : null;
+  var ringBytes = cfg.changes ? new Uint8Array(cfg.changes, 16) : null, decoder = new TextDecoder();
+  function drain() {
+    if (!ring) return;
+    if (Atomics.exchange(ring, 2, 0)) {         // the ring overflowed: everything may have changed
+      for (var v = 0; v < cfg.names.length; v++) (pending[v] = pending[v] || []).push('/');
+    }
+    var w = Atomics.load(ring, 0) >>> 0, r = ring[1] >>> 0, cap = ringBytes.length;
+    var byte = function(i) { return ringBytes[(i >>> 0) % cap]; };
+    while (r !== w) {
+      var vol = byte(r) | byte(r + 1) << 8, len = byte(r + 2) | byte(r + 3) << 8, b = new Uint8Array(len);
+      for (var i = 0; i < len; i++) b[i] = byte(r + 4 + i);
+      (pending[vol] = pending[vol] || []).push(decoder.decode(b));
+      r = (r + 4 + len) >>> 0;
+    }
+    Atomics.store(ring, 1, r | 0);
+  }
 })(champagneHost.volumes);
 
 // One file whose contents are fetched in ranges, synchronously (a worker may),

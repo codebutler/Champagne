@@ -40,6 +40,24 @@ EM_JS(int, js_volume_reply, (uint8_t* dst, int cap), {
 // The most a reply carries (the shared buffer less its header).
 EM_JS(int, js_volume_capacity, (), { return Module.champagneVolumes.capacity(); });
 
+// Tells the page which directories the guest looks at (a JSON array; no reply).
+EM_JS(void, js_volume_watch, (int vol, const char* json), {
+    Module.champagneVolumes.watch(vol, JSON.parse(UTF8ToString(json >>> 0)));
+});
+
+// Changes the page pushed for volume `vol`: a JSON array of paths, copied
+// to `dst` once its length (returned by the first call with dst 0) is known.
+EM_JS(int, js_volume_changes, (int vol, uint8_t* dst, int cap), {
+    if (!dst) {
+        var paths = Module.champagneVolumes.changes(vol);
+        Module.champagneVolumeChanges = paths.length ? new TextEncoder().encode(JSON.stringify(paths)) : null;
+        return Module.champagneVolumeChanges ? Module.champagneVolumeChanges.length : 0;
+    }
+    var b = Module.champagneVolumeChanges;
+    HEAPU8.set(b.subarray(0, Math.min(b.length, cap)), dst >>> 0);
+    return b.length;
+});
+
 std::string quoted(const std::string& s) {
     std::string out = "\"";
     for (unsigned char c : s) {
@@ -197,6 +215,40 @@ public:
     }
     int removexattr(const std::string& path, const std::string& name) override {
         return call(req("removexattr", path, ",\"name\":" + quoted(name)), nullptr);
+    }
+
+    void watch(const std::vector<std::string>& dirs) override {
+        std::string j = "[";
+        for (auto& d : dirs) j += (j.size() > 1 ? "," : "") + quoted(d);
+        js_volume_watch(index_, (j + "]").c_str());
+    }
+
+    std::vector<std::string> changes() override {
+        int n = js_volume_changes(index_, nullptr, 0);
+        if (n <= 0) return {};
+        std::string j(size_t(n), '\0');
+        js_volume_changes(index_, reinterpret_cast<uint8_t*>(j.data()), n);
+        // a JSON array of strings
+        std::vector<std::string> out;
+        for (size_t i = 0; i < j.size(); i++) {
+            if (j[i] != '"') continue;
+            std::string p;
+            for (i++; i < j.size() && j[i] != '"'; i++) {
+                if (j[i] == '\\' && i + 1 < j.size()) {
+                    char e = j[++i];
+                    if (e == 'u' && i + 4 < j.size()) {
+                        p += char(std::strtol(j.substr(i + 1, 4).c_str(), nullptr, 16));   // (controls only: JSON.stringify keeps the rest)
+                        i += 4;
+                    } else {
+                        p += e == 'n' ? '\n' : e == 't' ? '\t' : e;
+                    }
+                } else {
+                    p += j[i];
+                }
+            }
+            out.push_back(std::move(p));
+        }
+        return out;
     }
 
     int path_of(uint64_t id, std::string* path) override {

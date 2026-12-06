@@ -38,6 +38,8 @@ in it. Each call returns 0 (or a count) or a negative Darwin errno.
 | `exchange` | Swaps the contents (data and extended attributes) of two files in one step; each keeps its id |
 | `getxattr`, `setxattr`, `listxattr`, `removexattr` | Extended attributes, including `com.apple.FinderInfo` and `com.apple.ResourceFork`; `ENOATTR` when absent |
 | `path_of` | The path of the file with a given id, wherever it is now |
+| `watch` | (Optional.) The directories the guest is looking at now: a hint |
+| `changes` | (Optional.) The paths of entries someone other than the guest created, removed or changed since the last call |
 
 **File ids** must be stable. A file keeps its id across renames and edits,
 whether the guest makes them or someone else does, and across sessions. No
@@ -55,7 +57,8 @@ to the document still finds it after a save. `exchangedata`
 (`FSExchangeObjects`) is one `exchange` call.
 
 So the guest writes into the embedder's tree: documents, and also
-`.TemporaryItems` (left behind, as macOS leaves it on other disks).
+`.TemporaryItems` (left behind, as macOS leaves it on other disks) and
+`.Trashes/501` (the Open and Save panels make it when they show the disk).
 
 Calls come from the kernel's thread, one at a time.
 
@@ -87,6 +90,41 @@ Calls come from the kernel's thread, one at a time.
   the kernel updates that path when the guest renames the file or a
   directory above it. A file renamed by someone else while open reads as
   missing until reopened.
+
+## Changes made by others
+
+A volume tells the guest what others changed, and the guest hears of it as
+it hears of its own changes ([fsevents.md](fsevents.md)): `kqueue` vnode
+events, and FSEvents streams such as those of the Open and Save panels and
+the Finder.
+
+* **Polled on the kernel's thread.** Twice a second the kernel calls
+  `changes()` and gets the paths of entries others created, removed or
+  changed. `/` means the volume can't tell which: rescan it. A volume with
+  its own watcher queues what it hears until then, so a volume never calls
+  into the kernel from another thread.
+* **Each path is reported as an outside change.** The kernel drops the
+  volume's cached answers, then sends the path through the same channel as
+  the guest's own changes. It is reported as created if the kernel hadn't
+  seen it, changed if it had, and removed if it is gone, with the id the
+  kernel last saw.
+* **Watch hints.** When the set changes, `watch(dirs)` gives the volume
+  the directories the guest is looking at: those it listed in the last
+  minute, and those holding files it watches with `kqueue`. A volume
+  that watches everything can ignore this.
+
+The host-directory volume compares the watched directories' listings at
+each `changes()` call (names, inodes, modes, sizes, modification times).
+Changes the guest made through the volume update what it compares with, so
+they aren't reported back. This works the same on every host, Node
+included: a Node watcher's callbacks couldn't run while the launcher blocks
+its thread. A directory nobody is looking at costs nothing, and the guest
+hears of a change in one it shows within about half a second.
+
+In the browser, a page pushes changes with its channel's
+`notify(volume, paths)` ([below](#the-browser-host)).
+
+![The Open panel showing a file the page wrote and pushed while it was open](volumes/pushed-change.png)
 
 ## The host-directory volume
 
@@ -141,7 +179,10 @@ worker.postMessage({ ...launcherConfig, volumes: config }, transfer);
 ```
 
 `myVolume` has async methods named as in the table above (`setTimes`,
-`pathOf` in JavaScript case). It returns plain values: a stat is
+`pathOf` in JavaScript case). When something else changes the page's
+files, it calls the channel's `notify('Work', ['/Letters/Draft.rtf'])`. An
+optional `watch(dirs)` method hears which directories the guest is looking
+at. It returns plain values: a stat is
 `{ id, dir, size, mtimeNs, ... }` (numbers or BigInts, or `*Ms` in
 milliseconds), and file data is a `Uint8Array`. To refuse a call, throw
 `new VolumeError(errno.EROFS)` (Darwin numbers, exported). The page may take
@@ -202,6 +243,21 @@ stat record is 56 bytes:
 | `removexattr` | `path`, `name` | 0 | |
 | `pathOf` | `id` | 0 | the path, UTF-8 |
 
+**Changes the page pushes** travel the other way without a round trip, in
+a second `SharedArrayBuffer` (`volumes.changes` in the configuration, 64
+KiB by default):
+
+* **Ring.** Words 0, 1 and 2 are the write offset, the read offset and a
+  "lost" flag. Records start at byte 16, wrapping around: u16 volume index,
+  u16 length, then the UTF-8 path.
+* **Writing.** The page writes a record, then advances the write offset.
+  When a record doesn't fit, it sets the lost flag instead. The worker then
+  reports `/` for every volume: rescan everything.
+* **Reading.** The worker drains the ring when the kernel polls, twice a
+  second.
+* **Watch hints** go from the worker to the page as a message on the port:
+  `{ type: 'volume-watch', volume, dirs }`. There is no reply.
+
 The worker's half is `Module.champagneVolumes` in
 [browser.js](../src/host/wasm/browser.js) and `JsVolume` in
 [volume.cpp](../src/host/wasm/volume.cpp). The page's half is
@@ -209,5 +265,7 @@ The worker's half is `Module.champagneVolumes` in
 
 `tools/browser/drive.mjs --volumes FILE` runs the guest with in-memory
 volumes made from `FILE`. The file holds
-`{ NAME: { files: { "/path": "text" }, readOnly } }`. The final trees, with
-their ids, are written to `OUT/volumes.json`.
+`{ NAME: { files: { "/path": "text" }, readOnly, later: [{ after: ms, path, text }] } }`.
+`later` lists files someone else writes during the run; each is pushed
+with `notify`. The final trees, with their ids, are written to
+`OUT/volumes.json`.

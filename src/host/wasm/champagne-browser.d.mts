@@ -1,6 +1,8 @@
 // Types for champagne-browser.mjs, the launcher for a module worker
 // (src/host/wasm/browser.js documents every field; docs/browser.md the API).
 
+import type { VolumeChannelConfig } from "./volume-host.mjs";
+
 /** One change of the overlay (persist: "embedder"); paths start with "/". */
 export type OverlayChange =
   | { readonly path: string; readonly kind: "file"; readonly mode: number; readonly mtime: number; readonly data: Uint8Array }
@@ -57,6 +59,8 @@ export interface HostConfig {
   readonly persist?: boolean | "embedder";
   readonly overlay?: readonly OverlayChange[];
   readonly env?: Record<string, string>;
+  /** Disks the page supplies, at /Volumes/<name> (volume-host.mjs's createVolumeChannel; transfer its port). */
+  readonly volumes?: VolumeChannelConfig;
   /** The tier's store of compiled code (a URL prefix), in Cache Storage with storeCache. */
   readonly store?: string | null;
   readonly storeCache?: boolean;
