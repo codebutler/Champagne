@@ -39,10 +39,11 @@ if [ ! -e "$port/.git" ]; then
 fi
 
 # Materialize the patched tree in a fresh directory named after the patches
-# (CMake adds the Unicorn ones), so a changed patch gives a new tree and a
-# failed run leaves nothing half patched behind for CMake.
-digest=$(cat "$src"/third_party/patches/wasm/*.patch "$src"/third_party/wasm-tier/* \
-  "$src"/third_party/patches/unicorn/*.patch |
+# and the pinned commits (CMake adds the Unicorn patches), so a changed patch
+# gives a new tree and a failed run leaves nothing half patched behind for
+# CMake. The same hash names the build in the tier's store of compiled code.
+digest=$({ cat "$src"/third_party/patches/wasm/*.patch "$src"/third_party/wasm-tier/* \
+  "$src"/third_party/patches/unicorn/*.patch; echo "$unicorn_commit $port_commit"; } |
   shasum | cut -d' ' -f1)
 uc=$out/unicorn-tci-$digest
 if [ ! -d "$uc" ]; then
