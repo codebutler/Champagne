@@ -43,7 +43,9 @@ public:
     const std::string& name() const { return name_; }
 
     int ppid = 1;
-    uint32_t uid, gid;
+    uint32_t uid, gid;              // effective ids
+    uint32_t ruid, rgid;            // real ids (getuid, getgid)
+    uint32_t svuid, svgid;          // saved ids: what seteuid may switch back to
     std::vector<std::string> argv, env;
     std::string exe_path;           // guest path
     // The dylib or bundle dyld just read the header of (vm/library_placement.h).

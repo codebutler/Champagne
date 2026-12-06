@@ -62,6 +62,19 @@ def main(binary):
                              'rm /tmp/sorted; test -e /tmp/sorted || echo gone')
         check('sh pipeline', code == 0 and out == 'a\nb\nc\ngone\n', out + err)
 
+        # seteuid drops root and takes it back; setuid drops it for good, and the
+        # new id reaches children (coreservicesd starts each user's lsregister this
+        # way; ignoring it made LaunchServices think a second, root session began)
+        code, out, err = run('--uid', '0', '/usr/bin/python2.6', '-u', '-c',
+                             'import os\n'
+                             'os.seteuid(501); dropped = os.geteuid(); os.seteuid(0)\n'
+                             'os.setuid(501)\n'
+                             'print dropped, os.getuid(), os.geteuid()\n'
+                             'os.system("/usr/bin/id -u")\n'
+                             'try:\n    os.setuid(0); print "regained"\n'
+                             'except OSError, e:\n    print "EPERM" if e.errno == 1 else e\n')
+        check('setuid', code == 0 and out == '501 501 501\n501\nEPERM\n', out + err)
+
         # a deleted system file stays deleted (whiteouts persist), and can come back
         code, out, err = run('/bin/rm', '/usr/share/dict/README')
         code2, out2, err2 = run('/bin/ls', '/usr/share/dict')
