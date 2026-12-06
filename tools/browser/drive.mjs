@@ -45,6 +45,7 @@ const mounts = ['index.html=' + path.join(here, 'index.html'), 'worker.js=' + pa
   'sw.js=' + path.join(here, 'sw.js'), 'launcher=' + path.join(options.build, 'launcher'),
   (pieces ? 'root.pieces=' : 'root.img=') + options.root];
 if (options.seed) mounts.push('seed.json=' + options.seed);
+mounts.push('volume-host.mjs=' + path.join(here, '../../src/host/wasm/volume-host.mjs'));
 if (options.store) { fs.mkdirSync(options.store, { recursive: true }); mounts.push('store!=' + options.store); }
 // One port for every run: the origin is part of what the browser's caches are keyed on.
 const server = await serve(Number(options.port || 8517), mounts);
@@ -57,7 +58,10 @@ const config = { arguments: rest, env: options.env, root: pieces ? '/root.pieces
   rootFormat: pieces ? 'pieces' : undefined, rootCache: options['root-cache'] || null, seed: options.seed ? '/seed.json' : null, persist: !!options.persist,
   store: options.store || options['store-cache'] ? '/store/' : null, storeCache: !!options['store-cache'],
   serviceWorker: options['service-worker'] || !!options['store-cache'],
-  keepWorker: !!options['keep-worker'] || !!options['cpu-profile'] };
+  keepWorker: !!options['keep-worker'] || !!options['cpu-profile'],
+  // --volumes FILE: { NAME: { files: { '/path': 'text' }, readOnly } }, in-memory disks; their
+  // final trees are written to OUT/volumes.json
+  volumes: options.volumes ? JSON.parse(fs.readFileSync(options.volumes, 'utf8')) : undefined };
 
 async function run() {
   const tab = await page(browser, origin + '/index.html');
@@ -137,6 +141,7 @@ if (options.out) {
   fs.writeFileSync(path.join(options.out, 'stdout'), (result.stdout || []).join('\n') + '\n');
   fs.writeFileSync(path.join(options.out, 'stderr'), (result.stderr || []).join('\n') + '\n');
   fs.writeFileSync(path.join(options.out, 'result.json'), JSON.stringify(summary, null, 1));
+  if (result.volumes) fs.writeFileSync(path.join(options.out, 'volumes.json'), JSON.stringify(result.volumes, null, 1));
 }
 console.log(JSON.stringify(summary));
 process.exit(result.status === 0 ? 0 : 1);

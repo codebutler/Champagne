@@ -9,7 +9,9 @@
 //     persist:   true to keep the overlay (/overlay) in IndexedDB between runs
 //     env:       { NAME: value }, the CHAMPAGNE_* variables of the run
 //     store:     URL prefix of the WebAssembly tier's store, or null
-//     storeCache: true if the store's packs are kept in Cache Storage and served by a service worker }
+//     storeCache: true if the store's packs are kept in Cache Storage and served by a service worker
+//     volumes:   disks the page supplies, or absent: { names, port, buffer } from volume-host.mjs's
+//                createVolumeChannel (the port transferred); the guest sees /Volumes/NAME (docs/volumes.md) }
 //
 // Out:
 //   { type: 'stdout' | 'stderr', text }     one line of the launcher's output

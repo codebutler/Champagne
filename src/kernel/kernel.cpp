@@ -18,6 +18,8 @@ namespace champagne::kernel {
 Kernel::Kernel(Config cfg, std::unique_ptr<cpu::Backend> backend)
     : cfg_(std::move(cfg)), backend_(std::move(backend)) {
     vfs_ = std::make_unique<bsd::Vfs>(cfg_.root, cfg_.overlay, bsd::Vfs::User{cfg_.uid, cfg_.gid, cfg_.home});
+    for (auto& v : cfg_.volumes)
+        if (!vfs_->mount(v)) CHP_WARN("[vfs] volume {} not shown: its name is taken or unusable", v->info().name);
     host_port_ = std::make_shared<mach::Port>("host");
     host_port_->kobj = mach::HostObj{};
     clock_port_ = std::make_shared<mach::Port>("clock");

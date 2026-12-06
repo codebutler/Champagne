@@ -1,13 +1,14 @@
 find_package(ZLIB)
 if(CHAMPAGNE_HOST STREQUAL "windows")
-    set(_host_sources windows/windows.cpp windows/display.cpp png.cpp)
+    set(_host_sources windows/windows.cpp windows/display.cpp png.cpp volume_dir.cpp)
 else()
-    set(_host_sources posix/posix.cpp png.cpp)
+    set(_host_sources posix/posix.cpp png.cpp volume_dir.cpp)
     if(CHAMPAGNE_HOST STREQUAL "macos")
         enable_language(OBJCXX)
         list(APPEND _host_sources macos/display.mm)
     elseif(EMSCRIPTEN)
         list(APPEND _host_sources wasm/display.cpp)     # the browser host's; none under Node
+        list(APPEND _host_sources wasm/volume.cpp)      # volumes a page supplies
     else()
         list(APPEND _host_sources none/display.cpp)
     endif()

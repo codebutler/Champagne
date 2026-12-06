@@ -1,6 +1,7 @@
 // champagne: run a Mac OS X 10.6 x86-64 program.
 //
-//   champagne --root ROOT [--overlay DIR] [--uid N] [--screenshot PNG] [--window] PROGRAM [ARGS...]
+//   champagne --root ROOT [--overlay DIR] [--volume NAME=DIR[:ro]]... [--uid N] [--screenshot PNG] [--window]
+//             PROGRAM [ARGS...]
 //   champagne --pack-root DIR IMAGE
 #include <cstdio>
 #include <cstdlib>
@@ -22,12 +23,13 @@ namespace {
 
 void usage() {
     std::fprintf(stderr,
-                 "usage: champagne --root ROOT [--overlay DIR] [--uid N] [--idle-exit S] [--watchdog S]\n"
-                 "                 [--screenshot PNG] [--window] PROGRAM [ARGS...]\n"
+                 "usage: champagne --root ROOT [--overlay DIR] [--volume NAME=DIR[:ro]]... [--uid N]\n"
+                 "                 [--idle-exit S] [--watchdog S] [--screenshot PNG] [--window] PROGRAM [ARGS...]\n"
                  "       champagne --pack-root DIR IMAGE\n"
                  "\n"
                  "  --root ROOT       the Mac OS X 10.6 system (read-only): a directory or a root image\n"
                  "  --overlay DIR     writable layer above it (default ~/.champagne/overlay)\n"
+                 "  --volume NAME=DIR[:ro]  a host directory as the disk /Volumes/NAME (:ro locked)\n"
                  "  --uid N           the user to run as (default 501; 0 for root)\n"
                  "  --idle-exit S     exit after S seconds under 5%% CPU\n"
                  "  --watchdog S      dump every thread and exit after S seconds\n"
@@ -106,6 +108,7 @@ int main(int argc, char** argv) {
     host::attribution::mark("main");
 #endif
     kernel::Config cfg;
+    std::vector<std::string> volume_specs;
     std::string screenshot;
     bool window = false;
     int i = 1;
@@ -120,6 +123,7 @@ int main(int argc, char** argv) {
         };
         if (a == "--root") cfg.root = value();
         else if (a == "--overlay") cfg.overlay = value();
+        else if (a == "--volume") volume_specs.push_back(value());
         else if (a == "--uid") cfg.uid = uint32_t(std::atoi(value().c_str()));
         else if (a == "--idle-exit") cfg.idle_exit_s = std::atof(value().c_str());
         else if (a == "--watchdog") cfg.watchdog_s = std::atof(value().c_str());
@@ -145,6 +149,22 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (cfg.overlay.empty()) cfg.overlay = host::home_dir() + "/.champagne/overlay";
+    for (auto& spec : volume_specs) {
+        size_t eq = spec.find('=');
+        std::string name = spec.substr(0, eq == std::string::npos ? 0 : eq), dir = eq == std::string::npos ? "" : spec.substr(eq + 1);
+        bool ro = dir.size() > 3 && dir.ends_with(":ro");
+        if (ro) dir.resize(dir.size() - 3);
+        // the ids rename-overs swapped live beside the metadata store
+        host::fs::mkdirs(cfg.overlay);
+        auto vol = name.empty() ? nullptr
+                                : host::directory_volume(name, dir, ro, cfg.overlay + "/" + kernel::bsd::Vfs::kMetaFile + ".volume-" + name);
+        if (!vol) {
+            std::fprintf(stderr, "--volume %s: expected NAME=DIR with DIR a directory\n", spec.c_str());
+            return 2;
+        }
+        cfg.volumes.push_back(std::move(vol));
+    }
+    for (auto& vol : host::embedder_volumes()) cfg.volumes.push_back(std::move(vol));
     if (!cfg.idle_exit_s) cfg.idle_exit_s = env_double("CHAMPAGNE_IDLE_EXIT", 0);
     if (!cfg.watchdog_s) cfg.watchdog_s = env_double("CHAMPAGNE_WATCHDOG", 0);
     cfg.slice_ns = uint64_t(env_double("CHAMPAGNE_SLICE", 20) * 1e6);

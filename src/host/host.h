@@ -130,6 +130,92 @@ bool terminal_size(int fd, uint16_t* rows, uint16_t* cols);
 
 }  // namespace fs
 
+// ---- volumes --------------------------------------------------------------
+//
+// A file tree the embedder supplies, which the guest sees as one disk at
+// /Volumes/<name> (docs/volumes.md). Paths are the volume's own: "/" is its
+// root, "/a/b" a file in directory a. Every call returns 0 (or a count) or a
+// negative Darwin errno; the embedder decides what may be written and says
+// so with -EROFS or -EACCES. Calls come from the kernel's thread only.
+
+struct VolumeStat {
+    // Stable: the same file keeps its id across renames and edits, the
+    // guest's or anyone else's, and across sessions. Not reused for another
+    // file while this one exists.
+    uint64_t id = 0;
+    uint32_t mode = 0;          // S_IFREG or S_IFDIR | permission bits (Darwin values)
+    uint32_t flags = 0;         // BSD file flags (UF_HIDDEN, ...)
+    int64_t size = 0;
+    int64_t atime_ns = 0, mtime_ns = 0, ctime_ns = 0, birthtime_ns = 0;     // since 1970
+};
+
+struct VolumeEntry {
+    std::string name;
+    VolumeStat st;
+};
+
+struct VolumeInfo {
+    std::string name;           // the disk's name; the guest sees /Volumes/<name>
+    bool read_only = false;     // shown as a locked disk (writes still ask the volume)
+    uint64_t total_bytes = 0, free_bytes = 0;   // 0: unknown
+};
+
+class Volume {
+public:
+    virtual ~Volume() = default;
+
+    virtual VolumeInfo info() = 0;
+    virtual int stat(const std::string& path, VolumeStat* st) = 0;
+    // Entries of a directory, without "." and "..".
+    virtual int list(const std::string& dir, std::vector<VolumeEntry>* entries) = 0;
+
+    // The guest opens an existing file (for writing when `write`), or asks
+    // whether it may write it: the volume may refuse with -EROFS or
+    // -EACCES. The kernel holds nothing open; reads and writes name the file.
+    virtual int open(const std::string& path, bool write) = 0;
+    virtual int64_t read(const std::string& path, int64_t offset, void* buf, size_t n) = 0;
+    virtual int64_t write(const std::string& path, int64_t offset, const void* buf, size_t n) = 0;
+    virtual int truncate(const std::string& path, int64_t size) = 0;
+    virtual int set_times(const std::string& path, int64_t atime_ns, int64_t mtime_ns) = 0;
+
+    // A new empty file (-EEXIST if `path` exists), or a new directory.
+    virtual int create(const std::string& path, uint32_t mode) = 0;
+    virtual int mkdir(const std::string& path, uint32_t mode) = 0;
+    virtual int remove(const std::string& path) = 0;        // a file
+    virtual int rmdir(const std::string& path) = 0;         // an empty directory
+    // Moves `from` to `to` in one step. Over an existing file the file at
+    // `to` keeps that file's id: a safe save (write a copy, rename it over
+    // the original) leaves the original's identity in place.
+    virtual int rename(const std::string& from, const std::string& to) = 0;
+    // Swaps the contents (data and extended attributes) of two files in
+    // one step; each path keeps its id (exchangedata).
+    virtual int exchange(const std::string& a, const std::string& b) = 0;
+
+    // Extended attributes (com.apple.FinderInfo, com.apple.ResourceFork,
+    // ...). -ENOATTR when absent.
+    virtual int getxattr(const std::string& path, const std::string& name, std::vector<uint8_t>* value) = 0;
+    virtual int setxattr(const std::string& path, const std::string& name, std::span<const uint8_t> value) = 0;
+    virtual int listxattr(const std::string& path, std::vector<std::string>* names) = 0;
+    virtual int removexattr(const std::string& path, const std::string& name) = 0;
+
+    // The path of the file with id `id`, wherever it has moved (FSRefs and
+    // /.vol paths name files by id). -ENOENT if no file has it.
+    virtual int path_of(uint64_t id, std::string* path) = 0;
+};
+
+// A host directory as a volume. File ids are the host's inode numbers; a
+// rename over a file or an exchange swaps the two inodes' ids, recorded in
+// `state` (a host file; "" keeps them in memory) so they last across
+// sessions. Extended attributes are the host's, or, where it has none,
+// AppleDouble files ("._name") beside the files, as macOS keeps them on
+// such disks. Symbolic links in it are neither followed nor shown.
+// nullptr if `dir` is not a directory.
+std::shared_ptr<Volume> directory_volume(const std::string& name, const std::string& dir, bool read_only,
+                                         const std::string& state);
+
+// Volumes the embedder supplies itself (a browser page: docs/volumes.md).
+std::vector<std::shared_ptr<Volume>> embedder_volumes();
+
 // ---- waiting for host file descriptors --------------------------------------
 
 struct PollFd {

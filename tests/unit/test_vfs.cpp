@@ -4,12 +4,14 @@
 #include <string>
 #include <vector>
 
+#include "core/abi/errno.h"
 #include "host/host.h"
 #include "kernel/bsd/vfs/fold.h"
 #include "kernel/bsd/vfs/vfs.h"
 #include "test.h"
 
 using namespace champagne;
+using namespace champagne::abi;
 using champagne::kernel::bsd::fold_name;
 using champagne::kernel::bsd::Vfs;
 
@@ -144,4 +146,27 @@ TEST(vfs_removed_root_name_stays_removed_in_any_case) {
     names.clear();
     CHECK_EQ(vfs.list("/System/Library/Fonts", &names), 0);
     CHECK_EQ(names.size(), size_t(1));
+}
+
+TEST(vfs_exchange_keeps_ids) {
+    Tree t;
+    Vfs vfs(t.root, t.overlay);
+    // one file only in the root, one made in the overlay
+    std::string a = "/System/Library/Fonts/Geneva.dfont", b = "/Users/alpine/Documents/new.txt";
+    put(vfs.for_create(b), "new");
+    vfs.created(b, 501, 20);
+    uint64_t ia = vfs.file_id(a), ib = vfs.file_id(b);
+    CHECK_EQ(vfs.exchange(a, b), 0);
+    std::vector<uint8_t> v;
+    CHECK_EQ(vfs.read_file(a, &v), 0);
+    CHECK_EQ(std::string(v.begin(), v.end()), std::string("new"));
+    CHECK_EQ(vfs.read_file(b, &v), 0);
+    CHECK_EQ(std::string(v.begin(), v.end()), std::string("geneva"));
+    host::FileStat st;
+    CHECK_EQ(vfs.stat(a, &st), 0);
+    CHECK_EQ(st.ino, ia);
+    CHECK_EQ(vfs.stat(b, &st), 0);
+    CHECK_EQ(st.ino, ib);
+    CHECK_EQ(vfs.exchange(a, "/System/Library"), -kEINVAL);         // files only
+    CHECK_EQ(vfs.check_write(a), 0);                                // the system always may
 }

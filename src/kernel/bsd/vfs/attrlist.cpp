@@ -25,7 +25,6 @@ namespace {
 
 constexpr uint32_t ATTR_CMN_RETURNED_ATTRS = 0x80000000;
 constexpr uint32_t kSupportedCommon = 0x0FE7FFFF;
-constexpr const char* kVolumeName = "Macintosh HD";
 
 struct Packer {
     // A fixed part with references into a variable part.
@@ -93,7 +92,7 @@ std::vector<uint8_t> finder_info(Sys& s, const std::string& g) {
 }
 
 uint64_t parent_id(Sys& s, const std::string& g) {
-    if (g == "/") return 1;
+    if (g == "/" || g == s.k.vfs().fs_info(g).mount_point) return 1;      // a volume's root
     return s.k.vfs().file_id(dirname(g));
 }
 
@@ -104,7 +103,9 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const attrlist& al
     if (int r = s.k.vfs().stat(g, &st); r < 0) throw Errno{-r};
     const uint32_t fmt = st.mode & kS_IFMT;
     const bool is_dir = fmt == kS_IFDIR;
-    const bool is_root = g == "/";
+    const FsInfo fs = s.k.vfs().fs_info(g);
+    const bool is_root = g == fs.mount_point;           // of its file system
+    const int32_t dev = int32_t(st.dev) ? int32_t(st.dev) : kVolumeDev;
     const uint32_t common = al.commonattr, vol = al.volattr, dirm = al.dirattr, filem = al.fileattr;
     Packer P;
 
@@ -117,15 +118,15 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const attrlist& al
             .u32(0);
         P.add(w.buf);
     }
-    std::string name = name_override ? *name_override : is_root ? kVolumeName : basename(g);
+    std::string name = name_override ? *name_override : is_root ? fs.name : basename(g);
     uint64_t ino = st.ino;
     uint64_t pino = (common & (0x80 | 0x4000000)) ? parent_id(s, g) : 0;
     uint32_t objtype = is_dir ? 2 : fmt == kS_IFLNK ? 5 : 1;    // VDIR, VLNK, VREG
 
     const std::pair<uint32_t, std::function<void()>> cmn[] = {
         {0x1, [&] { P.ref(name); }},                            // ATTR_CMN_NAME
-        {0x2, [&] { P.u32(uint32_t(kVolumeFsid[0])); }},        // DEVID
-        {0x4, [&] { Writer w; w.i32(kVolumeFsid[0]).i32(kVolumeFsid[1]); P.add(w.buf); }},  // FSID
+        {0x2, [&] { P.u32(uint32_t(dev)); }},                   // DEVID
+        {0x4, [&] { Writer w; w.i32(dev).i32(kFsType); P.add(w.buf); }},  // FSID
         {0x8, [&] { P.u32(objtype); }},                         // OBJTYPE
         {0x10, [&] { P.u32(16); }},                             // OBJTAG: VT_HFS
         {0x20, [&] { Writer w; w.u32(uint32_t(ino)).u32(0); P.add(w.buf); }},     // OBJID
@@ -142,7 +143,7 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const attrlist& al
         {0x10000, [&] { P.u32(st.gid); }},                      // GRPID
         {0x20000, [&] { P.u32(st.mode); }},                     // ACCESSMASK
         {0x40000, [&] { P.u32(st.flags); }},                    // FLAGS
-        {0x200000, [&] { P.u32(7); }},                          // USERACCESS: R_OK|W_OK|X_OK
+        {0x200000, [&] { P.u32(s.k.vfs().check_write(g) < 0 ? 5 : 7); }},     // USERACCESS: R_OK|W_OK|X_OK
         {0x400000, [&] { P.ref("", false); }},                  // EXTENDED_SECURITY
         {0x800000, [&] { P.zeros(16); }},                       // UUID
         {0x1000000, [&] { P.zeros(16); }},                      // GRPUUID
@@ -157,9 +158,9 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const attrlist& al
         const std::pair<uint32_t, std::function<void()>> v[] = {
             {0x1, [&] { P.u32(17); }},                          // FSTYPE
             {0x2, [&] { P.u32(0x482B); }},                      // SIGNATURE 'H+'
-            {0x4, [&] { P.u64(40ull << 30); }},                 // SIZE
-            {0x8, [&] { P.u64(20ull << 30); }},                 // SPACEFREE
-            {0x10, [&] { P.u64(20ull << 30); }},                // SPACEAVAIL
+            {0x4, [&] { P.u64(fs.total_bytes); }},              // SIZE
+            {0x8, [&] { P.u64(fs.free_bytes); }},               // SPACEFREE
+            {0x10, [&] { P.u64(fs.free_bytes); }},              // SPACEAVAIL
             {0x20, [&] { P.u64(4096); }},                       // MINALLOCATION
             {0x40, [&] { P.u64(4096); }},                       // ALLOCATIONCLUMP
             {0x80, [&] { P.u32(4096); }},                       // IOBLOCKSIZE
@@ -167,10 +168,10 @@ std::vector<uint8_t> pack_attrs(Sys& s, const std::string& g, const attrlist& al
             {0x200, [&] { P.u32(400000); }},                    // FILECOUNT
             {0x400, [&] { P.u32(100000); }},                    // DIRCOUNT
             {0x800, [&] { P.u32(0xFFFFFFFF); }},                // MAXOBJCOUNT
-            {0x1000, [&] { P.ref("/"); }},                      // MOUNTPOINT
-            {0x2000, [&] { P.ref(kVolumeName); }},              // NAME
-            {0x4000, [&] { P.u32(0x5000); }},                   // MOUNTFLAGS
-            {0x8000, [&] { P.ref("/dev/disk0s3"); }},           // MOUNTEDDEVICE
+            {0x1000, [&] { P.ref(fs.mount_point); }},           // MOUNTPOINT
+            {0x2000, [&] { P.ref(fs.name); }},                  // NAME
+            {0x4000, [&] { P.u32(fs.boot ? 0x5000 : mount_flags(fs)); }},   // MOUNTFLAGS
+            {0x8000, [&] { P.ref(fs.boot ? "/dev/disk0s3" : fs.device); }}, // MOUNTEDDEVICE
             {0x10000, [&] { P.u64(1); }},                       // ENCODINGSUSED
             {0x20000, [&] { Writer w; w.u32(0x6E1F).u32(0x4F1B).u32(0).u32(0).u32(0xFFFFFFFF).u32(0xFFFFFFFF).u32(0).u32(0); P.add(w.buf); }},  // CAPABILITIES
             {0x40000000, [&] { Writer w; for (uint32_t x : {0x07FFFFFFu, 0xC007FFFFu, 0x7u, 0x7FFFu, 0u}) w.u32(x); for (uint32_t x : {0x07FFFFFFu, 0xC007FFFFu, 0x7u, 0x7FFFu, 0u}) w.u32(x); P.add(w.buf); }},  // ATTRIBUTES
@@ -234,8 +235,9 @@ int64_t sys_getattrlist(Sys& s) {
 
 int64_t sys_fgetattrlist(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
-    s.existing(f->path);
-    return write_attrs(s, f->path, s.a[1], s.a[2], s.a[3], s.uarg(4));
+    std::string g = f->current_path();
+    s.existing(g);
+    return write_attrs(s, g, s.a[1], s.a[2], s.a[3], s.uarg(4));
 }
 
 // getdirentriesattr(fd, alist, buf, size, count*, basep*, newstate*, options)
@@ -271,9 +273,11 @@ int64_t sys_getdirentriesattr(Sys& s) {
     return i >= names.size() ? 1 : 0;
 }
 
+// fsgetpath(buf, size, fsid*, objid)
 int64_t sys_fsgetpath(Sys& s) {
     std::string g;
-    if (int r = s.k.vfs().vol_path(s.a[3] & 0xFFFFFFFF, &g); r < 0) throw Errno{-r};
+    int32_t dev = s.a[2] ? int32_t(s.mem.r32(s.a[2])) : kVolumeDev;
+    if (int r = s.k.vfs().vol_path(dev, s.a[3] & 0xFFFFFFFF, &g); r < 0) throw Errno{-r};
     if (g.size() + 1 > s.a[1]) throw Errno{kERANGE};
     s.mem.write(s.a[0], g.c_str(), g.size() + 1);
     return int64_t(g.size() + 1);

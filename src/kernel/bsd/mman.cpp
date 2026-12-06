@@ -76,7 +76,7 @@ int64_t sys_mmap(Sys& s) {
         CHP_LOG(Vm, "{}: mmap shm {:#x}+{:#x}", s.task.name(), addr, size);
         return int64_t(addr);
     }
-    if (f->host_fd < 0) throw Errno{kEBADF};
+    if (f->host_fd < 0 && !f->vfile) throw Errno{kEBADF};
     vm.map_anonymous(addr, size, prot);
     uint8_t* dst = vm.contiguous(addr, size, true);
     if (!dst) {                         // prot 0: fill through a writable view

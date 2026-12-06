@@ -9,6 +9,35 @@
 // memory and its files come back with the exit message.
 var champagneHost = Module.champagne;
 
+// Volumes the page supplies (docs/volumes.md): config.volumes is
+// { names: [...], port: MessagePort, buffer: SharedArrayBuffer }. A call
+// posts { type: 'volume', volume, request, data } on the port and sleeps
+// on the buffer's first word until the page has written the reply:
+// word 1 the result, word 2 the reply's length, its bytes from offset 16.
+// The worker reads no message meanwhile, so the reply can only come
+// through the buffer.
+if (champagneHost && champagneHost.volumes) (function(cfg) {
+  var words = new Int32Array(cfg.buffer, 0, 4), bytes = new Uint8Array(cfg.buffer, 16), last = new Uint8Array(0);
+  Module.champagneVolumes = {
+    count: function() { return cfg.names.length; },
+    capacity: function() { return bytes.length; },
+    reply: function() { return last; },
+    call: function(index, request, data) {
+      Atomics.store(words, 0, 0);
+      cfg.port.postMessage({ type: 'volume', volume: cfg.names[index], request: request, data: data }, data ? [data.buffer] : []);
+      var deadline = performance.now() + (cfg.timeoutMs || 120000);
+      while (Atomics.load(words, 0) === 0) {
+        if (Atomics.wait(words, 0, 0, 1000) === 'timed-out' && performance.now() > deadline) {
+          last = new Uint8Array(0);
+          return -60;                                   // ETIMEDOUT: the page never answered
+        }
+      }
+      last = bytes.slice(0, Math.min(words[2], bytes.length));
+      return words[1];
+    },
+  };
+})(champagneHost.volumes);
+
 // One file whose contents are fetched in ranges, synchronously (a worker may),
 // with the most recently used megabytes kept.
 function champagneRangeFile(directory, name, url, size) {

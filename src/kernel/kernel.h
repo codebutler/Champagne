@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "cpu/backend.h"
+#include "host/host.h"
 #include "kernel/mach/port.h"
 #include "kernel/sched/scheduler.h"
 
@@ -34,6 +35,7 @@ struct LoadedImage;
 struct Config {
     std::string root;               // the read-only 10.6 system
     std::string overlay;            // writable layer above it
+    std::vector<std::shared_ptr<host::Volume>> volumes;     // shown at /Volumes/<name>
     uint32_t uid = 501;
     uint32_t gid = 20;
     std::string user = "alpine";

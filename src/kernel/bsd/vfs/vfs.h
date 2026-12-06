@@ -20,6 +20,27 @@
 
 namespace champagne::kernel::bsd {
 
+// An open file on a volume. The paths follow renames the guest makes.
+class Vfs;
+struct VolumeFile {
+    Vfs* vfs = nullptr;
+    std::shared_ptr<host::Volume> vol;
+    std::string path;           // on the volume
+    std::string guest;          // the guest's
+};
+
+// A file system as statfs and getattrlist describe it: the 10.6 system
+// with its overlay, or a volume.
+struct FsInfo {
+    int32_t dev = 0;            // st_dev, and the first word of the fsid
+    std::string mount_point;    // "/" or /Volumes/<name>
+    std::string name;           // the disk's name in the Finder
+    std::string device;         // what it is mounted from
+    bool boot = false;
+    bool read_only = false;
+    uint64_t total_bytes = 0, free_bytes = 0;
+};
+
 // The login user: owns their home and files they create.
 struct VfsUser {
     uint32_t uid = 501, gid = 20;
@@ -81,18 +102,84 @@ public:
     int stat(const std::string& g, host::FileStat* st);
     // Adjusts host metadata for guest path `g` (e.g. after fstat).
     void adjust(const std::string& g, host::FileStat* st);
-    uint64_t file_id(const std::string& g) { return meta_.id_for(g); }
+    uint64_t file_id(const std::string& g);
 
     // Bookkeeping for namespace changes the syscalls make.
     void created(const std::string& g, uint32_t uid, uint32_t gid);
     int rename(const std::string& from, const std::string& to);
     MetaStore& meta() { return meta_; }
 
+    // ---- volumes: file trees the embedder supplies, at /Volumes/<name> ----
+    // Every call above and below also answers for paths on a volume.
+    static constexpr int32_t kRootDev = 0x0E000002;
+    // Shows `vol` at /Volumes/<its name>. False if the name is unusable or taken.
+    bool mount(std::shared_ptr<host::Volume> vol);
+    bool on_volume(const std::string& g) const { return mount_of(g) != nullptr; }
+    // The file system g is on, and every file system.
+    FsInfo fs_info(const std::string& g) const;
+    std::vector<FsInfo> file_systems() const;
+    // Opens regular file g on a volume for the guest's open flags, creating
+    // or truncating it as they ask. -EISDIR for a directory.
+    int open_volume_file(const std::string& g, uint32_t flags, uint32_t mode, std::shared_ptr<VolumeFile>* out);
+    int64_t pread(const VolumeFile& f, void* buf, size_t n, int64_t off);
+    int64_t pwrite(const VolumeFile& f, const void* buf, size_t n, int64_t off);
+    int ftruncate(const VolumeFile& f, int64_t size);
+    int fstat(const VolumeFile& f, host::FileStat* st);
+    // volfs on any file system: the guest path of id `id` on the one whose
+    // fsid starts with `dev`.
+    int vol_path(int32_t dev, uint64_t id, std::string* out);
+
+    // ---- changes on any file system ----
+    int mkdir(const std::string& g, uint32_t mode, uint32_t uid, uint32_t gid);
+    int truncate(const std::string& g, int64_t size);
+    int set_times(const std::string& g, int64_t atime_ns, int64_t mtime_ns);
+    int setxattr(const std::string& g, const std::string& name, std::vector<uint8_t> value);
+    int removexattr(const std::string& g, const std::string& name);
+    // exchangedata: swaps the data of two files; each keeps its id.
+    int exchange(const std::string& a, const std::string& b);
+    // Whether g may be written: 0, or -EROFS / -EACCES from its volume
+    // (the system and its overlay always may).
+    int check_write(const std::string& g);
+
     // Host character devices the guest opens by their own names.
     static bool is_host_device(const std::string& g);
     static constexpr const char* kMetaFile = ".champagne-meta";
 
 private:
+    struct Mount {
+        std::string point;                  // /Volumes/<name>
+        std::shared_ptr<host::Volume> vol;
+        host::VolumeInfo info;
+        int32_t dev = 0;
+        uint64_t root_id = 0;               // the volume's id for its root (the guest's 2)
+        // Guest ids are 32-bit (FSRefs, getattrlist): the volume's ids that
+        // don't fit, or clash with the ids HFS+ reserves, get one here.
+        std::unordered_map<uint64_t, uint64_t> narrow, wide;
+        uint64_t next_narrow = 0xFFFFFFFE;
+        // The volume's recent answers: a lookup, then its stat, then its
+        // getattrlist cost one call, not three. Any change the guest makes
+        // here forgets them; others' changes show after kStatTtlNs.
+        struct Cached {
+            host::VolumeStat st;
+            uint64_t at;
+        };
+        mutable std::unordered_map<std::string, Cached> stats;
+        static constexpr uint64_t kStatTtlNs = 1'000'000'000;
+
+        std::string rel(const std::string& g) const { return g.size() == point.size() ? "/" : g.substr(point.size()); }
+        std::string guest(const std::string& rel) const { return rel == "/" ? point : point + rel; }
+        uint64_t guest_id(uint64_t id);
+        uint64_t volume_id(uint64_t gid) const;
+        int stat(const std::string& rel, host::VolumeStat* st) const;
+        void remember(const std::string& rel, const host::VolumeStat& st) const;
+        void changed() const { stats.clear(); }
+    };
+    Mount* mount_of(const std::string& g) const;
+    host::FileStat host_stat(Mount& m, const host::VolumeStat& v);
+    std::string spell_volume(Mount& m, const std::string& g);
+    void moved(const std::string& from, const std::string& to);     // open volume files follow
+    FsInfo fs_info(const Mount* m) const;
+
     // What the overlay has at g, cached: most lookups are for the system,
     // and every overlay lookup is a host call (slow on Windows, where a
     // symlink is a file to open). Only the VFS changes which entries the
@@ -122,6 +209,8 @@ private:
     // dir -> folded name -> stored name. A name that folds like an earlier
     // one (a case-sensitive host) is also kept as "\1" + name.
     mutable std::unordered_map<std::string, std::unordered_map<std::string, std::string>> folded_;
+    std::vector<std::unique_ptr<Mount>> mounts_;
+    std::vector<std::weak_ptr<VolumeFile>> open_files_;
 };
 
 std::string dirname(const std::string& g);

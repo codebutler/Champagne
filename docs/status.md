@@ -74,6 +74,12 @@ match what the emulated CPU reports through `cpuid`.
   forms). Still missing: whiteouts that persist across runs
   (deleting a file from the read-only root lasts one run), and renaming
   directory trees deeper than one level that exist only in the root.
+* **Volumes** ([volumes.md](volumes.md)): an embedder's file tree shows as
+  a disk at `/Volumes/<name>` (`--volume NAME=DIR`, or a page's files in the
+  browser host). TextEdit opens, edits and saves documents on one, and a
+  saved document keeps its file id; the Open and Save panels list it under
+  Devices. Not done: change notifications for edits made outside the guest
+  (as below).
 * **Signals are never delivered.** A fatal signal to self ends the task.
   `fork` copies the whole address space eagerly (no copy-on-write);
   `vfork` is a `fork`. `execve` (with `#!` scripts) and `posix_spawn` work;
