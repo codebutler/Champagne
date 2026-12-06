@@ -1,6 +1,6 @@
 # The browser host
 
-The wasm32 launcher runs in a browser: a 10.6 TextEdit launches in headless Chrome 158 and its first document is pixel-identical to the native build's. This page is how to build and run it, what the pieces are, and what a host has to provide. Measurements of the launch in Chrome are in [wasm-emitter.md](wasm-emitter.md).
+The wasm32 launcher runs in a browser: a 10.6 TextEdit launches in headless Chrome 158 and its first document is pixel-identical to the native build's. This page is how to build and run it, what the pieces are, and what a host has to provide. The WebAssembly tier it runs on is described in [wasm-emitter.md](wasm-emitter.md).
 
 ## Run it
 
