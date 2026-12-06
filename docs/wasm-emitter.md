@@ -2,7 +2,7 @@
 
 **Warm TextEdit's first document takes 11.0 to 12.1 CPU s (10.3 to 11.3 s of wall time), 2.4 to 2.9× native in the same session, when the tier's compiled code is kept in a store between launches and V8's optimized code for it is cached the way a browser caches it. Without V8's cache the store gives 13.6 s, and the tier with nothing kept 16.5 to 16.8 s; the interpreter alone took 39.6 s. The target was 15 CPU s, 3× native. Calculator goes from 17.0–18.2 to 12.5–13.7 CPU s, 2.4 to 3.0× native; in its like-for-like session 17.8 to 13.6, 2.8×.** With no store, the default, a launch costs what it did: 13.2 to 16.8 s depending on the regime. Every figure is pixel-identical to native.
 
-Two cautions, both explained [below](#reading-these-numbers). The V8 cache was measured in Node through an addon that drives V8's embedder API, a stand-in for Chrome's code cache, not Chrome. And 3 to 4 s of the gap between 16.8 and 12 for TextEdit is a change of regime: something starts about 12 s into a launch, and a launch that has shown its document by then does not pay for it. Within a regime the store and the cache together are worth 2 to 2.7 s for TextEdit and 3.5 s for Calculator.
+Two cautions, both explained [below](#reading-these-numbers). The V8 cache was measured in Node through an addon that drives V8's embedder API, a stand-in for Chrome's code cache, not Chrome. And 3 to 4 s of the gap between 16.8 and 12 for TextEdit is a change of regime: in slower launches a guest helper loses a race and cleans the LaunchServices database once more ([the two regimes](#the-two-regimes)). Within a regime the store and the cache together are worth 2 to 2.7 s for TextEdit and 3.5 s for Calculator.
 
 | Warm TextEdit first document | CPU s | × native |
 | --- | --- | --- |
@@ -159,9 +159,29 @@ On the store and cache a TextEdit launch left, without ever having run itself, C
 
 ### Reading these numbers
 
-- **A launch has two regimes, decided by how long it takes.** The tier's count of entries from the dispatcher at the first-document mark falls in clusters: for TextEdit about 62.3–62.9 M, or about 51.2, 51.8 or 53.2 M; for Calculator 67–68 M or 58 M. A launch of the first kind costs 3 to 4 CPU s more. Over 109 TextEdit runs of every configuration, all but two of the 51 in the low clusters finished within 12.9 s of wall time and all 58 in the high one took 13.8 s or more; Calculator's three low runs took under 11.7 s, its 48 high ones 12.6 s or more. So about 12 to 13 s after the launcher starts something begins that is not part of bringing up the window, and a launch that is still running pays for it. What it is was not found (the spell-checking service is launched during TextEdit's launch and is one candidate). Native launches finish in 5 s and never include it. The consequence for these tables: a configuration fast enough to finish first gains twice, and on a quiet machine `main` itself sometimes does. Rows are compared within a regime where the text says so.
+- **A launch has two regimes, and the cause is a race inside the guest's LaunchServices** ([below](#the-two-regimes)). In the slow one a helper process cleans the LaunchServices database a fourth time while TextEdit builds its window: 1.1 to 1.3 s of guest CPU, about 9 M dispatcher entries, 3 to 4 CPU s on the host. Whether it happens depends on how fast the emulation is, so a faster configuration gains twice, and on a quiet machine `main` itself sometimes lands in the fast one. The three native launches checked were in the fast one. Rows are compared within a regime where the text says so.
 - **CPU seconds on this machine depend on its load.** The same native TextEdit launch took 3.9 CPU s in one session and 5.1 in another an hour apart; every row is from interleaved runs, and ratios to native use the native runs of the same session.
 - **V8's cache was measured through a stand-in.** The addon is not Chrome. In particular Chrome stores a module's code when V8 asks it to: at once when 1 MB of newly optimized code has accumulated, otherwise only after 2 s without new code, on an event loop the launcher never returns to. "At exit" rows serialize everything optimized by the end of the run, which is what a tab that stays open would reach; "V8's trigger" rows keep only what V8 asked for during the run.
+
+### The two regimes
+
+The count of dispatcher entries at the first document falls in clusters: about 51.2–51.9 M, 52.6–53.3 M and 62.3–63.1 M. Tracing Mach messages, system calls and half-second per-thread CPU reports in one launch of each kind, and dumping the guest's stacks in the middle of a slow one, shows what separates them.
+
+**What the guest does.** The emulated system starts with a LaunchServices server (`coreservicesd`) that holds no database. Each of its first clients asks it for the database, is told there is none, loads the saved one from disk and *cleans* it, checking every registered bundle again, before handing it to the server:
+
+| At (slow launch) | Who | What |
+| --- | --- | --- |
+| 1.3 s | TextEdit, as the user | asks for the user's database: none. Loads and cleans it, sets it at 4.9 s |
+| 1.8 s | `lsregister`, twice, as root | ask for the system database: none. Load and clean it, set it at 6.2 s |
+| 5.7 s | `lssave`, as root, started 0.8 s after TextEdit set its database | asks for the system database at 6.0 s: **none yet**. Loads and cleans it too, sets and saves it at 15.4 s |
+
+In the fast launch `lsregister` set the system database at 4.95 s and `lssave` asked at 5.09 s: it got it, saved it and exited after 50 ms of CPU. In the slow one `lssave` asked 0.2 s too early and spent 1.26 s of guest CPU in `_LSDatabaseClean` (`_LSSave` → `_LSContextInit` → `_LSDatabaseClean` → `_LSFindOrRegisterBundleNode` → property-list parsing, in both stack dumps), spread over the nine seconds until the document appeared, because it shares one CPU with everything else. LaunchServices' own code says the same: `_LSContextInit` falls back to the file and `_LSDatabaseClean` exactly when `_LSCopyServerStore` returns nothing.
+
+**Why speed decides it.** `lssave` is started a fixed time after TextEdit registers, and `lsregister`'s cleaning is CPU work. Guest time advances with the emulator's CPU time, so the faster the emulation, the more of its cleaning `lsregister` gets done before `lssave` asks. With the store and V8's cache it wins nearly every time; without them it wins only on a quiet machine. Six launches in a row without a store at load 4–5 all lost: `lssave` took 1,053–1,158 ms each time, 62.6 M entries.
+
+**The clusters.** 62–63 M: `lssave` cleaned. 52.6–53.3 M: it did not, and the spell-checking service was launched about a second before the document appeared, as it is in most launches. 51.2–51.9 M: neither.
+
+**Whose work it is.** The guest's. Nothing in the kernel or the scheduler misbehaves: a process loses a race that it would rarely lose on a multi-core Mac, where `lsregister` runs beside TextEdit instead of taking turns with it. What is ours is the single CPU the guest's threads share while its clock runs at full speed. Two things would remove it, neither built: a guest clock that advances more slowly while several threads are runnable, or a server that starts with its database. The second is the larger prize: the two `lsregister` processes alone are 2.2 s of the 14 s of guest CPU in every launch, TextEdit's own cleaning comes on top, and native launches pay for the same work.
 
 ### Ahead of time
 
