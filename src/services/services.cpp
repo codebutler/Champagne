@@ -20,6 +20,8 @@ Services::Services(kernel::Kernel& k, const Options& o) {
     }
     for (const char* n : {"com.apple.windowserver", "com.apple.windowserver.active", "com.apple.windowserver.session"})
         bootstrap->register_name(n, windowserver->port());
+    dock = std::make_unique<Dock>(k, *windowserver);
+    bootstrap->register_name("com.apple.dock.server", dock->port());
     if (!o.screenshot.empty()) {
         png = std::make_unique<ws::PngSink>(*windowserver, o.screenshot);
         windowserver->add_sink(png.get());

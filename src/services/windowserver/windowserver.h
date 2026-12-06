@@ -88,6 +88,8 @@ struct Window {
     uint32_t backing_type = 0;
     int level = 0;
     bool ordered = false;
+    // In the Dock: minimized and ordered out until the Dock restores it.
+    bool minimized = false;
     Shmem *info = nullptr, *lock = nullptr, *backing = nullptr, *guard = nullptr, *pixels = nullptr, *alpha = nullptr;
     uint32_t rowbytes = 0, alpha_rowbytes = 0;
     bool has_alpha = false;
@@ -157,6 +159,15 @@ public:
     // Scrolling at (gx, gy): deltas in lines (positive: up / left) and in
     // pixels; continuous for trackpads.
     void scroll_wheel(double gx, double gy, double dy, double dx, double py, double px, bool continuous);
+
+    // The Dock (services/dock) marks the windows it minimized: ordered out,
+    // they stay the application's, and the host shows them as minimized.
+    // Ordering a window in again ends it.
+    void set_minimized(uint32_t wid, bool on);
+    // The host asks for a minimized window back, as clicking its Dock tile
+    // does: the Dock tells the application, which restores the window.
+    void restore_minimized(uint32_t wid);
+    void set_dock_restore(std::function<void(uint32_t wid)> f) { dock_restore_ = std::move(f); }
 
 protected:
     std::optional<KMsg> handle(KMsg& m) override;
@@ -228,6 +239,8 @@ private:
     int updates_disabled_ = 0;
     uint64_t disabled_since_ = 0;
     std::map<uint32_t, unsigned> deferred_;     // wid -> Change bits held while disabled
+    std::function<void(uint32_t)> dock_restore_;
+    uint32_t last_minimized_ = 0;
 };
 
 }  // namespace champagne::services::ws

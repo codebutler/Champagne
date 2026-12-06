@@ -12,7 +12,7 @@
 // [2] tail (records taken), [3] capacity; from byte 64, records of 8 doubles:
 // [type, ...arguments]. Coordinates are in guest display points.
 
-export const MOUSE = 1, KEY = 2, SCROLL = 3, END = 4;
+export const MOUSE = 1, KEY = 2, SCROLL = 3, END = 4, RESTORE = 5;
 
 // CGEventType values for mouse(): the guest's own.
 export const LEFT_DOWN = 1, LEFT_UP = 2, RIGHT_DOWN = 3, RIGHT_UP = 4, MOVED = 5, LEFT_DRAGGED = 6,
@@ -54,5 +54,7 @@ export function inputRing(buffer) {
     scroll: (x, y, dy, dx, py, px, continuous = false) => push(SCROLL, x, y, dy, dx, py, px, continuous ? 1 : 0),
     // Ends the session: the launcher exits soon after (its guest programs are stopped).
     end: () => push(END),
+    // A minimized window back (a window update said minimized), as its Dock tile does.
+    restore: (id) => push(RESTORE, id),
   };
 }

@@ -392,9 +392,9 @@ var champagneDisplay = (function() {
     width: function() { return cfg.width | 0; },
     height: function() { return cfg.height | 0; },
     update: function(id, x, y, width, height, level, visible, alpha, restack, sstd, sdensity, sdx, sdy,
-                      frame, length, rowbytes, fwidth, fheight, falpha) {
+                      frame, length, rowbytes, fwidth, fheight, falpha, minimized) {
       var message = { type: 'window', id: id >>> 0, x: x, y: y, width: width, height: height, level: level,
-        visible: !!visible, alpha: alpha, restack: restack, shadow: { std: sstd, density: sdensity, dx: sdx, dy: sdy } };
+        visible: !!visible, minimized: !!minimized, alpha: alpha, restack: restack, shadow: { std: sstd, density: sdensity, dx: sdx, dy: sdy } };
       length >>>= 0;
       if (!length) return send(message);
       frame >>>= 0;

@@ -41,4 +41,5 @@ add_test(NAME gui_open_panel COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE
 add_test(NAME gui_fsevents COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_fsevents_test.py $<TARGET_FILE:champagne>)
 add_test(NAME gui_fsevents_volume COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_fsevents_test.py $<TARGET_FILE:champagne> volume)
 add_test(NAME gui_multitask COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_multitask_test.py $<TARGET_FILE:champagne>)
-set_tests_properties(guest gui_textedit gui_apps gui_scroll_hover gui_resize gui_open_panel gui_fsevents gui_fsevents_volume gui_multitask PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME gui_minimize COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_minimize_test.py $<TARGET_FILE:champagne>)
+set_tests_properties(guest gui_textedit gui_apps gui_scroll_hover gui_resize gui_open_panel gui_fsevents gui_fsevents_volume gui_multitask gui_minimize PROPERTIES SKIP_RETURN_CODE 77)

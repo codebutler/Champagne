@@ -31,6 +31,7 @@ enum Cat : uint32_t {
     Mach = 1u << 17,    // Mach traps
     Hle = 1u << 18,     // guest-function overrides applied
     IoKit = 1u << 19,   // IOKit requests
+    Dock = 1u << 20,    // the Dock service
 };
 
 bool enabled(Cat c);

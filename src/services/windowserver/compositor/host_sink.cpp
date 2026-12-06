@@ -16,6 +16,10 @@ HostSink::HostSink(kernel::Kernel& k, WindowServer& ws, host::Display& display) 
         std::lock_guard g(mutex_);
         inbox_.push_back([this, gx, gy, dy, dx, py, px, cont] { ws_.scroll_wheel(gx, gy, dy, dx, py, px, cont); });
     };
+    in.restore = [this](uint32_t id) {
+        std::lock_guard g(mutex_);
+        inbox_.push_back([this, id] { ws_.restore_minimized(id); });
+    };
     in.end = [this, &k] {
         std::lock_guard g(mutex_);
         inbox_.push_back([&k] { k.request_stop(); });
@@ -45,6 +49,7 @@ host::WindowUpdate HostSink::geometry(const Window& w) const {
     u.height = w.height();
     u.level = w.level;
     u.visible = ws_.shown(w);
+    u.minimized = w.minimized && !u.visible;
     u.alpha = w.opacity;
     u.shadow_std = w.shadow_std;
     u.shadow_density = w.shadow_density;
