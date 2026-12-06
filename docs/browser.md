@@ -78,12 +78,15 @@ Headless Chrome 158 (V8 15.8) on an Apple M1 Pro, warm TextEdit to its first doc
 | Chrome, store and code cache, root image | 8.08 [7.86–8.27] | 9.32 [9.10–9.56] | 9.48 [9.29–9.80] | 1.9 |
 | Chrome, store and code cache, root in pieces, cached | 7.91 [7.70–8.53] | 8.88 [8.66–9.51] | 7.94 [7.73–8.57] | 0.3 |
 
-So a warm launch in Chrome, with the packs and the root already in the browser, takes **7.9 s of worker CPU and 7.9 s of wall time: 2.4 times native's CPU** (2.7 times counting V8's compiler threads) and 2.2 times its wall time. On the busier machine of the first session the same configuration was 3.0 times native by renderer CPU.
+So a warm launch in Chrome, with the packs and the root already in the browser, has two outcomes (the second bullet below):
+
+- **7.9 s of worker CPU and 7.9 s of wall time, 2.4 times native's CPU** (8.9 s and 2.7 times counting V8's compiler threads) and 2.2 times its wall time, when the document appears before the guest launches its spelling service. Native's launches are all of this kind.
+- **11.1 s of renderer CPU and 10.3 s of wall time, 3.0 times native's CPU in that session**, when the service is launched first. The only traced launch of this kind, from the root image, had 9.55 s of worker CPU for 11.03 of renderer CPU.
 
 Reading the two sessions together:
 
 - **The slow regime is gone.** Every launch here has 33.3 to 34.7 M dispatcher entries, against 52 to 63 M before the database was seeded.
-- **Two outcomes remain, and they are the same work.** The guest launches its spelling service about when the document appears. When it is launched before the first-document mark the launch counts 34.7 M dispatcher entries and 90,800 blocks from the store; when after, 33.3 M and 82,400, and the mark comes 1 to 1.5 CPU s sooner. All but one of the first session's launches with a store were of the first kind and all of the second session's of the second; that and the load, which native's own figures show, are the difference between the two tables.
+- **Two outcomes remain, and they are the same work in a different order.** The guest's launchd starts `AppleSpell` about when the document appears. When that is before the first-document mark the launch counts 34.7 M dispatcher entries and 90,800 blocks from the store; when after, 33.3 M and 82,400, and the mark comes 1 to 1.5 CPU s sooner. Three native launches logged with `CHAMPAGNE_LOG=task` all reached the mark first, and two under Node at load 12 did not; what in the guest times it has not been looked into. All but one of the first session's launches with a store were of the first kind and all of the second session's of the second; that and the load, which native's own figures show, are the difference between the two tables.
 - **The root in pieces saves wall time, not worker CPU.** From a root image the worker waits on 468 synchronous range requests for 609 MB, re-reading whatever its 64 MB window dropped: 1.5 s of wall time and 1.5 CPU s in Chrome's network service. From cached pieces ([browser-display.md](browser-display.md#the-root-as-pieces)) a launch makes no request at all, and the first launch on an empty cache fetched 77 MB in 293 requests.
 - **Wall time now equals worker CPU.** Nothing the worker does waits on anything.
 
@@ -94,18 +97,18 @@ Reading the two sessions together:
 | | s | |
 | --- | --- | --- |
 | Compiled blocks | 3.88 | The guest's code as the tier compiled it. |
-| Translating blocks | 1.33 | Each of the launch's 11 processes translates its own blocks before any compiled function can be reused. Sharing translations would save 0.45 to 0.57 s of it ([shared-translations.md](shared-translations.md)). |
+| Translating blocks | 1.33 | Each of the launch's 11 processes translates its own blocks before any compiled function can be reused. Sharing translations was measured, before the database was seeded, to save 0.45 to 0.57 s of it ([shared-translations.md](shared-translations.md)). |
 | Guest memory map changes in Unicorn | 0.96 | Every `uc_mem_map`, unmap and protect rebuilds the engine's view of guest memory (`memory_region_transaction_commit`: 0.75 s, most of it `generate_memory_topology` and `phys_page_compact`). Not looked into yet. |
 | The emulated kernel | 0.53 | System calls, Mach messages and files, less the memory map changes they cause. |
 | The interpreter | 0.45 | Blocks not yet hot, and the loop that enters compiled ones. |
 | Finding and entering blocks | 0.43 | |
 | Runtime helpers | 0.30 | Called from compiled blocks 0.16, from the interpreter 0.14. |
-| Idle | 0.20 | Guest sleeps. |
+| Idle | 0.20 | Before the guest starts (0.08, awaiting the packs and the overlay) and after it exits. |
 | Everything else | 0.31 | The rest of the launcher 0.12, JavaScript 0.10 (reading pieces 0.07), the screenshot and teardown 0.09. |
 
 Outside the worker: about 1.0 CPU s in the renderer's other threads (V8 loading cached code and compiling what the cache did not hold, and the page) and 0.3 s in Chrome's browser and GPU processes.
 
-Native does all of the guest's work in 3.3 CPU s, so 4.6 s of the worker's 7.9 is emulation. Translation and memory map changes are 2.3 s of it and are the two parts with a known shape; the rest is the quality of the compiled code.
+Native is the same emulator with a native code generator, and it does all of this in 3.3 CPU s: it too translates blocks, changes the memory map and runs the emulated kernel, so those rows are not all excess, and how much of each is has not been measured. What the rows do show is where a gain could still come from: the compiled blocks' code (3.9 s), translation and memory map changes (2.3 s together, the two with a known shape), and the interpreter, block lookup and helpers (1.2 s).
 
 ### Before the database was seeded
 
