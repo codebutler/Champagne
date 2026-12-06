@@ -31,6 +31,7 @@ public:
     void set_objc_range(uint64_t start, uint64_t end) override;
 #endif
 
+    void expect_large_program() override;
     void map(uint64_t guest, uint64_t size, uint8_t* host, int prot) override;
     void unmap(uint64_t guest, uint64_t size) override;
     void protect(uint64_t guest, uint64_t size, int prot) override;

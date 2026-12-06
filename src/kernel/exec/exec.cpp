@@ -96,6 +96,8 @@ Task::Entry Task::load_program(const std::string& guest_path) {
     std::string g;
     k_.vfs().resolve(guest_path, "/", true, &g);
     exe_path = g;
+    // An application's own executable: it will run its frameworks' launch code.
+    if (g.find(".app/Contents/MacOS/") != std::string::npos) cpu_->expect_large_program();
     Loaded exe = map_macho(*this, g);
     Loaded dyld = map_macho(*this, exe.dylinker.empty() ? "/usr/lib/dyld" : exe.dylinker);
 

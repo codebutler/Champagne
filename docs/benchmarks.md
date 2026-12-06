@@ -318,3 +318,87 @@ under wasm, whose runs vary most):
 | bc (process CPU) | 0.59 → 0.59 s | 2.60 → 2.62 s |
 | Python (process CPU) | 1.04 → 1.06 s | 2.89 → 2.84 s |
 
+**Since: less translation** (Unicorn patches 0010 and 0011). A warm TextEdit
+launch to its first document translates 235,000 blocks natively, in 1.0 s,
+and under wasm translated 269,000 (296,000 when the spelling service is
+launched before the document) in 1.5 to 1.7 s. One row per translation
+(`CHAMPAGNE_COUNTS=block` with `CHAMPAGNE_BLOCKS`, attribution builds; under
+wasm with the tier's sharing off, `CHAMPAGNE_WASM_TIER=50:7`, because the
+probe's block numbers are per process) says what they are:
+
+| Of all translations | Native (235,015) | Wasm, before (296,476, service first) |
+| --- | --- | --- |
+| The same block again in the same process | 30 | 38,982 (13 %) |
+| An address another process also translated | 105,962 (45 %) | 121,685 (41 %) |
+| Blocks entered once | 33 % | 33 % |
+| Blocks entered fewer than three times | 42 % | 44 % |
+
+* **Translated again in the same process: fixed.** All 38,982 were
+  TextEdit's. Under wasm a process's translation buffer starts at 32 MiB,
+  which holds about 110,000 blocks, and is replaced by a 128 MiB one when it
+  fills, dropping every translation (patch 0005). TextEdit fills it shortly
+  before its first document, and translated what it still needed a second
+  time. The kernel now tells the CPU when it loads an application's own
+  executable (`.app/Contents/MacOS/`, `Cpu::expect_large_program`), and the
+  wasm build takes the full-size buffer then, with nothing to lose
+  (patch 0011). Other processes start at 32 MiB as before; none of the
+  launch's others gets near it.
+* **A scan of the whole TLB for every translation: fixed.** After each
+  translation Unicorn re-marks the write entries of the block's one or two
+  pages (`tlb_reset_dirty_by_vaddr`), and looked for them in every entry of
+  every TLB. An entry for a page is in that page's slot or among the eight
+  victim entries; patch 0010 looks there.
+* **The same code in another process: not cheap.** It is the largest part,
+  and what sharing translations between engines would save
+  ([shared-translations.md](shared-translations.md): 0.45 to 0.57 s net when
+  measured, for a 3 to 6 day change).
+* **Blocks translated although the store has their function: not cheap.**
+  82,000 to 91,000 blocks a launch take their compiled function from the
+  store, about 30 % of the translations. Each is still translated because
+  the function works on the block's bytecode: the slots that chain it to
+  other blocks, the table that restores guest state at a fault, and the
+  bytecode itself for when the tier drops its functions. A store that could
+  stand in for a translation would have to carry all three.
+* **The rest are cold.** A third of the blocks are entered once, and nothing
+  runs a block without translating it.
+
+Counters in Unicorn (`CHAMPAGNE_UNICORN_TIMES`), six interleaved launches
+against `main` `7bee65f`, medians:
+
+| | `main` | This |
+| --- | --- | --- |
+| Native: translations, time | 234,957, 1.00 s | 234,968, 0.81 s |
+| Wasm, service first: translations, time | 296,470, 1.69 s | 257,521, 1.18 s |
+| Wasm, document first: translations, time | 268,874, 1.48 s (one launch) | 235,800, 1.11 s |
+
+The wasm times include the counters' own two clock reads per translation,
+0.05 to 0.1 s. **The excess over native in translation was 0.48 s and is
+0.30 s**: the same number of blocks now, at 4.7 µs each against 3.4. For
+the memory-map commits of the previous section it is 8 ms against 3.
+
+Warm TextEdit to its first document, same session (CPU s, median [range],
+launches; stores and Chrome profiles made afresh for both and trained
+alike):
+
+| | `main` | This |
+| --- | --- | --- |
+| Native | 2.79 [2.59–3.34], 6 | 2.39 [2.23–2.97], 6 |
+| Node, no store, service first | 13.11 [11.90–15.18], 6 | 12.72 [11.81–13.32], 4 |
+| Node, store and V8's cache, document first | 9.48 [9.40–9.75], 4 | 9.25 [8.53–10.84], 6 |
+| Chrome worker, document first | 7.52 [7.23–8.54], 4 | 7.27 [6.69–7.54], 6 |
+
+With a store, `main` launched the spelling service first in 4 of 12
+launches and this build in none of 12.
+
+`tools/bench`, medians, interleaved against `main` (three rounds; nine for
+Font Book natively):
+
+| Workload | Native, `main` → this | Wasm, `main` → this |
+| --- | --- | --- |
+| Font Book scrolling, process CPU | 5.80 → 5.42 s | 29.7 → 27.6 s |
+| Font Book scrolling, steady busy CPU | 0.92 → 0.96 s | 12.1 → 10.9 s |
+| Font Book scrolling, latency median / p95 | 11 / 17 → 13 / 18 ms | 63 / 90 → 53 / 74 ms |
+| bc (process CPU) | 0.60 → 0.59 s | 2.78 → 2.51 s |
+| Python (process CPU) | 1.04 → 1.01 s | 3.01 → 2.69 s |
+
+All 32 TextEdit renders of these sessions are pixel-identical to native's.
