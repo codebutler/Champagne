@@ -184,6 +184,8 @@ public:
         std::function<void(int keycode, uint32_t ch, bool down, uint32_t flags)> key;
         // Scrolling: deltas in lines (positive: up / left) and in pixels.
         std::function<void(double gx, double gy, double dy, double dx, double py, double px, bool continuous)> scroll;
+        // The host asks to end the session (its window or tab is closing).
+        std::function<void()> end;
     };
     // Thread-safe. Once it returns, the previous handlers are never called
     // again (set_input({}) before destroying what they point to).
@@ -193,8 +195,14 @@ public:
     }
 
     // Runs the host UI on this thread (the main thread) while `work` runs on
-    // another; returns work's result once it finishes.
+    // another; returns work's result once it finishes. A host without threads
+    // runs `work` on this thread.
     virtual int run(std::function<int()> work) = 0;
+
+    // Called on the kernel's thread often (every poll, and after each idle
+    // wait): a host whose input can't arrive on a thread of its own (a
+    // browser worker blocked in the kernel loop) delivers it from here.
+    virtual void pump() {}
 
 protected:
     // Calls f(input) under the input lock (from the UI thread).

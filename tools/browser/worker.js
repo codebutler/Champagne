@@ -22,8 +22,8 @@
 // See src/host/wasm/browser.js for what happens inside, docs/browser.md for the rest.
 self.onmessage = async (event) => {
   const config = event.data;
-  const post = (message) => {
-    const transfer = message.files ? Object.values(message.files).map((bytes) => bytes.buffer) : [];
+  const post = (message, transfer) => {
+    if (!transfer) transfer = message.files ? Object.values(message.files).map((bytes) => bytes.buffer) : [];
     self.postMessage(message, transfer);
   };
   post({ type: 'mark', label: 'start', at: performance.now() });
