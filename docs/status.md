@@ -67,8 +67,11 @@ match what the emulated CPU reports through `cpuid`.
 
 * **VFS metadata.** File ids, volfs, ownership, mode changes and extended
   attributes live in Champagne's store (`<overlay>/.champagne-meta`); system
-  files read as root-owned. Still missing: case-insensitive name lookup (the
-  host's file system decides today), whiteouts that persist across runs
+  files read as root-owned. Names are looked up ignoring case and keep the
+  spelling they were created with, as on HFS+, whatever the host's file
+  system does (`src/kernel/bsd/vfs/fold.cpp`: ASCII, Latin, Greek and
+  Cyrillic letters; HFS+ folds all of Unicode and compares decomposed
+  forms). Still missing: whiteouts that persist across runs
   (deleting a file from the read-only root lasts one run), and renaming
   directory trees deeper than one level that exist only in the root.
 * **Signals are never delivered.** A fatal signal to self ends the task.

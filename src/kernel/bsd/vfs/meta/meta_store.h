@@ -17,6 +17,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "kernel/bsd/vfs/fold.h"
+
 namespace champagne::kernel::bsd {
 
 class MetaStore {
@@ -50,7 +52,8 @@ public:
     bool remove_xattr(const std::string& g, const std::string& name);
 
     // ---- whiteouts: entries of the read-only root the guest deleted ----------------
-    bool whited_out(const std::string& g) const { return whiteouts_.count(g) > 0; }
+    // Compared ignoring case, as names are.
+    bool whited_out(const std::string& g) const { return !whiteouts_.empty() && whiteouts_.count(fold_name(g)) > 0; }
     void white_out(const std::string& g);
     void restore(const std::string& g);     // created again
 
@@ -67,7 +70,7 @@ private:
     std::unordered_map<uint64_t, std::string> paths_;
     std::map<std::string, Owner> owners_;
     std::map<std::string, std::map<std::string, std::vector<uint8_t>>> xattrs_;
-    std::set<std::string> whiteouts_;
+    std::map<std::string, std::string> whiteouts_;     // folded path -> path
 };
 
 }  // namespace champagne::kernel::bsd
