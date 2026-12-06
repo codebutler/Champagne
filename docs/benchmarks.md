@@ -21,7 +21,7 @@ input latency.
 ## Running
 
 ```sh
-tools/make-warm-overlay.sh build/launcher/champagne "$ROOT" warm      # once
+tools/make-warm-overlay.sh build/launcher/champagne "$ROOT" warm      # once; about five minutes
 nice -n 10 tools/bench/run.py --root "$ROOT" --seed warm \
     --native build/launcher/champagne --wasm build-wasm/launcher/champagne.js \
     --out bench --runs 3                    # --workloads a,b  --engines native

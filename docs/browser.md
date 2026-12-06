@@ -8,6 +8,7 @@ The wasm32 launcher runs in a browser: a 10.6 TextEdit launches in headless Chro
 CHAMPAGNE_BROWSER=ON tools/build-node-wasm.sh build-wasm       # also links launcher/champagne-browser.mjs
 build/launcher/champagne --pack-root /path/to/root root.img    # the 10.6 system as one file (native build)
 node tools/browser/bundle.mjs /path/to/warm/overlay seed.json  # optional: an overlay to start from
+                                                               # (tools/make-warm-overlay.sh makes one)
 
 node tools/browser/drive.mjs --build build-wasm --root root.img --seed seed.json --out out \
     -- --idle-exit 3 --screenshot /out/screen.png /Applications/TextEdit.app/Contents/MacOS/TextEdit

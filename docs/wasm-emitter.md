@@ -181,7 +181,20 @@ In the fast launch `lsregister` set the system database at 4.95 s and `lssave` a
 
 **The clusters.** 62–63 M: `lssave` cleaned. 52.6–53.3 M: it did not, and the spell-checking service was launched about a second before the document appeared, as it is in most launches. 51.2–51.9 M: neither.
 
-**Whose work it is.** The guest's. Nothing in the kernel or the scheduler misbehaves: a process loses a race that it would rarely lose on a multi-core Mac, where `lsregister` runs beside TextEdit instead of taking turns with it. What is ours is the single CPU the guest's threads share while its clock runs at full speed. Two things would remove it, neither built: a guest clock that advances more slowly while several threads are runnable, or a server that starts with its database. The second is the larger prize: the two `lsregister` processes alone are 2.2 s of the 14 s of guest CPU in every launch, TextEdit's own cleaning comes on top, and native launches pay for the same work.
+**Resolved: the database is now seeded.** All of this cleaning has one cause. A LaunchServices database is *seeded* once `lsregister -seed` has scanned the default locations, and `_LSDatabaseClean` registers `CoreTypes.bundle` afresh, a second of guest CPU, for every client that loads a database that is not. `lsregister -seed` sleeps 120 s first on a system whose Setup Assistant has not run (no `/var/db/.AppleSetupDone`, as in the install image), and no session here had ever lasted that long. [make-warm-overlay.sh](../tools/make-warm-overlay.sh) now keeps its session until the guest's seeding is done and saved. From such an overlay `lsregister` exits at once, nobody registers anything, and `lssave` has nothing to clean whoever wins:
+
+| Warm TextEdit, three interleaved runs at load 11–15 | Unseeded overlay | Seeded overlay |
+| --- | --- | --- |
+| Dispatcher entries | 62.6 M | 34.2 M, every run |
+| Native CPU s | 3.71 [3.62–4.01] | 3.34 [3.29–3.43] |
+| Node CPU s (wall) | 18.85 [18.36–20.53] (21.0) | 15.03 [13.96–16.19] (15.9) |
+| Node with the store and V8's cache | | 13.17 [11.43–13.33] (14.0) |
+| Chrome renderer CPU s (wall to the document) | 19.73 [19.52–20.28] (19.81) | 15.30 [15.16–15.32] (14.87) |
+| Chrome with the store and its code cache | | 11.78 [11.33–11.95] (12.69) |
+
+The machine was busy, so every figure is inflated; the columns are comparable. All 16 renders compared are pixel-identical to native. The figures elsewhere in this document were measured with unseeded overlays.
+
+**Whose work it was.** The guest's. Nothing in the kernel or the scheduler misbehaved: a process lost a race that it would rarely lose on a multi-core Mac, where `lsregister` runs beside TextEdit instead of taking turns with it, and all of them repeated work that a system which has been up for two minutes never repeats.
 
 ### Ahead of time
 
