@@ -186,9 +186,55 @@ interleaved):
 What is left in native typing is mostly guest code: about 360,000 function
 returns per keystroke.
 
-**Font Book falls behind under wasm.** Scrolling is busy for its whole wall
-time (11.16 of 11.21 s), and its latency median is 2.0 s against 20 ms
-natively. Drawing a sample per font is the heaviest drawing measured here.
+**Font Book's 2 s scroll latency under wasm was launch work, not
+scrolling.** Font Book keeps working for about 10 s after its window appears
+(wasm; much less natively), and the first version of `fontbook-scroll`
+started scrolling 2 s after the window.
+
+* Its latencies came in descending staircases: one flush every 1.5–3 s
+  answered every event queued since the last (2,974, 2,674, … 234 ms). After
+  about 10 s they settled at 35–70 ms.
+* With Font Book left open and idle for 40 s, it used 10.5 s of busy CPU;
+  scrolling through the same 40 s used 12.9 s. So scrolling itself costs
+  little.
+* The workload now waits 15 s before measuring. Steady-state scrolling under
+  wasm then has a median latency of 58 ms and a p95 of 117 ms, against 15 and
+  43 ms natively. Busy CPU is 13.0 s against 2.26 s (5.8×). Medians of three
+  on `main` `30dc489`.
+
+Where Font Book's wasm time goes. Node CPU profiles of a 40 s session,
+idle and scrolling (the minified JS function that shows as `u` is the idle
+`Atomics.wait` and is excluded):
+
+| Category | Idle session, s | Scrolling session, s |
+| --- | --- | --- |
+| Tier-compiled guest code | 12.8 | 15.1 |
+| Interpreter | 4.4 | 5.1 |
+| Memory-map rebuilds | about 3 | about 3 |
+| Translation | 1.5 | 1.7 |
+| Reading the thread CPU clock (the progress clock) | 0.6–0.9 | 0.6–0.9 |
+| Tier compilation | negligible | 0.23 |
+
+* **Not tier compilation.** Compiling newly hot code costs almost nothing
+  here, so there is nothing to hand to the tier.
+* **Memory-map rebuilds** are `qemu_ram_alloc_from_ptr`,
+  `phys_page_compact`, `render_memory_region` and `mmap`. Every Unicorn map
+  or unmap rebuilds the memory topology at a cost proportional to the number
+  of regions. Font Book's launch window makes about 1,100
+  `vm_allocate`/`vm_deallocate` calls and 450 `mmap`s, plus out-of-line Mach
+  messages. Batching these commits needs a new Unicorn API; not done yet.
+* **`find_ram_offset`** (Unicorn) compares every RAM block with every other
+  once any block has been freed: O(n²) per mapping.
+* **Overlapping RAM ranges.** Before the first free, Unicorn hands out the
+  end of `ram_list.last_block`. That block is the tail of a list sorted by
+  size, not the highest block, so most mappings get the same RAM range.
+  Aliasing is safe, since unmapping invalidates all translations in the
+  range, but it over-invalidates.
+* **A fix was tried and not landed.** A sorted, overlap-free search
+  (branch `ram-offset-search`) gave no clear
+  gain and an 8–10 % regression on the command-line workloads (wasm bc 2.50
+  → 2.70 s, Python 3.01 → 3.24 s). It is left for a closer look, together
+  with batching.
 
 **Other interactive work keeps up.** Calculator and TextEdit typing and
 editing keep their latency medians at 29–32 ms. Calculator costs 2.7× native
