@@ -10,6 +10,7 @@
 #include "core/abi/bsd.h"
 #include "core/abi/errno.h"
 #include "host/host.h"
+#include "kernel/bsd/fd/stat.h"
 #include "kernel/bsd/vfs/vfs.h"
 #include "test.h"
 
@@ -58,7 +59,11 @@ public:
         st->id = it->second.id;
         st->mode = it->second.dir ? kS_IFDIR | 0755 : kS_IFREG | 0644;
         st->size = int64_t(it->second.data.size());
-        st->mtime_ns = st->ctime_ns = st->atime_ns = st->birthtime_ns = it->second.mtime;
+        // four different times, none a whole second or millisecond
+        st->mtime_ns = it->second.mtime;
+        st->atime_ns = it->second.mtime + 111;
+        st->ctime_ns = it->second.mtime + 222'000'333;
+        st->birthtime_ns = it->second.mtime - 86'400'000'000'007;
         return 0;
     }
     int list(const std::string& dir, std::vector<host::VolumeEntry>* out) override {
@@ -507,4 +512,53 @@ TEST(directory_volume_shows_no_links) {
         CHECK_EQ(secret.size(), size_t(1));             // untouched
         CHECK_EQ(secret[0], uint8_t('s'));
     }
+}
+
+// All four times reach the guest to the nanosecond, from the volume through
+// stat and the guest's struct stat (a class of bug that keeps coming back).
+TEST(volume_times_keep_nanoseconds) {
+    World w;
+    w.fake->outside_put("/t.txt", "t");
+    const int64_t m = 1'700'000'000'123'456'789;
+    host::FileStat st;
+    CHECK_EQ(w.vfs->stat("/Volumes/Fake/t.txt", &st), 0);
+    CHECK_EQ(st.mtime_ns, m);
+    CHECK_EQ(st.atime_ns, m + 111);
+    CHECK_EQ(st.ctime_ns, m + 222'000'333);
+    CHECK_EQ(st.birthtime_ns, m - 86'400'000'000'007);
+    auto g = champagne::kernel::bsd::to_stat64(st);
+    CHECK_EQ(g.st_mtimespec.tv_sec, m / 1'000'000'000);
+    CHECK_EQ(g.st_mtimespec.tv_nsec, m % 1'000'000'000);
+    CHECK_EQ(g.st_atimespec.tv_nsec, (m + 111) % 1'000'000'000);
+    CHECK_EQ(g.st_ctimespec.tv_nsec, (m + 222'000'333) % 1'000'000'000);
+    CHECK_EQ(g.st_birthtimespec.tv_sec, (m - 86'400'000'000'007) / 1'000'000'000);
+    CHECK_EQ(g.st_birthtimespec.tv_nsec, (m - 86'400'000'000'007) % 1'000'000'000);
+    // an open file's fstat says the same
+    std::shared_ptr<VolumeFile> f;
+    CHECK_EQ(w.vfs->open_volume_file("/Volumes/Fake/t.txt", kO_RDONLY, 0, &f), 0);
+    host::FileStat fs;
+    CHECK_EQ(w.vfs->fstat(*f, &fs), 0);
+    CHECK_EQ(fs.ctime_ns, st.ctime_ns);
+    CHECK_EQ(fs.birthtime_ns, st.birthtime_ns);
+    // and times the guest sets arrive whole
+    CHECK_EQ(w.vfs->set_times("/Volumes/Fake/t.txt", m, m + 987'654'321), 0);
+    CHECK_EQ(w.fake->nodes_["/t.txt"].mtime, m + 987'654'321);
+}
+
+TEST(directory_volume_times_keep_nanoseconds) {
+    NATIVE_ONLY("Node's utimes keeps milliseconds");
+    std::string d = scratch_dir(), dir = d + "/tree";
+    host::fs::mkdirs(dir);
+    auto v = host::directory_volume("Tree", dir, false, "");
+    CHECK_EQ(v->create("/f", 0644), 0);
+    const int64_t a = 1'600'000'000'000'000'123, m = 1'650'000'000'987'654'321;
+    CHECK_EQ(v->set_times("/f", a, m), 0);
+    host::VolumeStat st;
+    CHECK_EQ(v->stat("/f", &st), 0);
+    CHECK_EQ(st.atime_ns, a);
+    CHECK_EQ(st.mtime_ns, m);
+    host::FileStat h;
+    CHECK_EQ(host::fs::lstat(dir + "/f", &h), 0);
+    CHECK_EQ(st.ctime_ns, h.ctime_ns);
+    if (h.birthtime_ns) CHECK_EQ(st.birthtime_ns, h.birthtime_ns);     // the host's, where it keeps one
 }

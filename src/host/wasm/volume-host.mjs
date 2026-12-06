@@ -185,7 +185,7 @@ export class MemoryVolume {
   }
   #node(dir) {
     const now = BigInt(Date.now()) * 1000000n;
-    return { id: this.nextId++, dir, data: new Uint8Array(0), xattrs: new Map(), mtimeNs: now, birthtimeNs: now };
+    return { id: this.nextId++, dir, data: new Uint8Array(0), xattrs: new Map(), atimeNs: now, mtimeNs: now, ctimeNs: now, birthtimeNs: now };
   }
   #get(p) {
     const n = this.nodes.get(p);
@@ -199,7 +199,14 @@ export class MemoryVolume {
     if (!n) throw new VolumeError(errno.ENOENT);
     if (!n.dir) throw new VolumeError(errno.ENOTDIR);
   }
-  #stat(n) { return { id: n.id, dir: n.dir, size: n.data.length, mtimeNs: n.mtimeNs, birthtimeNs: n.birthtimeNs }; }
+  #stat(n) {
+    return { id: n.id, dir: n.dir, size: n.data.length, atimeNs: n.atimeNs, mtimeNs: n.mtimeNs, ctimeNs: n.ctimeNs, birthtimeNs: n.birthtimeNs };
+  }
+  #changed(n, data) {
+    const now = BigInt(Date.now()) * 1000000n;
+    n.ctimeNs = now;
+    if (data) n.mtimeNs = now;
+  }
   #move(from, to) {
     for (const [p, n] of [...this.nodes]) {
       if (p === from || p.startsWith(from + '/')) {
@@ -228,7 +235,7 @@ export class MemoryVolume {
       n.data = grown;
     }
     n.data.set(bytes, offset);
-    n.mtimeNs = BigInt(Date.now()) * 1000000n;
+    this.#changed(n, true);
     return bytes.length;
   }
   async truncate(p, size) {
@@ -236,8 +243,15 @@ export class MemoryVolume {
     const n = this.#get(p), d = new Uint8Array(size);
     d.set(n.data.subarray(0, size));
     n.data = d;
+    this.#changed(n, true);
   }
-  async setTimes(p, atimeNs, mtimeNs) { this.#writable(); this.#get(p).mtimeNs = mtimeNs; }
+  async setTimes(p, atimeNs, mtimeNs) {
+    this.#writable();
+    const n = this.#get(p);
+    n.atimeNs = atimeNs;
+    n.mtimeNs = mtimeNs;
+    this.#changed(n, false);
+  }
   async create(p, mode) {
     this.#writable();
     this.#parent(p);
@@ -279,13 +293,20 @@ export class MemoryVolume {
     [x.data, y.data] = [y.data, x.data];
     [x.xattrs, y.xattrs] = [y.xattrs, x.xattrs];
     [x.mtimeNs, y.mtimeNs] = [y.mtimeNs, x.mtimeNs];
+    this.#changed(x, false);
+    this.#changed(y, false);
   }
   async getxattr(p, name) {
     const v = this.#get(p).xattrs.get(name);
     if (!v) throw new VolumeError(errno.ENOATTR);
     return v;
   }
-  async setxattr(p, name, bytes) { this.#writable(); this.#get(p).xattrs.set(name, bytes.slice()); }
+  async setxattr(p, name, bytes) {
+    this.#writable();
+    const n = this.#get(p);
+    n.xattrs.set(name, bytes.slice());
+    this.#changed(n, false);
+  }
   async listxattr(p) { return [...this.#get(p).xattrs.keys()]; }
   async removexattr(p, name) {
     this.#writable();

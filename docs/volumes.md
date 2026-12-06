@@ -27,7 +27,7 @@ in it. Each call returns 0 (or a count) or a negative Darwin errno.
 | Call | What it does |
 | --- | --- |
 | `info` | The disk's name; read-only (shown as locked); total and free bytes, if known |
-| `stat` | File id, mode (`S_IFREG` or `S_IFDIR` and permissions), BSD flags, size, and access, modification, change and creation times in nanoseconds |
+| `stat` | File id, mode (`S_IFREG` or `S_IFDIR` and permissions), BSD flags, size, and access, modification, change and creation times in nanoseconds, each its own (the guest sees all four, to the nanosecond, in `stat`, `getattrlist` and the Finder) |
 | `list` | A directory's entries, each with its `stat` |
 | `open` | The guest opens an existing file, for reading or writing: the volume may refuse with `EROFS` or `EACCES`. Nothing is held open |
 | `read`, `write` | A range of a file |
@@ -119,6 +119,10 @@ layer's file calls, so it runs the same on macOS, Linux, Windows and Node.
   between reads and writes. One is dropped when the guest renames or
   removes its file, or when a `stat` finds the file replaced by another
   inode.
+* **Times** are the host's, all four to the nanosecond where the host
+  keeps them. A host without creation times (some Linux file systems)
+  gets its change time as the creation time. Under Node, times the guest
+  sets keep only milliseconds: Node's `utimes` takes seconds as a double.
 * **Modes.** New files are created owner-writable whatever mode the guest
   asks (a guest may create a file with mode 0 and write it).
 * **`path_of`** checks the last path it saw the inode at, then searches the
