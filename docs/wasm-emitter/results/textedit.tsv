@@ -220,3 +220,29 @@ store against main 4524bd1, warm Calculator	store tree, no store	16.03	16.32	14.
 store against main 4524bd1, warm Calculator	store, 8 MB packs, V8 cache, V8 trigger	12.11	12.38	11.3	3227	1.7
 store against main 4524bd1, cold TextEdit	main 4524bd1	24.38	24.66	22.4	3490	1.7
 store against main 4524bd1, cold TextEdit	store tree, no store	23.30	23.57	21.6	3472	1.9
+store against main 767dc81, warm TextEdit	native	4.57	4.70	4.9	588	1.7
+store against main 767dc81, warm TextEdit	main 767dc81	13.81	14.05	12.4	3132	1.8
+store against main 767dc81, warm TextEdit	store tree, no store	13.12	13.35	11.9	3120	1.6
+store against main 767dc81, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	11.24	11.46	10.6	3161	1.6
+store against main 767dc81, warm TextEdit	native	4.33	4.46	4.7	591	2.3
+store against main 767dc81, warm TextEdit	main 767dc81	16.36	16.62	14.9	3362	2.2
+store against main 767dc81, warm TextEdit	store tree, no store	13.64	13.90	12.6	3121	2.4
+store against main 767dc81, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	11.24	11.46	10.5	3159	2.3
+store against main 767dc81, warm TextEdit	native	4.93	5.07	5.2	592	3.8
+store against main 767dc81, warm TextEdit	main 767dc81	17.99	18.28	16.2	3342	3.9
+store against main 767dc81, warm TextEdit	store tree, no store	16.99	17.25	15.9	3356	4.3
+store against main 767dc81, warm TextEdit	store, 8 MB packs, V8 cache, V8 trigger	11.94	12.17	11.1	3156	4.6
+store against main 767dc81, warm Calculator	native	5.17	5.33	5.4	601	1.6
+store against main 767dc81, warm Calculator	main 767dc81	17.81	18.10	16.2	3312	1.6
+store against main 767dc81, warm Calculator	store tree, no store	17.18	17.51	15.7	3299	1.9
+store against main 767dc81, warm Calculator	store, 8 MB packs, V8 cache, V8 trigger	13.60	13.87	12.6	3338	2.6
+store against main 767dc81, warm Calculator	native	4.60	4.76	4.9	602	2.2
+store against main 767dc81, warm Calculator	main 767dc81	17.02	17.33	15.4	3311	3.2
+store against main 767dc81, warm Calculator	store tree, no store	16.26	16.57	14.9	3293	2.9
+store against main 767dc81, warm Calculator	store, 8 MB packs, V8 cache, V8 trigger	14.49	14.76	13.6	3339	3.7
+store against main 767dc81, warm Calculator	native	4.85	5.01	5.2	604	4.2
+store against main 767dc81, warm Calculator	main 767dc81	18.60	18.98	17.3	3311	4.3
+store against main 767dc81, warm Calculator	store tree, no store	17.63	17.94	16.2	3298	4.1
+store against main 767dc81, warm Calculator	store, 8 MB packs, V8 cache, V8 trigger	13.41	13.71	12.9	3343	4.0
+store against main 767dc81, cold TextEdit	main 767dc81	25.96	26.25	23.7	3489	3.3
+store against main 767dc81, cold TextEdit	store tree, no store	24.72	25.00	22.9	3476	3.0

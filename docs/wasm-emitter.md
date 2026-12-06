@@ -1,6 +1,6 @@
 # The WebAssembly tier above the interpreter
 
-**Warm TextEdit's first document takes 11.0 to 12.1 CPU s (10.3 to 11.3 s of wall time), 2.4 to 2.9× native in the same session, when the tier's compiled code is kept in a store between launches and V8's optimized code for it is cached the way a browser caches it. Without V8's cache the store gives 13.6 s, and the tier with nothing kept 16.5 to 16.8 s; the interpreter alone took 39.6 s. The target was 15 CPU s, 3× native. Calculator goes from 17.0–18.2 to 12.5–13.7 CPU s, 2.4 to 3.0× native.** With no store, the default, a launch costs what it did: 13.2 to 16.8 s depending on the regime. Every figure is pixel-identical to native.
+**Warm TextEdit's first document takes 11.0 to 12.1 CPU s (10.3 to 11.3 s of wall time), 2.4 to 2.9× native in the same session, when the tier's compiled code is kept in a store between launches and V8's optimized code for it is cached the way a browser caches it. Without V8's cache the store gives 13.6 s, and the tier with nothing kept 16.5 to 16.8 s; the interpreter alone took 39.6 s. The target was 15 CPU s, 3× native. Calculator goes from 17.0–18.2 to 12.5–13.7 CPU s, 2.4 to 3.0× native; in its like-for-like session 17.8 to 13.6, 2.8×.** With no store, the default, a launch costs what it did: 13.2 to 16.8 s depending on the regime. Every figure is pixel-identical to native.
 
 Two cautions, both explained [below](#reading-these-numbers). The V8 cache was measured in Node through an addon that drives V8's embedder API, a stand-in for Chrome's code cache, not Chrome. And 3 to 4 s of the gap between 16.8 and 12 for TextEdit is a change of regime: something starts about 12 s into a launch, and a launch that has shown its document by then does not pay for it. Within a regime the store and the cache together are worth 2 to 2.7 s for TextEdit and 3.5 s for Calculator.
 
@@ -105,6 +105,8 @@ In a later session (native 4.62 [4.58–4.69]): `main` 16.46 [16.32–16.53] CPU
 
 Here all rows but one run are in one regime: the store and V8's cache are worth 2.7 s of 13.7, and the tree without a store is no slower than `main` (helpers called as imports cost a little less than through the table). A cold TextEdit without a store took 23.30 CPU s against 24.38.
 
+**And against `main` at `767dc81`**, which the tree was rebased onto before it merged (load 2–5; native 4.57 [4.33–4.93]): `main` 16.36 [13.81–17.99] CPU s; this tree without a store 13.64 [13.12–16.99]; with the store and V8's cache **11.24 [11.24–11.94]**, 10.6 s wall, 2.5× native. Cold without a store: 24.72 against 25.96.
+
 With the cache the launch compiles nothing in the tier, loads optimized code for 1 or 2 of the 2 large packs (14 of 17 at 1 MB) and is pixel-identical to native. Pack size decides whether V8's trigger captures the code: with 1 MB packs a launch optimizes 0.3–0.5 MB in each, V8 asked to cache 1 pack of 16, and the same row read 15.37 [14.90–16.78] in a busier session where at-exit read 13.50. With 8 MB packs V8 asks during the launch, and its trigger is within 0.5 s of at-exit. The default pack size is therefore 8 MB.
 
 **The two earlier sessions**, on the build before the pack size became a setting (1 MB packs):
@@ -149,6 +151,8 @@ On the merged build, at load 2–3, native 4.54 [4.51–5.32]:
 Both rows make 67–68 M dispatcher entries, so here the 4.5 s is like for like. Peak RSS is 3,337 MiB with the store against 3,315 MiB.
 
 On the merged tree against `main` at `4524bd1` (load 2; native 5.22 [5.19–5.34]): `main` 17.00 [16.74–17.36] CPU s, 15.5 s wall; this tree without a store 16.04 [16.03–16.17]; with the store and V8's cache **12.45 [12.11–13.53]**, 11.6 s wall, 2.4× native. The 13.53 is the run in `main`'s regime; the other two finished inside 11.7 s and made 58 M entries.
+
+Against `main` at `767dc81` (native 4.85 [4.60–5.17]), every run in the one regime: `main` 17.81 [17.02–18.60] CPU s, 16.2 s wall; this tree without a store 17.18 [16.26–17.63]; with the store and V8's cache **13.60 [13.41–14.49]**, 12.9 s wall, 2.8× native.
 
 On the store and cache a TextEdit launch left, without ever having run itself, Calculator took 17.16 [17.05–17.51] against 19.70 on `main` in that session. A cold TextEdit on the same store took 27.06 CPU s (25.3 s wall) against 30.11 (27.6), compiling 4,817 functions instead of 31,861; native took 8.34.
 
