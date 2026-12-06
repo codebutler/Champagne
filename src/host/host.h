@@ -238,6 +238,8 @@ namespace attribution {
 // idle_wall": process CPU, a profiler-aligned clock, and the CPU and
 // elapsed time spent so far in the scheduler's idle wait (seconds).
 void mark(const char* label);
+// Calls `report(label)` after every mark that is printed.
+void on_mark(void (*report)(const char* label));
 // Holds the calling thread for `milliseconds` (a host stall on purpose).
 void pause(long milliseconds);
 // Times the scheduler's idle wait for mark() while it lives.

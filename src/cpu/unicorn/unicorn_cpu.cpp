@@ -151,11 +151,51 @@ void configure_wasm_tier() {
 }  // namespace
 #endif
 
+namespace {
+// What Unicorn counted (patch 0008): memory-map changes and translations, over every CPU.
+void report_counters(const char* label) {
+    uc_champagne_counters_t c;
+    uc_champagne_get_counters(&c);
+    std::fprintf(stderr,
+                 "UNICORN %s: memory map %llu added %llu removed %llu protected %llu other, %llu in place, "
+                 "%llu rebuilds of %llu ranges, %llu verified, %.1f ms; %llu translations, %.1f ms\n",
+                 label, (unsigned long long)c.memmap_changes[1], (unsigned long long)c.memmap_changes[2],
+                 (unsigned long long)c.memmap_changes[3], (unsigned long long)c.memmap_changes[0],
+                 (unsigned long long)c.memmap_in_place, (unsigned long long)c.memmap_rebuilds,
+                 (unsigned long long)c.memmap_rebuild_ranges, (unsigned long long)c.memmap_verified,
+                 double(c.memmap_ns) / 1e6, (unsigned long long)c.translations, double(c.translation_ns) / 1e6);
+}
+
+// CHAMPAGNE_MEMMAP=rebuild: Unicorn renders its whole view of guest memory at every map, unmap
+// and protect, as it does unpatched; =verify: it changes the view in place (the default) and
+// checks each change against a rebuild. For measurements and tests; read for each CPU.
+// With CHAMPAGNE_METRICS the counters are reported at exit (and, in attribution builds, at
+// each mark); CHAMPAGNE_UNICORN_TIMES also times what they count.
+uc_champagne_memmap_mode configure_unicorn() {
+    static const bool once = [] {
+        if (!host::getenv("CHAMPAGNE_UNICORN_TIMES").empty()) uc_champagne_time_counters(true);
+        if (!host::getenv("CHAMPAGNE_METRICS").empty()) {
+            std::atexit([] { report_counters("exit"); });
+#ifdef CHAMPAGNE_ATTRIBUTION
+            host::attribution::on_mark(report_counters);
+#endif
+        }
+        return true;
+    }();
+    (void)once;
+    const std::string memmap = host::getenv("CHAMPAGNE_MEMMAP");
+    return memmap == "rebuild"  ? UC_CHAMPAGNE_MEMMAP_REBUILD
+           : memmap == "verify" ? UC_CHAMPAGNE_MEMMAP_VERIFY
+                                : UC_CHAMPAGNE_MEMMAP_IN_PLACE;
+}
+}  // namespace
+
 UnicornCpu::UnicornCpu() {
 #ifdef __EMSCRIPTEN__
     configure_wasm_tier();
 #endif
     check(uc_open(UC_ARCH_X86, UC_MODE_64, &uc_), "uc_open");
+    check(uc_champagne_set_memmap(uc_, configure_unicorn()), "memory map mode");
 #ifdef __EMSCRIPTEN__
     // Translated code goes in a buffer per CPU, 32 MiB on a 32-bit host and
     // allocated up front in linear memory. When it fills, everything is

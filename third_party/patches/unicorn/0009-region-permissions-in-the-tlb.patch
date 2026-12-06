@@ -1,0 +1,29 @@
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -947,6 +947,12 @@ void tlb_set_page_with_attrs(CPUState *cpu, target_ulong vaddr,
+         if (wp_flags & BP_MEM_READ) {
+             tn.addr_read |= TLB_WATCHPOINT;
+         }
++        if (is_ram && !(section->mr->perms & UC_PROT_READ)) {
++            // Champagne: Unicorn checks a region's permissions on the slow
++            // path only, and a store that faults on such a page has already
++            // filled this entry: keep its loads on the slow path.
++            tn.addr_read |= TLB_INVALID_MASK;
++        }
+     } else {
+         tn.addr_read = -1;
+     }
+--- a/qemu/softmmu/memory.c
++++ b/qemu/softmmu/memory.c
+@@ -86,6 +86,11 @@ MemoryRegion *memory_map_ptr(struct uc_struct *uc, hwaddr begin, size_t size, ui
+ 
+     memory_region_init_ram_ptr(uc, ram, size, ptr);
+     ram->perms = perms;
++    // Champagne: as memory_region_init_ram() does. Without it a page of a
++    // read-only mapping that is read first gets a TLB entry that lets later
++    // stores through: patch 0003 sends only executable pages' stores down the
++    // slow path, where the permission is checked.
++    ram->readonly = !(perms & UC_PROT_WRITE);
+     if (ram->addr == -1 || !ram->ram_block) {
+         // out of memory
+         g_free(ram);

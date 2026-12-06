@@ -130,6 +130,8 @@ breakdown). From an empty overlay, the Node build drew it after about 107 s.
 | `CHAMPAGNE_CLOCK` | guest monotonic time: `wall` (the host's clock; the native default) or `progress` (the kernel thread's CPU time while guest threads run plus elapsed time while none can, so a host stall can't expire a guest timeout; the WebAssembly default). The watchdog, `CHAMPAGNE_INPUT` waits and guest wall-clock time stay on host time |
 | `CHAMPAGNE_PIN` | `off`: place dylibs and bundles first-fit instead of at their fixed addresses ([decision 0010](decisions/0010-pinned-libraries.md)) |
 | `CHAMPAGNE_TCG_BUFFER_MAX` | WebAssembly: the size in MiB a process's translation buffer may grow to when it fills (default 128; it starts at 32; 32 disables growth) |
+| `CHAMPAGNE_MEMMAP` | how Unicorn updates its view of guest memory when a range is mapped, unmapped or protected: in place (the default), `rebuild` (render every region again, as stock Unicorn does) or `verify` (in place, then compare with a rebuild and abort if they differ); see [benchmarks.md](benchmarks.md#findings) |
+| `CHAMPAGNE_METRICS`, `CHAMPAGNE_UNICORN_TIMES` | with the first, a `UNICORN` line at exit counts memory-map changes and translations over every CPU (attribution builds also print it at each mark); the second also times them |
 | `CHAMPAGNE_HLE` | guest-function overrides: `off`, or `-name,...` to disable some (see [architecture.md](architecture.md#guest-function-overrides-hle)) |
 | `CHAMPAGNE_BREAK` | debugging: `_symbol,_symbol+0x2a,...` prints registers and a backtrace when guest code gets there |
 

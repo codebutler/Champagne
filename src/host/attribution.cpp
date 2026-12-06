@@ -34,6 +34,7 @@ static double profile_clock() {
 namespace champagne::host::attribution {
 namespace {
 double idle_cpu, idle_wall;
+void (*mark_report)(const char*);
 bool enabled() {
     static const bool on = std::getenv("CHAMPAGNE_METRICS") != nullptr;
     return on;
@@ -49,10 +50,13 @@ void pause(long milliseconds) {
 }
 
 void mark(const char* label) {
-    if (enabled())
-        std::fprintf(stderr, "METRIC %s %.6f %.6f %.6f %.6f\n", label, process_cpu(), profile_clock(), idle_cpu,
-                     idle_wall);
+    if (!enabled()) return;
+    std::fprintf(stderr, "METRIC %s %.6f %.6f %.6f %.6f\n", label, process_cpu(), profile_clock(), idle_cpu,
+                 idle_wall);
+    if (mark_report) mark_report(label);
 }
+
+void on_mark(void (*report)(const char* label)) { mark_report = report; }
 
 IdleSample::IdleSample() {
     if (enabled()) {
