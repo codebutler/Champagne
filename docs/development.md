@@ -76,6 +76,8 @@ With `CHAMPAGNE_WASM_TIER_STORE=DIR` the compiled code is kept in `DIR` and
 later launches start from it; `tools/build-tier-packs.sh` fills such a
 directory ahead of time.
 
+The same launcher runs in a browser, in a worker: [browser.md](browser.md).
+
 `CHAMPAGNE_TESTS=ON tools/build-node-wasm.sh build-wasm` also builds the
 unit tests; run them with `node build-wasm/tests/champagne_unit_tests.js
 [filter]` (the CPU tests pass; those of the root image and the host file
