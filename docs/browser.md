@@ -54,11 +54,64 @@ The worker reads no message and runs no task between `ready` and `exit`. Output 
 
 ## Measured in Chrome
 
-Headless Chrome 158 (V8 15.8) on an Apple M1 Pro, warm TextEdit to its first document, driven by `drive.mjs`. Every render compared is pixel-identical to the native build's: 23 launches in the sessions of the first section, 17 in the older ones. One line per launch is in [browser/results.jsonl](browser/results.jsonl). CPU for Chrome is the renderer process over the launch, which is the worker plus V8's compiler threads, as process CPU is for Node; the worker thread's own CPU time is from the thread clock of trace events at the launcher's marks; wall time is from the worker's start to the first-document mark.
+Headless Chrome 158 (V8 15.8) on an Apple M1 Pro, warm TextEdit to its first document, driven by `drive.mjs`. Every render compared is pixel-identical to the native build's: 37 launches (Chrome, Node and native) in the session of the first section, 23 and 17 in the older ones. One line per launch is in [browser/results.jsonl](browser/results.jsonl). CPU for Chrome is the renderer process over the launch, which is the worker plus V8's compiler threads, as process CPU is for Node; the worker thread's own CPU time is from the thread clock of trace events at the launcher's marks; wall time is from the worker's start to the first-document mark.
 
 ### Where it stands
 
-5 December 2026, from an overlay whose LaunchServices database is seeded ([wasm-emitter.md](wasm-emitter.md#the-two-regimes)), in two sessions with native launches between the others.
+6 December 2026, `main` `fc9cc28`: six launches of each, interleaved (load 5–10), from an overlay made by `tools/make-warm-overlay.sh` on that build, with stores made afresh and the Chrome profile trained by nine launches. In Chrome the root is in pieces kept in the origin-private file system and a launch makes no request.
+
+| | CPU s | Wall s |
+| --- | --- | --- |
+| Native | 2.04 [1.88–2.10] | 2.2 |
+| Node 26, no store | 9.21 [9.01–9.31] | 8.2 |
+| Node, store and the `v8cache` addon | 7.38 [7.09–7.50] | 6.6 |
+| **Chrome, the worker thread** (traced) | **5.51 [5.34–5.57]** | **5.54 [5.38–5.60]** |
+| Chrome, the renderer process, traced / not | 6.31 / 6.27 | 5.54 / 5.57 |
+
+**A warm TextEdit reaches its first document in Chrome in 5.5 s of worker CPU and 5.5 s of wall time: 2.7 times native's CPU and 2.5 times its wall time.** Chrome's other processes add 0.3 CPU s. Every launch here has 23.6 to 24.1 M dispatcher entries and the document came before the spelling service in all of them.
+
+How it got here from the 7.9 s of the day before (each row measured against its predecessor in one session; the absolute figures come from different sessions and profiles):
+
+| | Chrome worker CPU s | Native CPU s |
+| --- | --- | --- |
+| 5 December, document first | 7.91 | 3.27 |
+| Unicorn's view of guest memory changed in place (#24) | 8.59 → 7.81 | 3.31 → 2.79 |
+| Less translation (#29) | 7.52 → 7.27 | 2.79 → 2.39 |
+| One LaunchServices session per user (#26, the file system work's) and an overlay made after it | 5.51 | 2.04 |
+
+The last row is the largest, and it is not one change measured alone: the code, the overlay and the training of Chrome's profile (nine launches where the earlier rows had four) all differ from the row above. What the code changed is visible in a launch's processes: before #26 a second, root LaunchServices session ran its own seeder, so a launch had two `lsregister` and two `lssave` processes; now it has one of each, runs 24 M dispatcher entries where it ran 33 to 35 M, and native went from 2.39 to 2.04 CPU s. **An overlay made before #26 is stale on this build**: its database is where LaunchServices no longer looks, everything is registered again, and a launch under Node takes 12.8 CPU s and 49 M dispatcher entries against 9.0 and 23.6 M. Make overlays again with `tools/make-warm-overlay.sh`.
+
+### What remains
+
+A worker profile of such a launch (`drive.mjs --cpu-profile`, [profile-summary.mjs](../tools/browser/profile-summary.mjs); 5.85 s sampled to the worker's exit):
+
+| | s | |
+| --- | --- | --- |
+| Compiled blocks | 3.04 | The guest's code as the tier compiled it. |
+| Translating blocks | 0.81 | 208,000 blocks. Unicorn's own counters give 0.90 s under Node against native's 0.71 s for the same number: an excess of 0.2 s. What the translations are, and which could still be avoided, is in [benchmarks.md](benchmarks.md#findings). |
+| The emulated kernel | 0.49 | System calls, Mach messages and files. |
+| The interpreter | 0.40 | Blocks not yet hot, and the loop that enters compiled ones. |
+| Finding and entering blocks | 0.32 | |
+| Runtime helpers | 0.25 | Called from the interpreter 0.13, from compiled blocks 0.12. |
+| Idle | 0.24 | Before the guest starts and after it exits. |
+| Everything else | 0.28 | JavaScript 0.10, the rest of the launcher 0.09, the screenshot and teardown 0.09. |
+| Guest memory map changes in Unicorn | 0.02 | 5 ms of commits against native's 2: no excess left. |
+
+Outside the worker: 0.8 CPU s in the renderer's other threads and 0.3 s in Chrome's other processes. More than half of what is left is the compiled code itself; translation is the only other row above half a second, and its two remaining parts (the same code translated by several processes, and blocks translated although the store has their function) are not cheap.
+
+### The spelling service and the first document
+
+On 5 December a launch had two outcomes, by whether the guest launched `AppleSpell` before the first-document mark. **What decides it is a one-second timer in AppKit, not the scheduler or the clock.**
+
+- When TextEdit's new document turns on continuous spell checking, `-[NSTextView setContinuousSpellCheckingEnabled:]` asks for `_preflightSpellChecker:` to be performed one second later (`performSelector:withObject:afterDelay:inModes:`; the 1.0 is a constant in AppKit). That method launches `AppleSpell` through LaunchServices from the main thread, which waits for it.
+- Natively the document's first flush comes 0.3 to 0.4 s after that call, so the document is always first and the service follows 0.6 s later.
+- Under wasm the same stretch takes 1.3 to 1.7 s when nothing intervenes. When the run loop comes round after the first second and before the pass that draws the window, the timer's method runs first (1.17 s after the call in the launch traced) and the document waits for the launch; when it does not, the timer fires right after the flush.
+- A Mac three or four times slower would do the same. The guest clock is the kernel thread's CPU time, which is the speed the guest really runs at; host load moves the outcome only by making that CPU time longer, and nothing in the scheduler prefers either order.
+- The faster the stretch, the rarer the service comes first: 4 of 12 store-backed launches before #29, none of 12 after it, and none of 19 on `fc9cc28` (where the stretch still takes 1.3 to 1.6 s). Without a store it was seen once in nine launches.
+
+### On 5 December
+
+From an overlay whose LaunchServices database is seeded ([wasm-emitter.md](wasm-emitter.md#the-two-regimes)), in two sessions with native launches between the others.
 
 **Four interleaved launches each** (load 6–15, nothing traced):
 
@@ -87,11 +140,11 @@ So a warm launch in Chrome, with the packs and the root already in the browser, 
 Reading the two sessions together:
 
 - **The slow regime is gone.** Every launch here has 33.3 to 34.7 M dispatcher entries, against 52 to 63 M before the database was seeded.
-- **Two outcomes remain, and they are the same work in a different order.** The guest's launchd starts `AppleSpell` about when the document appears. When that is before the first-document mark the launch counts 34.7 M dispatcher entries and 90,800 blocks from the store; when after, 33.3 M and 82,400, and the mark comes 1 to 1.5 CPU s sooner. Three native launches logged with `CHAMPAGNE_LOG=task` all reached the mark first, and two under Node at load 12 did not; what in the guest times it has not been looked into. All but one of the first session's launches with a store were of the first kind and all of the second session's of the second; that and the load, which native's own figures show, are the difference between the two tables.
+- **Two outcomes, and they are the same work in a different order.** The guest's launchd starts `AppleSpell` about when the document appears. When that is before the first-document mark the launch counts 34.7 M dispatcher entries and 90,800 blocks from the store; when after, 33.3 M and 82,400, and the mark comes 1 to 1.5 CPU s sooner ([what decides it](#the-spelling-service-and-the-first-document)). All but one of the first session's launches with a store were of the first kind and all of the second session's of the second; that and the load, which native's own figures show, are the difference between the two tables.
 - **The root in pieces saves wall time, not worker CPU.** From a root image the worker waits on 468 synchronous range requests for 609 MB, re-reading whatever its 64 MB window dropped: 1.5 s of wall time and 1.5 CPU s in Chrome's network service. From cached pieces ([browser-display.md](browser-display.md#the-root-as-pieces)) a launch makes no request at all, and the first launch on an empty cache fetched 77 MB in 293 requests.
 - **Wall time now equals worker CPU.** Nothing the worker does waits on anything.
 
-### What remains
+### What remained on 5 December
 
 `drive.mjs --cpu-profile` records V8's sampling profile of the worker and [profile-summary.mjs](../tools/browser/profile-summary.mjs) puts every sample in one row. A launch from cached pieces (the outcome with 33.3 M entries; 8.11 s to the document, 8.38 s sampled to the worker's exit, 1 ms samples):
 
