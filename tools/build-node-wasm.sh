@@ -73,6 +73,11 @@ emcmake cmake -S "$src" -B "$out" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_FLAGS=-sSUPPORT_LONGJMP=wasm -DCMAKE_CXX_FLAGS=-fwasm-exceptions
 cmake --build "$out" --target champagne --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 # CHAMPAGNE_TESTS=ON also builds the unit tests: node BUILD_DIR/tests/champagne_unit_tests.js [filter]
+# CHAMPAGNE_BROWSER=ON also links launcher/champagne-browser.mjs, the same launcher for a
+# module worker in a browser: tools/browser, docs/browser.md.
+if [ "${CHAMPAGNE_BROWSER:-OFF}" = ON ]; then
+  cmake --build "$out" --target champagne_browser --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+fi
 if [ "${CHAMPAGNE_TESTS:-OFF}" = ON ]; then
   cmake --build "$out" --target champagne_unit_tests --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 fi

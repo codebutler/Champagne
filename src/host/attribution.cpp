@@ -10,13 +10,20 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 
+// Under Node: the process's CPU time. A browser has no such clock for a
+// worker, so marks there carry elapsed time; tools/browser/drive.mjs takes
+// CPU time from the browser itself.
 EM_JS(double, process_cpu, (), {
+    if (typeof process === 'undefined' || !process.cpuUsage) return performance.now() / 1e3;
     const usage = process.cpuUsage();
     return (usage.user + usage.system) / 1e6;
 });
 EM_JS(void, pause_node, (int ms), { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); });
 // The clock Node's own timestamps use, to line marks up with V8 profiles.
-EM_JS(double, profile_clock, (), { return Number(process.hrtime.bigint()) / 1e9; });
+EM_JS(double, profile_clock, (), {
+    if (typeof process === 'undefined' || !process.hrtime) return (performance.timeOrigin + performance.now()) / 1e3;
+    return Number(process.hrtime.bigint()) / 1e9;
+});
 #else
 static double process_cpu() { return double(std::clock()) / CLOCKS_PER_SEC; }
 static double profile_clock() {

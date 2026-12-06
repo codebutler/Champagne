@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Champagne</title>
+<style>
+  body { font: 13px/1.4 system-ui, sans-serif; margin: 1em; }
+  img { display: block; border: 1px solid #999; image-rendering: pixelated; max-width: 100%; }
+  pre { max-height: 20em; overflow: auto; background: #f4f4f4; padding: .5em; }
+</style>
+<p id="status">Waiting. Start a run with <code>champagneStart(config)</code>, or open this page with
+  <code>?program=/path/in/guest</code>.</p>
+<img id="screen" alt="">
+<pre id="log"></pre>
+<script type="module">
+// The page of the browser host. champagneStart(config) starts the launcher in a worker and resolves
+// with { status, marks, stdout, stderr, files, ... } when the guest has exited. config: see
+// src/host/wasm/browser.js, plus arguments (the launcher's command line after --root and --overlay)
+// and serviceWorker: true to serve the store from Cache Storage.
+const status = document.getElementById('status'), log = document.getElementById('log');
+window.champagneStart = async (config) => {
+  if (!crossOriginIsolated) throw new Error('this page is not cross-origin isolated');
+  if (config.serviceWorker) {
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      await new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+    }
+  }
+  const result = { marks: {}, stdout: [], stderr: [], created: performance.now() };
+  const worker = new Worker('/worker.js', { type: 'module' });
+  status.textContent = 'Running ' + config.arguments.join(' ');
+  return new Promise((resolve) => {
+    worker.onerror = (event) => resolve({ ...result, status: 125, error: event.message });
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'stdout' || data.type === 'stderr') {
+        result[data.type].push(data.text);
+        log.textContent += data.text + '\n';
+      } else if (data.type === 'mark') {
+        result.marks[data.label] = data.at;        // on the worker's clock, from its creation
+      } else if (data.type === 'exit') {
+        const png = data.files['screen.png'];
+        if (png) document.getElementById('screen').src = URL.createObjectURL(new Blob([png], { type: 'image/png' }));
+        status.textContent = 'Exited with status ' + data.status;
+        if (!config.keepWorker) worker.terminate();
+        resolve({ ...result, ...data, type: undefined, elapsed: performance.now() - result.created });
+      }
+    };
+    worker.postMessage({ root: '/root.img', store: null, ...config,
+      arguments: ['--root', '/guest', '--overlay', '/overlay', ...config.arguments] });
+  });
+};
+const query = new URLSearchParams(location.search);
+if (query.has('program')) {
+  window.champagneResult = champagneStart({ arguments: ['--idle-exit', '3', '--screenshot', '/out/screen.png', query.get('program')],
+    seed: query.get('seed'), persist: query.has('persist') });
+}
+</script>
