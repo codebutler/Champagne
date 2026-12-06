@@ -40,6 +40,30 @@ TEST(plist_xml) {
     CHECK(d && std::string(d->begin(), d->end()) == "hello");
 }
 
+// fseventsd's job ends its dicts with commented-out keys: the job was
+// dropped, so nothing answered com.apple.FSEvents.
+TEST(plist_xml_comments_before_closing_tags) {
+    std::string xml = R"(<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.apple.fseventsd</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<!--<key>MallocScribble</key>-->
+		<!--<string>1</string>-->
+	</dict>
+	<key>A</key>
+	<array><string>x</string><!-- last --></array>
+	<!-- end -->
+</dict>
+</plist>)";
+    auto v = plist::parse(bytes(xml));
+    CHECK(v.has_value());
+    CHECK_EQ(*v->get("Label")->string(), std::string("com.apple.fseventsd"));
+    CHECK(v->get("EnvironmentVariables")->dict()->empty());
+    CHECK_EQ(v->get("A")->array()->size(), size_t(1));
+}
+
 TEST(plist_binary_launchd) {
     REQUIRE_ROOT();
     std::vector<uint8_t> data;

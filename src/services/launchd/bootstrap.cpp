@@ -113,7 +113,10 @@ void Bootstrap::scan_jobs() {
             std::vector<uint8_t> data;
             if (vfs.read_file(std::string(dir) + "/" + n, &data) < 0) continue;
             auto pl = plist::parse(data);
-            if (!pl || !pl->is_dict()) continue;
+            if (!pl || !pl->is_dict()) {
+                CHP_WARN("[launchd] {}/{}: not a property list", dir, n);
+                continue;
+            }
             Job job;
             job.agent = agent;
             const plist::Value* label = pl->get("Label");
@@ -138,7 +141,10 @@ void Bootstrap::scan_jobs() {
 
 PortRef Bootstrap::launch(const std::string& name) {
     const Job& job = jobs_.at(name);
-    if (!allowed_.count(job.label) || running_.count(job.label)) return nullptr;
+    if (!allowed_.count(job.label) || running_.count(job.label)) {
+        CHP_LOG(Boot, "launch {}: job {} {}", name, job.label, allowed_.count(job.label) ? "already running" : "not allowed (CHAMPAGNE_DAEMONS)");
+        return nullptr;
+    }
     running_.insert(job.label);
     for (auto& svc : job.names)
         if (!registry_.count(svc)) registry_[svc] = std::make_shared<kernel::mach::Port>("svc:" + svc);
