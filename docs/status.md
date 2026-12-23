@@ -134,7 +134,10 @@ match what the emulated CPU reports through `cpuid`.
   are uncompressed: no zlib). Host input methods are off in guest windows
   (no IME composition yet); console input is untested; the Python test
   drivers need a Python install on the Windows machine.
-* **Native backend, Linux host**: not started (see
+* **Linux host**: live windows (`--window`) on a Wayland compositor
+  ([linux-display.md](linux-display.md)); the clipboard, window titles and
+  input methods are not connected to the desktop's.
+* **Native backend**: not started (see
   [address-space.md](address-space.md)).
 
 ## Windows

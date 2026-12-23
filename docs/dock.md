@@ -35,6 +35,10 @@ application, 97000 on). The numbers were read from 10.6.7's HIServices.
   application SelectWindow, as its tile does; AppKit answers with
   DSRestoreWindowWithOrder, and TransactionComplete with minimized 0 has it
   order the window in. Ordering a window in ends its minimized state.
+* **Picking a window.** A host with a taskbar brings a window to the front
+  past the guest, and says so with `Display::Input::front`. The WindowServer
+  activates the window's application (`WindowServer::bring_to_front`), and
+  the Dock sends it SelectWindow, as a pick in its Dock menu does.
 
 Other requests (tile pictures, titles, preferences) are not answered; a
 routine among them fails as it would with no Dock. Minimizing several

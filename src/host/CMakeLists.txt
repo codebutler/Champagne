@@ -10,10 +10,21 @@ else()
         list(APPEND _host_sources wasm/display.cpp)     # the browser host's; none under Node
         list(APPEND _host_sources wasm/volume.cpp)      # volumes a page supplies
     else()
-        list(APPEND _host_sources none/display.cpp)
+        if(CHAMPAGNE_HOST STREQUAL "linux")
+            include(linux/wayland.cmake)                # sets CHAMPAGNE_WAYLAND_SOURCES if it can be built
+        endif()
+        if(CHAMPAGNE_WAYLAND_SOURCES)
+            list(APPEND _host_sources ${CHAMPAGNE_WAYLAND_SOURCES})
+        else()
+            list(APPEND _host_sources none/display.cpp)
+        endif()
     endif()
 endif()
 champagne_layer(host SOURCES ${_host_sources} DEPS champagne_core)
+if(CHAMPAGNE_WAYLAND_SOURCES)
+    target_include_directories(champagne_host PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wayland)
+    target_link_libraries(champagne_host PRIVATE PkgConfig::CHAMPAGNE_WAYLAND)
+endif()
 # Without zlib (Windows), PNGs are written with stored deflate blocks.
 if(ZLIB_FOUND)
     target_link_libraries(champagne_host PRIVATE ZLIB::ZLIB)

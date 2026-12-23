@@ -20,6 +20,10 @@ HostSink::HostSink(kernel::Kernel& k, WindowServer& ws, host::Display& display) 
         std::lock_guard g(mutex_);
         inbox_.push_back([this, id] { ws_.restore_minimized(id); });
     };
+    in.front = [this](uint32_t id) {
+        std::lock_guard g(mutex_);
+        inbox_.push_back([this, id] { ws_.bring_to_front(id); });
+    };
     in.end = [this, &k] {
         std::lock_guard g(mutex_);
         inbox_.push_back([&k] { k.request_stop(); });

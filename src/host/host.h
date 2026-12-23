@@ -286,6 +286,8 @@ public:
         std::function<void()> end;
         // The host asks for a minimized window back (its own restore).
         std::function<void(uint32_t id)> restore;
+        // The host brought a window to the front past the guest (its taskbar).
+        std::function<void(uint32_t id)> front;
     };
     // Thread-safe. Once it returns, the previous handlers are never called
     // again (set_input({}) before destroying what they point to).
@@ -317,8 +319,12 @@ private:
     Input input_;
 };
 
+struct DisplayOptions {
+    std::string name;                   // the program's, where the host shows one
+    std::string app_id;                 // the host's id for it (its desktop entry), where hosts have those
+};
 // The host's display, or nullptr when this host has none.
-std::unique_ptr<Display> create_display();
+std::unique_ptr<Display> create_display(const DisplayOptions& options);
 
 // ---- process --------------------------------------------------------------
 

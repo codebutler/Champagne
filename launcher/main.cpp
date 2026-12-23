@@ -1,7 +1,7 @@
 // champagne: run a Mac OS X 10.6 x86-64 program.
 //
-//   champagne --root ROOT [--overlay DIR] [--volume NAME=DIR[:ro]]... [--uid N] [--screenshot PNG] [--window]
-//             PROGRAM [ARGS...]
+//   champagne --root ROOT [--overlay DIR] [--volume NAME=DIR[:ro]]... [--uid N] [--screenshot PNG]
+//             [--window [--name NAME] [--app-id ID]] PROGRAM [ARGS...]
 //   champagne --pack-root DIR IMAGE
 #include <cstdio>
 #include <cstdlib>
@@ -24,7 +24,8 @@ namespace {
 void usage() {
     std::fprintf(stderr,
                  "usage: champagne --root ROOT [--overlay DIR] [--volume NAME=DIR[:ro]]... [--uid N]\n"
-                 "                 [--idle-exit S] [--watchdog S] [--screenshot PNG] [--window] PROGRAM [ARGS...]\n"
+                 "                 [--idle-exit S] [--watchdog S] [--screenshot PNG]\n"
+                 "                 [--window [--name NAME] [--app-id ID]] PROGRAM [ARGS...]\n"
                  "       champagne --pack-root DIR IMAGE\n"
                  "\n"
                  "  --root ROOT       the Mac OS X 10.6 system (read-only): a directory or a root image\n"
@@ -33,6 +34,9 @@ void usage() {
                  "  --uid N           the user to run as (default 501; 0 for root)\n"
                  "  --idle-exit S     exit after S seconds under 5%% CPU\n"
                  "  --watchdog S      dump every thread and exit after S seconds\n"
+                 "  --window          show the program's windows on the desktop\n"
+                 "  --name NAME       what the desktop calls them (default: the program's file name)\n"
+                 "  --app-id ID       the desktop entry they belong to (Linux)\n"
                  "  --pack-root DIR IMAGE   pack an extracted 10.6 system into a root image\n"
                  "\n"
                  "environment: CHAMPAGNE_LOG=cat,... (sys msg mig asl boot task thread ws wsall file vm attr\n"
@@ -111,6 +115,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> volume_specs;
     std::string screenshot;
     bool window = false;
+    host::DisplayOptions display_options;
     int i = 1;
     for (; i < argc; i++) {
         std::string a = argv[i];
@@ -129,6 +134,8 @@ int main(int argc, char** argv) {
         else if (a == "--watchdog") cfg.watchdog_s = std::atof(value().c_str());
         else if (a == "--screenshot") screenshot = value();
         else if (a == "--window") window = true;
+        else if (a == "--name") display_options.name = value();
+        else if (a == "--app-id") display_options.app_id = value();
         else if (a == "--pack-root") {
             std::string src = value();
             return pack_root(src, value());
@@ -204,9 +211,10 @@ int main(int argc, char** argv) {
     };
     std::unique_ptr<host::Display> display;
     if (window) {
-        display = host::create_display();
+        if (display_options.name.empty()) display_options.name = program.substr(program.rfind('/') + 1);
+        display = host::create_display(display_options);
         if (!display) {
-            std::fprintf(stderr, "champagne: --window: this host has no display support yet\n");
+            std::fprintf(stderr, "champagne: --window: there is no display to show windows on\n");
             return 2;
         }
     }

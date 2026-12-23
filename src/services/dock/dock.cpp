@@ -28,6 +28,7 @@ uint64_t psn_at(const uint8_t* p) { return uint64_t(le32(p)) << 32 | le32(p + 4)
 
 Dock::Dock(kernel::Kernel& k, ws::WindowServer& ws) : Service(k, "dock"), ws_(ws) {
     ws.set_dock_restore([this](uint32_t wid) { restore(wid); });
+    ws.set_dock_select([this](uint64_t psn, uint32_t wid) { select(psn, wid); });
 }
 
 void Dock::transaction_complete(const PortRef& client, uint32_t wid, uint32_t transaction, bool minimized) {
@@ -42,9 +43,11 @@ void Dock::transaction_complete(const PortRef& client, uint32_t wid, uint32_t tr
 }
 
 void Dock::restore(uint32_t wid) {
-    auto w = minimized_.find(wid);
-    if (w == minimized_.end()) return;
-    auto c = clients_.find(w->second);
+    if (auto w = minimized_.find(wid); w != minimized_.end()) select(w->second, wid);
+}
+
+void Dock::select(uint64_t psn, uint32_t wid) {
+    auto c = clients_.find(psn);
     if (c == clients_.end() || !c->second || c->second->dead) return;
     KMsg r;
     r.id = kSelectWindow;
@@ -52,7 +55,7 @@ void Dock::restore(uint32_t wid) {
     Writer b;
     b.bytes(abi::kNdrRecord, 8).u32(wid);
     r.body = std::move(b.buf);
-    CHP_LOG(Dock, "[dock] restore window {}", wid);
+    CHP_LOG(Dock, "[dock] select window {}", wid);
     kernel::mach::deliver(std::move(r));
 }
 
