@@ -9,6 +9,7 @@
 #include "services/fsevents/fsevents.h"
 #include "services/iokit/iokit.h"
 #include "services/launchd/bootstrap.h"
+#include "services/pasteboard/pasteboard.h"
 #include "services/securityd/securityd.h"
 #include "services/windowserver/compositor/host_sink.h"
 #include "services/windowserver/compositor/png_sink.h"
@@ -19,6 +20,7 @@ namespace champagne::services {
 struct Options {
     std::string screenshot;         // PNG path, or empty
     host::Display* display = nullptr;   // live host windows, or none
+    bool clipboard = false;         // copy and paste, shared with the host
 };
 
 class Services {
@@ -35,6 +37,7 @@ public:
     std::unique_ptr<IoKit> iokit;
     std::unique_ptr<Dock> dock;
     std::unique_ptr<ws::WindowServer> windowserver;
+    std::unique_ptr<Pasteboard> pasteboard;     // with Options::clipboard
     std::unique_ptr<ws::PngSink> png;
     std::unique_ptr<ws::HostSink> live;
 };

@@ -113,7 +113,9 @@ breakdown). From an empty overlay, the Node build drew it after about 107 s.
 | `--overlay DIR` | the writable layer above it (default `~/.champagne/overlay`) |
 | `--uid N` | user to run as (501, the default, is `alpine`; 0 is root) |
 | `--screenshot PNG` | write the composited screen (and each window) as PNGs |
-| `--window` | show guest windows as host windows (macOS and Windows; without it the display is 1024 x 768). On macOS the guest desktop is the primary screen without the Dock, and while Champagne is the active application the guest's menu bar covers the host's; on Windows it is the primary monitor's work area |
+| `--window` | show guest windows as host windows (macOS, Windows and Linux; without it the display is 1024 x 768). On macOS the guest desktop is the primary screen without the Dock, and while Champagne is the active application the guest's menu bar covers the host's; on Windows it is the primary monitor's work area; on Linux it is what the compositor gives ([linux-display.md](linux-display.md)) |
+| `--name NAME`, `--app-id ID` | what the desktop calls the program's windows (default: the program's file name), and the desktop entry they belong to; Linux only |
+| `--clipboard` | start the pasteboard server, so that programs can copy and paste, and share its text with the desktop's clipboard ([pasteboard.md](pasteboard.md)); without `--window`, what is copied is printed |
 | `--idle-exit S` | exit (with a thread dump) after S seconds under 5 % CPU |
 | `--watchdog S` | dump every thread and exit after S seconds |
 

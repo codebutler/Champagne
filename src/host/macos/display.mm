@@ -456,6 +456,6 @@ int MacDisplay::run(std::function<int()> work) {
     }
 }
 
-std::unique_ptr<Display> create_display() { return std::make_unique<MacDisplay>(); }
+std::unique_ptr<Display> create_display(const DisplayOptions&) { return std::make_unique<MacDisplay>(); }
 
 }  // namespace champagne::host

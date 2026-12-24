@@ -286,6 +286,14 @@ public:
         std::function<void()> end;
         // The host asks for a minimized window back (its own restore).
         std::function<void(uint32_t id)> restore;
+        // The host brought a window to the front past the guest (its taskbar).
+        std::function<void(uint32_t id)> front;
+        // The user may be about to paste, and the host is getting the text of
+        // its clipboard; then the text (UTF-8), "" if there is none, or
+        // nothing if the guest copied something meanwhile. Not set: none is
+        // wanted.
+        std::function<void()> paste_coming;
+        std::function<void(std::optional<std::string> text)> paste;
     };
     // Thread-safe. Once it returns, the previous handlers are never called
     // again (set_input({}) before destroying what they point to).
@@ -293,6 +301,13 @@ public:
         std::lock_guard g(input_mutex_);
         input_ = std::move(in);
     }
+
+    // The guest copies something: the host's clipboard is the guest's from here
+    // on, where the display can do that, and nothing from before is pasted any
+    // more. `copied` follows with what it is: a text (UTF-8), or none if it is
+    // something else. Thread-safe.
+    virtual void copying() {}
+    virtual void copied(std::optional<std::string>) {}
 
     // Runs the host UI on this thread (the main thread) while `work` runs on
     // another; returns work's result once it finishes. A host without threads
@@ -317,8 +332,12 @@ private:
     Input input_;
 };
 
+struct DisplayOptions {
+    std::string name;                   // the program's, where the host shows one
+    std::string app_id;                 // the host's id for it (its desktop entry), where hosts have those
+};
 // The host's display, or nullptr when this host has none.
-std::unique_ptr<Display> create_display();
+std::unique_ptr<Display> create_display(const DisplayOptions& options);
 
 // ---- process --------------------------------------------------------------
 

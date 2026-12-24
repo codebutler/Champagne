@@ -24,6 +24,8 @@ public:
     Dock(kernel::Kernel& k, ws::WindowServer& ws);
     // Asks the window's application to restore it (a click on its Dock tile).
     void restore(uint32_t wid);
+    // Asks an application for one of its windows (a pick in its Dock menu).
+    void select(uint64_t psn, uint32_t wid);
 
 protected:
     std::optional<KMsg> handle(KMsg& m) override;

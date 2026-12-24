@@ -32,6 +32,7 @@ enum Cat : uint32_t {
     Hle = 1u << 18,     // guest-function overrides applied
     IoKit = 1u << 19,   // IOKit requests
     Dock = 1u << 20,    // the Dock service
+    Pasteboard = 1u << 21,  // the pasteboard and the host's clipboard
 };
 
 bool enabled(Cat c);

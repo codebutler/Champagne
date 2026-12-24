@@ -686,6 +686,6 @@ int WinDisplay::run(std::function<int()> work) {
     return code;
 }
 
-std::unique_ptr<Display> create_display() { return std::make_unique<WinDisplay>(); }
+std::unique_ptr<Display> create_display(const DisplayOptions&) { return std::make_unique<WinDisplay>(); }
 
 }  // namespace champagne::host

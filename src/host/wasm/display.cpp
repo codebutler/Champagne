@@ -92,7 +92,7 @@ public:
 
 }  // namespace
 
-std::unique_ptr<Display> create_display() {
+std::unique_ptr<Display> create_display(const DisplayOptions&) {
     if (!chp_display_present()) return nullptr;
     return std::make_unique<BrowserDisplay>();
 }

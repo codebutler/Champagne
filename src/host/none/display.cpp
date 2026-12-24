@@ -3,6 +3,6 @@
 
 namespace champagne::host {
 
-std::unique_ptr<Display> create_display() { return nullptr; }
+std::unique_ptr<Display> create_display(const DisplayOptions&) { return nullptr; }
 
 }  // namespace champagne::host

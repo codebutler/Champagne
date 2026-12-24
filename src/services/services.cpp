@@ -1,5 +1,7 @@
 #include "services/services.h"
 
+#include <cstdio>
+
 namespace champagne::services {
 
 Services::Services(kernel::Kernel& k, const Options& o) {
@@ -22,6 +24,20 @@ Services::Services(kernel::Kernel& k, const Options& o) {
         bootstrap->register_name(n, windowserver->port());
     dock = std::make_unique<Dock>(k, *windowserver);
     bootstrap->register_name("com.apple.dock.server", dock->port());
+    if (o.clipboard) {
+        // Every program asks it while it starts: better without copy and
+        // paste than not at all.
+        constexpr uint64_t kPatience = 5'000'000'000;
+        bootstrap->allow("com.apple.pboard", kPatience);
+        const auto copying = [display = o.display] {
+            if (display) display->copying();
+        };
+        pasteboard = std::make_unique<Pasteboard>(k, *bootstrap, copying, [display = o.display](std::optional<std::string> text) {
+            if (display) display->copied(std::move(text));
+            else std::fprintf(stderr, "[clipboard] %s\n", text ? text->c_str() : "(no text)");
+        });
+        windowserver->set_paste([this](std::string text) { pasteboard->paste(std::move(text), host::monotonic_ns()); });
+    }
     if (!o.screenshot.empty()) {
         png = std::make_unique<ws::PngSink>(*windowserver, o.screenshot);
         windowserver->add_sink(png.get());
@@ -32,7 +48,7 @@ Services::Services(kernel::Kernel& k, const Options& o) {
         });
     }
     if (o.display) {
-        live = std::make_unique<ws::HostSink>(k, *windowserver, *o.display);
+        live = std::make_unique<ws::HostSink>(k, *windowserver, *o.display, pasteboard.get());
         windowserver->add_sink(live.get());
     }
 }

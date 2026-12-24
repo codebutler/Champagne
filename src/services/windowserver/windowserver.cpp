@@ -526,6 +526,15 @@ void WindowServer::restore_minimized(uint32_t wid) {
     if (dock_restore_) dock_restore_(wid);
 }
 
+void WindowServer::bring_to_front(uint32_t wid) {
+    auto it = windows_.find(wid);
+    if (it == windows_.end() || !it->second->conn || !it->second->ordered) return;
+    CHP_LOG(Ws, "window {}: front asked", wid);
+    Conn& c = *it->second->conn;
+    activate(c);
+    if (dock_select_) dock_select_(c.psn, wid);
+}
+
 void WindowServer::reshape(Window* w, const std::vector<int32_t>& region) {
     if (!w) return;
     int x0, y0, x1, y1;
