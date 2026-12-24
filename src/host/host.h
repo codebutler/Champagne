@@ -288,6 +288,10 @@ public:
         std::function<void(uint32_t id)> restore;
         // The host brought a window to the front past the guest (its taskbar).
         std::function<void(uint32_t id)> front;
+        // The user may be about to paste, and the host is getting the text of
+        // its clipboard; then the text, or "" (UTF-8).
+        std::function<void()> paste_coming;
+        std::function<void(std::string text)> paste;
     };
     // Thread-safe. Once it returns, the previous handlers are never called
     // again (set_input({}) before destroying what they point to).
@@ -295,6 +299,11 @@ public:
         std::lock_guard g(input_mutex_);
         input_ = std::move(in);
     }
+
+    // Whether the guest's pasteboard and the host's clipboard are one, as text.
+    virtual bool shares_clipboard() const { return false; }
+    // The guest copied this (UTF-8). Thread-safe.
+    virtual void copied(std::string) {}
 
     // Runs the host UI on this thread (the main thread) while `work` runs on
     // another; returns work's result once it finishes. A host without threads

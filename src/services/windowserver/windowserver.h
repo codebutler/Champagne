@@ -170,6 +170,8 @@ public:
     void set_dock_restore(std::function<void(uint32_t wid)> f) { dock_restore_ = std::move(f); }
     // Asks a window's application to bring it to the front (docs/dock.md).
     void bring_to_front(uint32_t wid);
+    // Where the input script's "paste TEXT" goes: the host's clipboard.
+    void set_paste(std::function<void(std::string text)> f) { paste_ = std::move(f); }
     void set_dock_select(std::function<void(uint64_t psn, uint32_t wid)> f) { dock_select_ = std::move(f); }
 
 protected:
@@ -243,6 +245,7 @@ private:
     uint64_t disabled_since_ = 0;
     std::map<uint32_t, unsigned> deferred_;     // wid -> Change bits held while disabled
     std::function<void(uint32_t)> dock_restore_;
+    std::function<void(std::string)> paste_;
     std::function<void(uint64_t, uint32_t)> dock_select_;
     uint32_t last_minimized_ = 0;
 };

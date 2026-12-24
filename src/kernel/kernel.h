@@ -62,6 +62,9 @@ struct SpawnOptions {
     std::string name;               // short name for logs (default: file name)
     uint32_t uid = 501;
     Task* parent = nullptr;
+    // Host descriptors for its standard input and output, its own from then
+    // on (-1: the host's standard ones).
+    int stdin_fd = -1, stdout_fd = -1;
 };
 
 class Kernel {

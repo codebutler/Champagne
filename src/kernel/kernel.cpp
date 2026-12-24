@@ -116,6 +116,14 @@ Task* Kernel::spawn(const std::string& path, const std::vector<std::string>& arg
     task->argv = argv;
     task->env = env;
     if (bootstrap_) task->special_ports[4] = bootstrap_;
+    for (auto [fd, host_fd] : {std::pair{0, opts.stdin_fd}, std::pair{1, opts.stdout_fd}}) {
+        if (host_fd < 0) continue;
+        auto f = std::make_shared<bsd::FileDescription>(bsd::FileDescription::Kind::File);
+        f->host_fd = host_fd;
+        f->path = "/dev/pipe";
+        f->flags = fd == 0 ? 0 : 1;
+        task->proc().fds[fd] = bsd::FdEntry{f, false};
+    }
     Task* t = task.get();
     tasks_.push_back(std::move(task));
     try {

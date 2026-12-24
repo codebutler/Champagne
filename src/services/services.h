@@ -9,6 +9,7 @@
 #include "services/fsevents/fsevents.h"
 #include "services/iokit/iokit.h"
 #include "services/launchd/bootstrap.h"
+#include "services/pasteboard/pasteboard.h"
 #include "services/securityd/securityd.h"
 #include "services/windowserver/compositor/host_sink.h"
 #include "services/windowserver/compositor/png_sink.h"
@@ -35,6 +36,7 @@ public:
     std::unique_ptr<IoKit> iokit;
     std::unique_ptr<Dock> dock;
     std::unique_ptr<ws::WindowServer> windowserver;
+    std::unique_ptr<Pasteboard> pasteboard;     // when the host's clipboard is shared
     std::unique_ptr<ws::PngSink> png;
     std::unique_ptr<ws::HostSink> live;
 };

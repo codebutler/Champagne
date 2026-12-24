@@ -22,7 +22,8 @@ namespace {
 
 constexpr int32_t BOOTSTRAP_NOT_PRIVILEGED = 1100;
 constexpr int32_t BOOTSTRAP_UNKNOWN_SERVICE = 1102;
-constexpr const char* kDefaultDaemons = "com.apple.coreservicesd,com.apple.fontd,com.apple.FontWorker";
+constexpr const char* kDefaultDaemons =
+    "com.apple.coreservicesd,com.apple.fontd,com.apple.FontWorker,com.apple.pboard";
 
 std::string name_arg(const KMsg& m) {
     return cstring_field(args(m), std::min<size_t>(128, args_size(m)));
@@ -276,6 +277,7 @@ std::optional<KMsg> Bootstrap::wait(KMsg& m) {
 }
 
 void Bootstrap::job_exited(int pid, int status) {
+    held_.erase(pid);
     for (auto& [port, s] : jobs_by_observer_) {
         if (s.pid != pid || s.exited) continue;
         s.exited = true;
@@ -289,10 +291,22 @@ void Bootstrap::job_exited(int pid, int status) {
     }
 }
 
+void Bootstrap::let_go(int pid) {
+    auto it = held_.find(pid);
+    if (it == held_.end()) return;
+    std::vector<KMsg> asked = std::move(it->second.asked);
+    held_.erase(it);
+    for (KMsg& m : asked) receive(std::move(m));
+}
+
 std::optional<KMsg> Bootstrap::handle(KMsg& m) {
     switch (m.id) {
     case 404: {                                     // look_up2
         std::string name = name_arg(m);
+        if (auto h = held_.find(int(m.sender.pid)); h != held_.end() && h->second.name == name) {
+            h->second.asked.push_back(std::move(m));
+            return std::nullopt;
+        }
         auto it = registry_.find(name);
         PortRef p = it != registry_.end() ? it->second : nullptr;
         if ((!p || p->dead) && jobs_.count(name))

@@ -5,6 +5,7 @@ champagne_layer(services SOURCES
     securityd/securityd.cpp
     fsevents/fsevents.cpp
     dock/dock.cpp
+    pasteboard/pasteboard.cpp
     asl/asl.cpp
     iokit/iokit.cpp
     windowserver/windowserver.cpp

@@ -22,6 +22,9 @@ class Bootstrap final : public Service {
 public:
     explicit Bootstrap(kernel::Kernel& k);
     void register_name(const std::string& name, PortRef port) { registry_[name] = std::move(port); }
+    // Leaves task `pid`'s look-ups of `name` without an answer until let_go.
+    void hold(int pid, const std::string& name) { held_[pid].name = name; }
+    void let_go(int pid);
 
 protected:
     std::optional<KMsg> handle(KMsg& m) override;
@@ -49,6 +52,12 @@ private:
         std::string label;
     };
     std::map<const kernel::mach::Port*, Spawned> jobs_by_observer_;
+
+    struct Held {
+        std::string name;
+        std::vector<KMsg> asked;
+    };
+    std::map<int, Held> held_;                  // by pid
 
     std::map<std::string, PortRef> registry_;
     std::map<std::string, Job> jobs_;           // by service name

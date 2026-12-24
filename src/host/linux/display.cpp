@@ -22,6 +22,7 @@
 //
 // The connection to the compositor is this thread's (run()); updates come
 // from the emulation thread and wait in `pending_`.
+#include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -37,7 +38,9 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <string_view>
 #include <thread>
+#include <utility>
 
 #include "cursor-shape-v1.h"
 #include "host/host.h"
@@ -60,11 +63,29 @@ constexpr milliseconds kDoubleClick{500};
 constexpr int kDoubleClickDistance = 5;
 constexpr double kWheelStep = 120, kPixelsPerLine = 10;
 
+// Text on the clipboard: how it is offered, the best way first.
+constexpr const char* kTextTypes[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"};
+constexpr auto kPasting = milliseconds(2000);
+constexpr size_t kMostText = 16 << 20;
+
 constexpr int kKeyQ = 0x0C, kKeyW = 0x0D, kKeyEscape = 0x35;
 
 // CGWindowLevels: from kCGFloatingWindowLevel, from kCGMainMenuWindowLevel's
 // neighbourhood, and from where what is only there for a moment begins.
 constexpr int kPanelLevel = 3, kPopupLevel = 100, kMenuLevel = 101;
+
+// What the clipboard, or a drag, has for this program.
+struct Offer {
+    wl_data_offer* offer = nullptr;
+    std::set<std::string> types;
+
+    Offer() = default;
+    Offer(const Offer&) = delete;
+    Offer& operator=(const Offer&) = delete;
+    ~Offer() {
+        if (offer) wl_data_offer_destroy(offer);
+    }
+};
 
 struct Point {
     int x = 0, y = 0;
@@ -221,6 +242,8 @@ public:
     void update(uint32_t id, WindowUpdate u) override;
     void close(uint32_t id) override;
     int run(std::function<int()> work) override;
+    bool shares_clipboard() const override { return data_ != nullptr; }
+    void copied(std::string text) override;
 
 private:
     static LinuxDisplay& of(void* data) { return *static_cast<LinuxDisplay*>(data); }
@@ -257,6 +280,12 @@ private:
     void close_menus();
     void close_asked(HostWindow& w);
 
+    void listen_to_clipboard();
+    void offer_copied();
+    void get_pasted();
+    void read_pasted();
+    void end_pasted(std::string text);
+
     std::pair<double, double> guest_point();
     void mouse(int etype, int clicks);
     void moved() { mouse(buttons_ & kLeft ? 6 : buttons_ & kRight ? 7 : 5, 0); }
@@ -281,6 +310,8 @@ private:
     wp_cursor_shape_manager_v1* cursors_ = nullptr;
     xx_zone_manager_v1* zones_ = nullptr;
     xx_zone_v1* zone_ = nullptr;
+    wl_data_device_manager* data_manager_ = nullptr;
+    wl_data_device* data_ = nullptr;
     wl_pointer* pointer_ = nullptr;
     wl_keyboard* wl_keyboard_ = nullptr;
     wp_cursor_shape_device_v1* cursor_ = nullptr;
@@ -290,6 +321,7 @@ private:
     std::mutex mutex_;
     std::map<uint32_t, WindowUpdate> pending_;
     std::set<uint32_t> closed_;
+    std::optional<std::string> copied_;
 
     std::map<uint32_t, HostWindow> windows_;
     std::vector<HostWindow*> popups_;   // shown, each over the one before
@@ -305,6 +337,14 @@ private:
     std::optional<Clock::time_point> repeat_at_;
     int repeat_rate_ = 25, repeat_delay_ = 600;
     uint32_t serial_ = 0;
+
+    // The clipboard.
+    std::string own_type_;              // offered with what is copied here, to know it by
+    wl_data_source* source_ = nullptr;
+    std::unique_ptr<Offer> new_offer_, clipboard_, dragged_;
+    int pasting_ = -1;                  // where the clipboard's text comes from
+    std::string pasted_;
+    Clock::time_point paste_until_{};
 
     // The pointer.
     HostWindow* under_ = nullptr;
@@ -324,11 +364,14 @@ private:
 LinuxDisplay::~LinuxDisplay() {
     while (!popups_.empty()) hide_popups_from(*popups_.back());
     windows_.clear();
+    new_offer_.reset();
+    clipboard_.reset();
+    dragged_.reset();
     if (display_) {
         wl_display_flush(display_);
         wl_display_disconnect(display_);
     }
-    for (int fd : {wake_, signals_})
+    for (int fd : {wake_, signals_, pasting_})
         if (fd >= 0) ::close(fd);
 }
 
@@ -343,6 +386,7 @@ void LinuxDisplay::announced(uint32_t number, const std::string& interface, uint
     bind(shm_, wl_shm_interface, 1);
     bind(seat_, wl_seat_interface, 8);
     bind(output_, wl_output_interface, 2);
+    bind(data_manager_, wl_data_device_manager_interface, 3);
     bind(wm_, xdg_wm_base_interface, 3);
     bind(activation_, xdg_activation_v1_interface, 1);
     bind(cursors_, wp_cursor_shape_manager_v1_interface, 1);
@@ -403,6 +447,7 @@ bool LinuxDisplay::connect() {
         xx_zone_v1_add_listener(zone_, &kZone, this);
     }
     listen_to_seat();
+    listen_to_clipboard();
     wl_display_roundtrip(display_);
     if (!room_w_) {
         room_w_ = output_w_ ? output_w_ / output_scale_ : 1024;
@@ -816,6 +861,7 @@ void LinuxDisplay::press_key(uint32_t code, bool down) {
     if (mac < 0 || down == held_.contains(code)) return;
     if (down) held_[code] = mac;
     else held_.erase(code);
+    if (down && (keyboard_.flags() & kFlagCommand)) get_pasted();
     if (down && repeat_rate_ > 0 && keyboard_.repeats(code)) {
         repeated_ = code;
         repeat_at_ = Clock::now() + milliseconds(repeat_delay_);
@@ -852,6 +898,136 @@ void LinuxDisplay::left() {
     close_menus();
 }
 
+// ---- the clipboard ----------------------------------------------------------
+
+void LinuxDisplay::copied(std::string text) {
+    {
+        std::lock_guard g(mutex_);
+        copied_ = std::move(text);
+    }
+    wake();
+}
+
+// Puts what the guest copied on the clipboard.
+void LinuxDisplay::offer_copied() {
+    std::optional<std::string> text;
+    {
+        std::lock_guard g(mutex_);
+        text.swap(copied_);
+    }
+    if (!text || !data_) return;
+    struct Copy {
+        LinuxDisplay& display;
+        std::shared_ptr<const std::string> text;
+    };
+    static const wl_data_source_listener kSource = {
+        .target = [](void*, wl_data_source*, const char*) {},
+        .send =
+            [](void* data, wl_data_source*, const char*, int32_t fd) {
+                // The reader may take its time.
+                std::thread([text = static_cast<Copy*>(data)->text, fd] {
+                    for (size_t sent = 0; sent < text->size();) {
+                        const ssize_t n = ::write(fd, text->data() + sent, text->size() - sent);
+                        if (n <= 0) break;
+                        sent += size_t(n);
+                    }
+                    ::close(fd);
+                }).detach();
+            },
+        .cancelled =
+            [](void* data, wl_data_source* source) {
+                const std::unique_ptr<Copy> copy(static_cast<Copy*>(data));
+                if (copy->display.source_ == source) copy->display.source_ = nullptr;
+                wl_data_source_destroy(source);
+            },
+        .dnd_drop_performed = [](void*, wl_data_source*) {},
+        .dnd_finished = [](void*, wl_data_source*) {},
+        .action = [](void*, wl_data_source*, uint32_t) {},
+    };
+    // The one before is cancelled by this one.
+    source_ = wl_data_device_manager_create_data_source(data_manager_);
+    wl_data_source_add_listener(source_, &kSource, new Copy{*this, std::make_shared<const std::string>(std::move(*text))});
+    for (const char* type : kTextTypes) wl_data_source_offer(source_, type);
+    wl_data_source_offer(source_, own_type_.c_str());
+    wl_data_device_set_selection(data_, source_, serial_);
+}
+
+// The user may be about to paste: gets the text the clipboard has, if the guest
+// does not have it yet.
+void LinuxDisplay::get_pasted() {
+    if (!clipboard_ || pasting_ >= 0) return;
+    const std::unique_ptr<Offer> offer = std::move(clipboard_);
+    const auto type = std::find_if(std::begin(kTextTypes), std::end(kTextTypes),
+                                   [&](const char* t) { return offer->types.contains(t); });
+    int fds[2];
+    if (type == std::end(kTextTypes) || ::pipe2(fds, O_CLOEXEC) < 0) return;
+    wl_data_offer_receive(offer->offer, *type, fds[1]);
+    ::close(fds[1]);
+    ::fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    pasting_ = fds[0];
+    pasted_.clear();
+    paste_until_ = Clock::now() + kPasting;
+    with_input([](Input& in) {
+        if (in.paste_coming) in.paste_coming();
+    });
+}
+
+void LinuxDisplay::read_pasted() {
+    if (pasting_ < 0) return;
+    char part[16384];
+    ssize_t n;
+    while ((n = ::read(pasting_, part, sizeof part)) > 0 && pasted_.size() <= kMostText)
+        pasted_.append(part, size_t(n));
+    if (n == 0) end_pasted(std::move(pasted_));
+    else if (n > 0 || errno != EAGAIN || Clock::now() >= paste_until_) end_pasted({});
+}
+
+void LinuxDisplay::end_pasted(std::string text) {
+    ::close(pasting_);
+    pasting_ = -1;
+    with_input([&](Input& in) {
+        if (in.paste) in.paste(std::move(text));
+    });
+}
+
+void LinuxDisplay::listen_to_clipboard() {
+    static const wl_data_offer_listener kOffer = {
+        .offer = [](void* data, wl_data_offer*, const char* type) { static_cast<Offer*>(data)->types.insert(type); },
+        .source_actions = [](void*, wl_data_offer*, uint32_t) {},
+        .action = [](void*, wl_data_offer*, uint32_t) {},
+    };
+    static const wl_data_device_listener kData = {
+        .data_offer =
+            [](void* data, wl_data_device*, wl_data_offer* offer) {
+                auto fresh = std::make_unique<Offer>();
+                fresh->offer = offer;
+                wl_data_offer_add_listener(offer, &kOffer, fresh.get());
+                of(data).new_offer_ = std::move(fresh);
+            },
+        // Nothing can be dropped on the guest yet.
+        .enter =
+            [](void* data, wl_data_device*, uint32_t serial, wl_surface*, wl_fixed_t, wl_fixed_t, wl_data_offer* offer) {
+                of(data).dragged_ = std::move(of(data).new_offer_);
+                if (offer) wl_data_offer_accept(offer, serial, nullptr);
+            },
+        .leave = [](void* data, wl_data_device*) { of(data).dragged_.reset(); },
+        .motion = [](void*, wl_data_device*, uint32_t, wl_fixed_t, wl_fixed_t) {},
+        .drop = [](void* data, wl_data_device*) { of(data).dragged_.reset(); },
+        .selection =
+            [](void* data, wl_data_device*, wl_data_offer* offer) {
+                LinuxDisplay& d = of(data);
+                d.clipboard_.reset();
+                if (offer) d.clipboard_ = std::move(d.new_offer_);
+                // What was copied here the guest has.
+                if (d.clipboard_ && d.clipboard_->types.contains(d.own_type_)) d.clipboard_.reset();
+            },
+    };
+    if (!data_manager_) return;
+    own_type_ = "application/x-champagne-" + std::to_string(::getpid());
+    data_ = wl_data_device_manager_get_data_device(data_manager_, seat_);
+    wl_data_device_add_listener(data_, &kData, this);
+}
+
 // ---- the pointer ------------------------------------------------------------
 
 std::pair<double, double> LinuxDisplay::guest_point() {
@@ -885,6 +1061,7 @@ void LinuxDisplay::button(uint32_t code, bool down) {
         return;
     }
     if (!under_) return;
+    get_pasted();
     const auto now = Clock::now();
     const auto at = guest_point();
     const bool again = clicks_ && now - last_click_ <= kDoubleClick &&
@@ -1031,8 +1208,9 @@ bool LinuxDisplay::dispatch(int timeout_ms) {
     while (wl_display_prepare_read(display_) != 0)
         if (wl_display_dispatch_pending(display_) < 0) return false;
     wl_display_flush(display_);
-    pollfd fds[] = {{wl_display_get_fd(display_), POLLIN, 0}, {wake_, POLLIN, 0}, {signals_, POLLIN, 0}};
-    const bool any = ::poll(fds, 3, timeout_ms) > 0;
+    // A descriptor of -1 is left out.
+    pollfd fds[] = {{wl_display_get_fd(display_), POLLIN, 0}, {wake_, POLLIN, 0}, {signals_, POLLIN, 0}, {pasting_, POLLIN, 0}};
+    const bool any = ::poll(fds, 4, timeout_ms) > 0;
     if (any && (fds[0].revents & POLLIN)) wl_display_read_events(display_);
     else wl_display_cancel_read(display_);
     if (any && (fds[1].revents & POLLIN)) {
@@ -1058,16 +1236,19 @@ int LinuxDisplay::run(std::function<int()> work) {
     bool there = true;
     while (!done && there) {
         take_updates();
+        offer_copied();
         sync();
         draw_all();
         int patience = -1;
         const auto now = Clock::now();
-        for (const auto& then : {leaving_, repeat_at_}) {
+        const auto pasting = pasting_ >= 0 ? std::optional(paste_until_) : std::nullopt;
+        for (const auto& then : {leaving_, repeat_at_, pasting}) {
             if (!then) continue;
             const int ms = std::max(0, int(std::chrono::ceil<milliseconds>(*then - now).count()));
             patience = patience < 0 ? ms : std::min(patience, ms);
         }
         there = dispatch(patience);
+        read_pasted();
         if (leaving_ && Clock::now() >= *leaving_) left();
         if (repeat_at_ && Clock::now() >= *repeat_at_) {
             *repeat_at_ += milliseconds(1000 / std::max(repeat_rate_, 1));

@@ -107,8 +107,8 @@ match what the emulated CPU reports through `cpuid`.
   and the Finder work. launchd ignores most job keys (KeepAlive, throttling,
   standard file paths), and nothing relaunches a job that exits.
 * **Services nobody answers** (clients tolerate it): DirectoryService,
-  notifyd, configd, distnoted, DiskArbitration, the pasteboard,
-  mds, the Dock, `tsm.uiserver`.
+  notifyd, configd, distnoted, DiskArbitration, mds, the Dock,
+  `tsm.uiserver`.
 * **10.6's `perl` does not start.** `/usr/bin/perl5.10.0` exits with status
   1 and prints nothing.
   * The first "small"-sized allocation of its startup returns NULL:
@@ -135,8 +135,9 @@ match what the emulated CPU reports through `cpuid`.
   (no IME composition yet); console input is untested; the Python test
   drivers need a Python install on the Windows machine.
 * **Linux host**: live windows (`--window`) on a Wayland compositor
-  ([linux-display.md](linux-display.md)); the clipboard, window titles and
-  input methods are not connected to the desktop's.
+  ([linux-display.md](linux-display.md)); window titles and input methods are
+  not connected to the desktop's. The clipboard is, as text
+  ([pasteboard.md](pasteboard.md)); on the other hosts it is not.
 * **Native backend**: not started (see
   [address-space.md](address-space.md)).
 
