@@ -1292,6 +1292,23 @@ void LinuxDisplay::listen_to_seat() {
         .capabilities =
             [](void* data, wl_seat* seat, uint32_t has) {
                 LinuxDisplay& d = of(data);
+                // One that was taken away never speaks again, even if another
+                // is there soon.
+                if (!(has & WL_SEAT_CAPABILITY_POINTER) && d.pointer_) {
+                    if (d.cursor_) wp_cursor_shape_device_v1_destroy(d.cursor_);
+                    d.cursor_ = nullptr;
+                    wl_pointer_release(d.pointer_);
+                    d.pointer_ = nullptr;
+                    d.button(BTN_LEFT, false);
+                    d.button(BTN_RIGHT, false);
+                    d.under_ = nullptr;
+                }
+                if (!(has & WL_SEAT_CAPABILITY_KEYBOARD) && d.wl_keyboard_) {
+                    wl_keyboard_release(d.wl_keyboard_);
+                    d.wl_keyboard_ = nullptr;
+                    d.focus_ = nullptr;
+                    d.leaving_ = Clock::now() + kLeaving;
+                }
                 if ((has & WL_SEAT_CAPABILITY_POINTER) && !d.pointer_) {
                     d.pointer_ = wl_seat_get_pointer(seat);
                     wl_pointer_add_listener(d.pointer_, &kPointer, data);
