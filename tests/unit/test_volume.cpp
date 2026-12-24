@@ -3,6 +3,7 @@
 // provider over a scratch directory.
 #include <algorithm>
 #include <cstring>
+#include <format>
 #include <map>
 #include <utility>
 #include <string>
@@ -630,11 +631,75 @@ TEST(directory_volume_saves_across_mounts) {
         CHECK_EQ(st.id, idb);
         CHECK_EQ(v->remove("/tmp/a"), 0);
         CHECK_EQ(files_in(dir + "/tmp"), size_t(0));
+    });
+}
 
-        // a directory is refused, and stays
-        CHECK_EQ(v->mkdir("/tmp/folder", 0755), 0);
-        CHECK_EQ(v->rename("/tmp/folder", "/Documents/folder"), -kEXDEV);
-        CHECK_EQ(v->stat("/tmp/folder", &st), 0);
+// A document may be a directory (TextEdit's .rtfd).
+TEST(directory_volume_moves_directories_across_mounts) {
+    with_mounts([] {
+        std::string d = scratch_dir(), dir = d + "/tree", docs = d + "/docs", state = d + "/ids";
+        for (auto& each : {dir + "/Documents", dir + "/Again", dir + "/tmp", docs}) host::fs::mkdirs(each);
+        CHECK_EQ(::mount(docs.c_str(), (dir + "/Documents").c_str(), nullptr, MS_BIND, nullptr), 0);
+        CHECK_EQ(::mount(docs.c_str(), (dir + "/Again").c_str(), nullptr, MS_BIND, nullptr), 0);
+        auto v = host::directory_volume("Tree", dir, false, state);
+        host::VolumeStat st;
+        auto id_at = [&](const std::string& p) {
+            CHECK_EQ(v->stat(p, &st), 0);
+            return st.id;
+        };
+        CHECK_EQ(v->mkdir("/tmp/a.rtfd", 0755), 0);
+        CHECK_EQ(v->mkdir("/tmp/a.rtfd/in", 0755), 0);
+        put(*v, "/tmp/a.rtfd/TXT.rtf", "text");
+        put(*v, "/tmp/a.rtfd/in/picture", "picture");
+        CHECK_EQ(host::fs::symlink("in/picture", dir + "/tmp/a.rtfd/link"), 0);
+        std::vector<uint8_t> info(32, 3), got;
+        CHECK_EQ(v->setxattr("/tmp/a.rtfd", "com.apple.FinderInfo", info), 0);
+        CHECK_EQ(host::fs::chmod(dir + "/tmp/a.rtfd/in", 0555), 0);
+        CHECK_EQ(v->set_times("/tmp/a.rtfd", 1'600'000'000'000'000'000, 1'600'000'001'000'000'000), 0);
+        uint64_t top = id_at("/tmp/a.rtfd"), text = id_at("/tmp/a.rtfd/TXT.rtf"), picture = id_at("/tmp/a.rtfd/in/picture");
+
+        CHECK_EQ(v->rename("/tmp/a.rtfd", "/Documents/b.rtfd"), 0);
+        CHECK_EQ(content(*v, "/Documents/b.rtfd/TXT.rtf"), std::string("text"));
+        CHECK_EQ(content(*v, "/Documents/b.rtfd/in/picture"), std::string("picture"));
+        std::string target;
+        CHECK_EQ(host::fs::readlink(docs + "/b.rtfd/link", &target), 0);
+        CHECK_EQ(target, std::string("in/picture"));
+        CHECK_EQ(v->getxattr("/Documents/b.rtfd", "com.apple.FinderInfo", &got), 0);
+        CHECK(got == info);
+        CHECK_EQ(id_at("/Documents/b.rtfd/TXT.rtf"), text);
+        CHECK_EQ(id_at("/Documents/b.rtfd/in/picture"), picture);
+        CHECK_EQ(id_at("/Documents/b.rtfd/in") != 0 ? st.mode & 0777 : 0u, 0555u);
+        CHECK_EQ(id_at("/Documents/b.rtfd"), top);
+        CHECK_EQ(st.mtime_ns, int64_t(1'600'000'001'000'000'000));
+        std::string p;
+        CHECK_EQ(v->path_of(text, &p), 0);
+        CHECK_EQ(p, std::string("/Documents/b.rtfd/TXT.rtf"));
+        CHECK_EQ(files_in(dir + "/tmp"), size_t(0));
+
+        // over an empty directory, not over one with something in it
+        CHECK_EQ(v->mkdir("/tmp/full", 0755), 0);
+        put(*v, "/tmp/full/file", "file");
+        CHECK_EQ(v->rename("/Documents/b.rtfd", "/tmp/full"), -kENOTEMPTY);
+        CHECK_EQ(v->mkdir("/tmp/empty", 0755), 0);
+        CHECK_EQ(v->rename("/Documents/b.rtfd", "/tmp/empty"), 0);
+        CHECK_EQ(content(*v, "/tmp/empty/TXT.rtf"), std::string("text"));
+
+        // the same directory by its other mount stays as it is, and can't go
+        // into itself that way
+        CHECK_EQ(v->rename("/tmp/full", "/Documents/full"), 0);
+        CHECK_EQ(v->mkdir("/Documents/full/in", 0755), 0);
+        CHECK_EQ(v->rename("/Documents/full", "/Again/full"), 0);
+        CHECK_EQ(v->rename("/Documents/full", "/Again/full/in/full"), -kEINVAL);
+        CHECK_EQ(content(*v, "/Documents/full/file"), std::string("file"));
+
+        // one that holds a mount is refused, and stays
+        CHECK_EQ(v->mkdir("/tmp/holds", 0755), 0);
+        CHECK_EQ(v->mkdir("/tmp/holds/mount", 0755), 0);
+        CHECK_EQ(::mount(docs.c_str(), (dir + "/tmp/holds/mount").c_str(), nullptr, MS_BIND, nullptr), 0);
+        CHECK_EQ(v->rename("/tmp/holds", "/Documents/holds"), -kEXDEV);
+        CHECK_EQ(content(*v, "/tmp/holds/mount/full/file"), std::string("file"));
+        CHECK_EQ(files_in(docs), size_t(1));
+        CHECK_EQ(files_in(dir + "/tmp"), size_t(2));
     });
 }
 
@@ -689,6 +754,13 @@ TEST(directory_volume_full_disk_keeps_both_files) {
         CHECK(content(*v, "/big") == big);
         CHECK_EQ(files_in(dir + "/Small"), before);     // no half copy
         CHECK_EQ(files_in(dir), size_t(2));
+        CHECK_EQ(v->mkdir("/folder", 0755), 0);
+        put(*v, "/folder/little", "little");
+        CHECK_EQ(v->rename("/big", "/folder/big"), 0);
+        CHECK_EQ(v->rename("/folder", "/Small/folder"), -kENOSPC);
+        CHECK(content(*v, "/folder/big") == big);
+        CHECK_EQ(content(*v, "/folder/little"), std::string("little"));
+        CHECK_EQ(files_in(dir + "/Small"), before);
         // and there is room for a small one
         put(*v, "/note", "new");
         CHECK_EQ(v->rename("/note", "/Small/letter"), 0);
@@ -696,6 +768,46 @@ TEST(directory_volume_full_disk_keeps_both_files) {
     });
 }
 #endif
+
+// What a crash left in the middle of a move, and what only looks like it.
+TEST(directory_volume_clears_leftovers) {
+    std::string d = scratch_dir(), dir = d + "/tree";
+    auto text = [](const std::string& path) {
+        CHECK_EQ(host::fs::write_file(path, std::span(reinterpret_cast<const uint8_t*>("text"), 4)), 0);
+    };
+    host::fs::mkdirs(dir + "/box");
+    host::fs::mkdirs(dir + "/.champagne-copy-1700000000000000000-2/in");
+    text(dir + "/.champagne-copy-1700000000000000000-2/in/file");
+    CHECK_EQ(host::fs::chmod(dir + "/.champagne-copy-1700000000000000000-2/in", 0500), 0);
+    text(dir + "/box/.champagne-copy-1700000000000000000-3");
+    std::string young = std::format(".champagne-copy-{}-1", uint64_t(host::realtime().sec) * 1'000'000'000);
+    for (std::string each : {young, std::string(".champagne-copy-notes"), std::string(".champagne-exchange-1-1"),
+                             std::string(".champagne-move-1234567890-1")})
+        text(dir + "/" + each);
+    auto names = [](host::Volume& v) {
+        std::vector<host::VolumeEntry> entries;
+        CHECK_EQ(v.list("/", &entries), 0);
+        std::string all;
+        std::sort(entries.begin(), entries.end(), [](auto& a, auto& b) { return a.name < b.name; });
+        for (auto& e : entries) all += e.name + " ";
+        return all;
+    };
+    // the last is an earlier version's name, under which there may be an only copy
+    const std::string shown = ".champagne-copy-notes .champagne-exchange-1-1 .champagne-move-1234567890-1 box ";
+    {
+        auto ro = host::directory_volume("Tree", dir, true, "");
+        CHECK_EQ(names(*ro), shown);
+        CHECK(host::fs::exists(dir + "/.champagne-copy-1700000000000000000-2"));
+    }
+    auto v = host::directory_volume("Tree", dir, false, "");
+    host::VolumeStat st;
+    CHECK_EQ(v->stat("/" + young, &st), -kENOENT);
+    CHECK_EQ(v->create("/" + young, 0644), -kEINVAL);
+    CHECK_EQ(names(*v), shown);
+    CHECK(!host::fs::exists(dir + "/.champagne-copy-1700000000000000000-2"));
+    CHECK(host::fs::exists(dir + "/" + young));                 // someone may be at it
+    CHECK_EQ(v->rmdir("/box"), 0);                              // empty, as far as the guest can see
+}
 
 TEST(directory_volume_extended_attributes) {
     std::string d = scratch_dir(), dir = d + "/tree";
