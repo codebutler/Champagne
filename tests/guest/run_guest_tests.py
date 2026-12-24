@@ -75,6 +75,35 @@ def main(binary):
                              'except OSError, e:\n    print "EPERM" if e.errno == 1 else e\n')
         check('setuid', code == 0 and out == '501 501 501\n501\nEPERM\n', out + err)
 
+        # What a program writes to a shared mapping reaches the file, though it
+        # ends without msync or munmap and has closed the file; a child that
+        # maps it too neither loses its own change nor undoes the parent's.
+        # In the overlay, then on a volume.
+        shared = ('import mmap, os, sys\n'
+                  'path = sys.argv[1]\n'
+                  'f = open(path, "w+b"); f.write("old " * 2048); f.flush()\n'
+                  'm = mmap.mmap(f.fileno(), 8192); f.close()\n'
+                  'm[0:3] = "new"\n'
+                  'if os.fork() == 0:\n'
+                  '    g = open(path, "r+b"); n = mmap.mmap(g.fileno(), 8192)\n'
+                  '    n[4096:4099] = "two"\n'
+                  '    os._exit(0)\n'
+                  'os.wait()\n'
+                  'print open(path).read(4), m[4096:4099]\n'
+                  'm[4:7] = "end"\n'
+                  'os._exit(0)\n')
+        want = 'new end ' + 'old ' * 1022 + 'two ' + 'old ' * 1023
+        code, out, err = run('/usr/bin/python2.6', '-u', '-c', shared, '/tmp/mapped')
+        code2, out2, err2 = run('/bin/cat', '/tmp/mapped')
+        check('shared mapping', code == 0 and out == 'new  two\n' and out2 == want, out + err + out2[:40] + err2)
+        with tempfile.TemporaryDirectory() as disk:
+            code, out, err = run('--volume', 'Work=' + disk, '/usr/bin/python2.6', '-u', '-c', shared,
+                                 '/Volumes/Work/mapped')
+            path = os.path.join(disk, 'mapped')
+            got = open(path).read() if os.path.exists(path) else ''
+            check('shared mapping on a volume', code == 0 and out == 'new  two\n' and got == want,
+                  out + err + got[:40])
+
         # a deleted system file stays deleted (whiteouts persist), and can come back
         code, out, err = run('/bin/rm', '/usr/share/dict/README')
         code2, out2, err2 = run('/bin/ls', '/usr/share/dict')

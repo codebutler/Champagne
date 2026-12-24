@@ -6,6 +6,7 @@
 #include "core/log.h"
 #include "core/util/bytes.h"
 #include "host/host.h"
+#include "kernel/bsd/fd/mapping.h"
 #include "kernel/bsd/fd/stat.h"
 #include "kernel/bsd/syscall.h"
 #include "kernel/bsd/vfs/vfs.h"
@@ -69,6 +70,23 @@ void wrote(Sys& s, const FileDescription& f, int64_t size_before) {
     uint32_t what = FsChange::Data;
     if (size_before >= 0 && file_size(f) > size_before) what |= FsChange::Extended;
     s.k.vfs().changed(FsChange{what, p});
+}
+
+// Where the next read or write through f is; negative if it has no place.
+int64_t position(const FileDescription& f) {
+    if (f.vfile || f.windowed()) return int64_t(f.pos);
+    return f.kind == FileDescription::Kind::File && f.host_fd >= 0 ? host::fs::lseek(f.host_fd, 0, 1) : -1;
+}
+
+// Shared mappings of a file and its descriptors show the same contents
+// (mapping.h): what was written to the memory is in the file before it is
+// read, and what is written to the file then shows in the memory.
+void before_read(Sys& s, const FileDescription& f, int64_t off, uint64_t n) {
+    if (off >= 0 && !s.k.mappings().empty()) s.k.mappings().write_back(f, off, n);
+}
+
+void after_write(Sys& s, const FileDescription& f, int64_t end, int64_t n) {
+    if (n > 0 && end >= n) s.k.mappings().wrote(f, end - n, uint64_t(n));
 }
 
 // Writes at the description's offset (the end with O_APPEND) to a file on
@@ -182,6 +200,7 @@ int64_t sys_open(Sys& s) {
         vfs.created(g, s.task.uid, s.task.gid);
         vfs.meta().set_mode(g, mode & ~s.p.umask & 07777);          // (0 too: the host's is 0600)
     }
+    if (flags & kO_TRUNC) s.k.mappings().wrote(*f, 0);
     int n = s.p.add_fd(f, 0, flags & kO_CLOEXEC);
     CHP_LOG(File, "{}: open {} -> {}", s.task.name(), p, n);
     return n;
@@ -206,6 +225,7 @@ int64_t sys_read(Sys& s) {
     if (f->kind == FileDescription::Kind::Socket && f->host_fd < 0) throw Errno{kENOTCONN};
     if (f->kind != FileDescription::Kind::File && f->kind != FileDescription::Kind::Socket) throw Errno{kEBADF};
     uint64_t buf = s.a[1], n = s.a[2];
+    if (!s.k.mappings().empty()) before_read(s, *f, position(*f), n);
     return io_or_park(s, f, false, [f, buf, n](GuestMemory& m) -> int64_t {
         std::vector<uint8_t> tmp(n);
         int64_t r = file_read(*f, tmp.data(), n);
@@ -266,6 +286,7 @@ int64_t sys_pread(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
     std::vector<uint8_t> tmp(s.a[2]);
     if (f->kind != FileDescription::Kind::File) throw Errno{f->kind == FileDescription::Kind::Dir ? kEISDIR : kESPIPE};
+    before_read(s, *f, int64_t(s.a[3]), tmp.size());
     int64_t r = check64(file_pread(*f, tmp.data(), tmp.size(), int64_t(s.a[3])));
     s.mem.write(s.a[1], tmp.data(), size_t(r));
     // dyld reads an image's Mach-O header just before reserving its range.
@@ -299,6 +320,7 @@ int64_t sys_write(Sys& s) {
         r = io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
         if (s.parked) return r;
     }
+    if (!s.k.mappings().empty()) after_write(s, *f, position(*f), r);
     if (r > 0) wrote(s, *f, before);
     return r;
 }
@@ -315,6 +337,7 @@ int64_t sys_pwrite(Sys& s) {
         if (f->host_fd < 0 || f->windowed()) throw Errno{kEBADF};
         r = check64(host::fs::pwrite(f->host_fd, data.data(), data.size(), int64_t(s.a[3])));
     }
+    after_write(s, *f, int64_t(s.a[3]) + r, r);
     if (r > 0) wrote(s, *f, before);
     return r;
 }
@@ -333,6 +356,7 @@ int64_t sys_readv(Sys& s) {
     if (f->kind == FileDescription::Kind::Dir) throw Errno{kEISDIR};
     for (auto& v : iov) {
         std::vector<uint8_t> tmp(v.len);
+        if (!s.k.mappings().empty()) before_read(s, *f, position(*f), v.len);
         int64_t r = check64(file_read(*f, tmp.data(), tmp.size()));
         s.mem.write(v.base, tmp.data(), size_t(r));
         total += r;
@@ -355,11 +379,13 @@ int64_t sys_writev(Sys& s) {
     int64_t before = size_if_watched(s, *f);
     if (f->vfile) {
         int64_t r = check64(volume_write(*f, data));
+        after_write(s, *f, position(*f), r);
         if (r > 0) wrote(s, *f, before);
         return r;
     }
     int fd = f->host_fd;
     int64_t r = io_or_park(s, f, true, [fd, data](GuestMemory&) { return host::fs::write(fd, data.data(), data.size()); });
+    if (!s.parked && !s.k.mappings().empty()) after_write(s, *f, position(*f), r);
     if (r > 0 && !s.parked) wrote(s, *f, before);
     return r;
 }
@@ -403,6 +429,7 @@ int64_t sys_ftruncate(Sys& s) {
         if (f->host_fd < 0 || f->windowed()) throw Errno{kEINVAL};
         check(host::fs::ftruncate(f->host_fd, int64_t(s.a[1])));
     }
+    s.k.mappings().wrote(*f, int64_t(s.a[1]));
     wrote(s, *f, before);
     return 0;
 }
@@ -411,12 +438,14 @@ int64_t sys_truncate(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
     check(s.k.vfs().truncate(g, int64_t(s.a[1])));
+    s.k.mappings().wrote(g, int64_t(s.a[1]));
     return 0;
 }
 
 // fsync, fdatasync and fcntl(F_FULLFSYNC): a file on a volume waits for the
 // volume, and the guest gets its error. The overlay is the session's own.
 int64_t sync_file(Sys& s, const FileDescription& f) {
+    check(s.k.mappings().write_back(f));            // what was written to its shared mappings too
     if (f.vfile) check(s.k.vfs().fsync(*f.vfile));
     return 0;
 }
@@ -856,7 +885,12 @@ int64_t sys_exchangedata(Sys& s) {
     std::string a = s.resolve(s.path(s.a[0]), follow), b = s.resolve(s.path(s.a[1]), follow);
     s.existing(a);
     s.existing(b);
+    FileMappings& mappings = s.k.mappings();
+    check(mappings.write_back(a));
+    check(mappings.write_back(b));
     check(s.k.vfs().exchange(a, b));
+    mappings.wrote(a, 0);
+    mappings.wrote(b, 0);
     return 0;
 }
 

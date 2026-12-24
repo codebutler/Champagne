@@ -32,7 +32,7 @@ in it. Each call returns 0 (or a count) or a negative Darwin errno.
 | `open` | The guest opens an existing file, for reading or writing: the volume may refuse with `EROFS` or `EACCES`. Nothing is held open |
 | `read`, `write` | A range of a file |
 | `truncate`, `set_times` | |
-| `sync` | (Optional.) The guest's `fsync`, `fdatasync` or `fcntl(F_FULLFSYNC)` of a file: answer once all that was written to it is safe on the disk, or with the error, which the guest gets. A volume without it answers at once |
+| `sync` | (Optional.) The guest's `fsync`, `fdatasync` or `fcntl(F_FULLFSYNC)` of a file, or `msync` of a shared mapping of it: answer once all that was written to it is safe on the disk, or with the error, which the guest gets. A volume without it answers at once |
 | `create`, `mkdir` | A new empty file (`EEXIST` if the name is taken), a new directory |
 | `remove`, `rmdir` | A file, an empty directory |
 | `rename` | In one step. Over an existing file, the file at the destination **keeps the replaced file's id** |

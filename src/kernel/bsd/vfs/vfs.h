@@ -28,6 +28,7 @@ struct VolumeFile {
     std::shared_ptr<host::Volume> vol;
     std::string path;           // on the volume
     std::string guest;          // the guest's
+    bool gone = false;          // the guest removed it, or put another file in its place
 };
 
 // A file system as statfs and getattrlist describe it: the 10.6 system
@@ -227,6 +228,7 @@ private:
     host::FileStat host_stat(Mount& m, const host::VolumeStat& v);
     std::string spell_volume(Mount& m, const std::string& g);
     void moved(const std::string& from, const std::string& to);     // open volume files follow
+    void gone(const std::string& g);                                // the file open volume files at g are of
     FsInfo fs_info(const Mount* m) const;
 
     // What the overlay has at g, cached: most lookups are for the system,

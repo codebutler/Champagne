@@ -36,6 +36,7 @@ AddressSpace::AddressSpace(cpu::Cpu& cpu) : cpu_(cpu) {}
 AddressSpace::~AddressSpace() = default;
 
 void AddressSpace::insert(Region r) {
+    if ((r.prot & 2) && r.obj->backing) r.obj->backing->writable();
     cpu_.map(r.start, r.size(), r.host(), r.prot);
     regions_.emplace(r.start, std::move(r));
 }
@@ -51,6 +52,7 @@ void AddressSpace::carve(uint64_t addr, uint64_t end) {
             continue;
         }
         uint64_t lo = std::max(r.start, addr), hi = std::min(r.end, end);
+        if (r.obj->backing) r.obj->backing->write_back(r.offset + (lo - r.start), hi - lo, false);
         cpu_.unmap(lo, hi - lo);
         Region left = r, right = r;
         it = regions_.erase(it);
@@ -73,7 +75,7 @@ void AddressSpace::map_anonymous(uint64_t addr, uint64_t size, int prot) {
 }
 
 void AddressSpace::map_object(uint64_t addr, uint64_t size, int prot, std::shared_ptr<MemObject> obj,
-                              uint64_t offset, bool shared) {
+                              uint64_t offset, bool shared, int maxprot) {
     size = round_page(size);
     if (offset + size > obj->size()) throw std::out_of_range("mapping past the end of its object");
     carve(addr, addr + size);
@@ -81,6 +83,7 @@ void AddressSpace::map_object(uint64_t addr, uint64_t size, int prot, std::share
     r.start = addr;
     r.end = addr + size;
     r.prot = prot;
+    r.maxprot = maxprot;
     r.obj = std::move(obj);
     r.offset = offset;
     r.shared = shared;
@@ -88,6 +91,25 @@ void AddressSpace::map_object(uint64_t addr, uint64_t size, int prot, std::share
 }
 
 void AddressSpace::unmap(uint64_t addr, uint64_t size) { carve(addr, addr + round_page(size)); }
+
+int AddressSpace::write_back(uint64_t addr, uint64_t size, bool to_disk) {
+    uint64_t end = size > ~0ull - addr ? ~0ull : addr + size;
+    int first = 0;
+    for (auto& [start, r] : regions_) {
+        if (r.end <= addr || start >= end || !r.obj->backing) continue;
+        uint64_t lo = std::max(start, addr), hi = std::min(r.end, end);
+        int e = r.obj->backing->write_back(r.offset + (lo - start), hi - lo, to_disk);
+        if (e < 0 && !first) first = e;
+    }
+    return first;
+}
+
+bool AddressSpace::may_protect(uint64_t addr, uint64_t size, int prot) const {
+    uint64_t end = addr + round_page(size);
+    for (auto& [start, r] : regions_)
+        if (r.end > addr && start < end && (prot & ~r.maxprot)) return false;
+    return true;
+}
 
 void AddressSpace::protect(uint64_t addr, uint64_t size, int prot) {
     uint64_t end = addr + round_page(size);
@@ -97,6 +119,8 @@ void AddressSpace::protect(uint64_t addr, uint64_t size, int prot) {
     if (it != regions_.begin()) --it;
     for (; it != regions_.end() && it->second.start < end; ++it)
         if (it->second.end > addr) pieces.push_back(it->second);
+    for (auto& r : pieces)
+        if ((prot & 2) && r.obj->backing) r.obj->backing->writable();
     for (auto& r : pieces) {
         uint64_t lo = std::max(r.start, addr), hi = std::min(r.end, end);
         if (r.prot == prot) continue;
@@ -171,12 +195,12 @@ void AddressSpace::copy_from(const AddressSpace& parent) {
     reserved_ = parent.reserved_;
     for (const auto& [start, r] : parent.regions_) {
         if (r.shared) {
-            map_object(r.start, r.size(), r.prot, r.obj, r.offset, true);
+            map_object(r.start, r.size(), r.prot, r.obj, r.offset, true, r.maxprot);
             continue;
         }
         auto obj = MemObject::anonymous(r.size());
         std::memcpy(obj->data(), r.host(), r.size());
-        map_object(r.start, r.size(), r.prot, std::move(obj), 0, false);
+        map_object(r.start, r.size(), r.prot, std::move(obj), 0, false, r.maxprot);
     }
 }
 

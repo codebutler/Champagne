@@ -319,7 +319,9 @@ int Vfs::remove_entry(const std::string& g, bool dir) {
     if (Mount* m = mount_of(g)) {
         if (g == m->point) return -kEBUSY;
         m->changed();
-        return dir ? m->vol->rmdir(m->rel(g)) : m->vol->remove(m->rel(g));
+        int r = dir ? m->vol->rmdir(m->rel(g)) : m->vol->remove(m->rel(g));
+        if (r == 0) gone(g);
+        return r;
     }
     for (auto& m : mounts_)
         if (g == "/Volumes" || at_or_under(m->point, g)) return -kEBUSY;

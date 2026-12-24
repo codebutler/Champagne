@@ -113,6 +113,7 @@ enum : uint32_t {
 enum : uint32_t {
     kPROT_NONE = 0, kPROT_READ = 1, kPROT_WRITE = 2, kPROT_EXEC = 4,
     kMAP_SHARED = 0x1, kMAP_PRIVATE = 0x2, kMAP_FIXED = 0x10, kMAP_ANON = 0x1000,
+    kMS_ASYNC = 0x1,
 };
 
 // kqueue

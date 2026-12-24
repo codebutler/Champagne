@@ -2,6 +2,7 @@
 #include "core/abi/bsd.h"
 #include "core/util/bytes.h"
 #include "host/host.h"
+#include "kernel/bsd/fd/mapping.h"
 #include "kernel/bsd/syscall.h"
 
 namespace champagne::kernel::bsd {
@@ -24,6 +25,11 @@ int64_t sys_gettimeofday(Sys& s) {
 int64_t zero(Sys&) { return 0; }
 int64_t nosys(Sys&) { throw Errno{kENOSYS}; }
 
+int64_t sys_sync(Sys& s) {
+    s.k.mappings().write_back_all();
+    return 0;
+}
+
 }  // namespace
 
 void add_misc_calls(Registry& r) {
@@ -31,7 +37,8 @@ void add_misc_calls(Registry& r) {
     add_attr_calls(r);
     r["gettimeofday"] = sys_gettimeofday;
     add_xattr_calls(r);
-    for (const char* n : {"sync", "chflags", "fchflags", "adjtime", "revoke", "setattrlist", "futimes",
+    r["sync"] = sys_sync;
+    for (const char* n : {"chflags", "fchflags", "adjtime", "revoke", "setattrlist", "futimes",
                           "umount", "flock", "fsctl"})
         r[n] = zero;
     for (const char* n : {"proc_info", "__mac_syscall", "__mac_get_proc", "identitysvc", "sem_open", "aio_read",

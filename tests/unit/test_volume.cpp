@@ -11,6 +11,7 @@
 #include "core/abi/bsd.h"
 #include "core/abi/errno.h"
 #include "host/host.h"
+#include "kernel/bsd/fd/mapping.h"
 #include "kernel/bsd/fd/stat.h"
 #include "kernel/bsd/vfs/vfs.h"
 #include "test.h"
@@ -359,6 +360,29 @@ TEST(volume_fsync_asks_the_volume) {
     CHECK(w.fake->synced == (std::vector<std::string>{"/a.txt", "/b.txt"}));
     CHECK_EQ(w.vfs->remove("/Volumes/Fake/b.txt", false), 0);
     CHECK_EQ(w.vfs->fsync(*f), 0);                  // an open file that was removed
+}
+
+TEST(volume_errors_reach_a_shared_mapping) {
+    using namespace champagne::kernel;
+    World w;
+    w.save("/Volumes/Fake/a.txt", "one");
+    auto f = std::make_shared<bsd::FileDescription>(bsd::FileDescription::Kind::File);
+    f->flags = kO_RDWR;
+    CHECK_EQ(w.vfs->open_volume_file("/Volumes/Fake/a.txt", kO_RDWR, 0, &f->vfile), 0);
+    bsd::FileMappings mappings(*w.vfs);
+    std::shared_ptr<vm::MemObject> obj;
+    uint64_t start = 0;
+    CHECK_EQ(mappings.map(f, 0, 0x1000, true, &obj, &start), 0);
+    obj->data()[0] = 'O';
+    FakeVolume::Node file = w.fake->nodes_["/a.txt"];
+    w.fake->outside_remove("/a.txt");
+    CHECK_EQ(obj->backing->write_back(0, 0x1000, true), -kENOENT);
+    w.fake->nodes_["/a.txt"] = file;
+    w.fake->sync_error = -kENOSPC;
+    CHECK_EQ(obj->backing->write_back(0, 0x1000, true), -kENOSPC);  // written, but not on the disk
+    CHECK_EQ(w.fake->nodes_["/a.txt"].data, std::string("One"));    // it was still owed
+    w.fake->sync_error = 0;
+    CHECK_EQ(obj->backing->write_back(0, 0x1000, true), 0);
 }
 
 TEST(directory_volume_syncs_a_file) {

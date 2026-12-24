@@ -8,6 +8,7 @@
 
 #include "core/log.h"
 #include "host/host.h"
+#include "kernel/bsd/fd/mapping.h"
 #include "kernel/bsd/vfs/vfs.h"
 #include "kernel/commpage/commpage.h"
 #include "kernel/task.h"
@@ -18,6 +19,7 @@ namespace champagne::kernel {
 Kernel::Kernel(Config cfg, std::unique_ptr<cpu::Backend> backend)
     : cfg_(std::move(cfg)), backend_(std::move(backend)) {
     vfs_ = std::make_unique<bsd::Vfs>(cfg_.root, cfg_.overlay, bsd::Vfs::User{cfg_.uid, cfg_.gid, cfg_.home});
+    mappings_ = std::make_unique<bsd::FileMappings>(*vfs_);
     for (auto& v : cfg_.volumes)
         if (!vfs_->mount(v)) CHP_WARN("[vfs] volume {} not shown: its name is taken or unusable", v->info().name);
     if (vfs_->has_volumes()) poll_volumes();
@@ -218,6 +220,8 @@ void Kernel::task_exit(Task& task, int status) {
         task.task_port()->kobj = std::monostate{};
         task.task_port()->destroy();
     }
+    // What it wrote to shared mappings of files is the files', however it ends.
+    task.vm().write_back();
     // Kill its rights now so peers waiting on them wake up.
     task.ipc().destroy_all();
     task.proc().fds.clear();
@@ -371,12 +375,23 @@ void Kernel::run_thread(Thread* t) {
     }
 }
 
+// Shared mappings are compared with their files this often, as the Mac's
+// kernel writes changed pages now and then: a session that is cut off loses
+// little.
+constexpr uint64_t kMappingsEveryNs = 5'000'000'000;
+
 int Kernel::run() {
     std::lock_guard g(lock_);
+    int status = run_session();
+    mappings_->write_back_all();                    // tasks may still be running
+    return status;
+}
+
+int Kernel::run_session() {
     start_clock();
     start_ns_ = now();
     const uint64_t watchdog_start = host::monotonic_ns();   // the watchdog is a host limit
-    uint64_t last_poll = 0;
+    uint64_t last_poll = 0, last_mappings = start_ns_;
     uint64_t idle_from = 0;                         // Config::account_idle: CPU when idling began
     std::deque<std::pair<uint64_t, uint64_t>> busy;    // (end, duration) of recent slices
     const uint64_t idle_window = uint64_t(cfg_.idle_exit_s * 1e9);
@@ -412,6 +427,10 @@ int Kernel::run() {
             last_poll = t;
             poll_host(0);
             for (auto& p : pollers_) p();
+        }
+        if (t - last_mappings > kMappingsEveryNs) {
+            last_mappings = t;
+            if (!mappings_->empty()) mappings_->write_back_all();
         }
 
         Thread* th = sched_.pick(current_);

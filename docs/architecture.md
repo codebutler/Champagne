@@ -114,6 +114,15 @@ the backend maps the same host memory with `uc_mem_map_ptr`. Shared memory
 (POSIX shm, memory entries, WindowServer surfaces) is a shared `MemObject`
 mapped into several address spaces.
 
+A mapping of a file is a copy of it. One made with `MAP_SHARED` from a file
+open for writing also has a `Backing` (`kernel/bsd/fd/mapping.h`), which
+keeps what the file held: the bytes that differ from it are what the guest
+wrote, and they go to the file at `msync`, `fsync`, `munmap`, exec and exit,
+before a call reads them from the file, every five seconds, and when the
+session ends. `msync`, `fsync` and `munmap` give the guest the file's error;
+at exec and exit it can only be logged. Mappings of the same part of a file
+share one `MemObject`, in one process or several.
+
 ### Messages
 
 `mach_msg` copies a message in (rights out of the sender's name space,
