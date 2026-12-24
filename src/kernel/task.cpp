@@ -117,7 +117,7 @@ const std::vector<macho::Symbol>& image_symbols(bsd::Vfs& vfs, const LoadedImage
         std::vector<uint8_t> data;
         if (vfs.read_file(img.guest_path, &data) == 0 && img.file_offset < data.size()) {
             try {
-                macho::Image mo(std::span(data).subspan(img.file_offset));
+                macho::Image mo{std::span(data).subspan(img.file_offset)};
                 syms = mo.symbols();
             } catch (const std::exception&) {
             }

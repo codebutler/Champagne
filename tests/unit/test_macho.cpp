@@ -65,7 +65,7 @@ TEST(macho_textedit_and_dyld) {
     auto slice = macho::find_x86_64_slice(te);
     CHECK(slice.has_value());
     CHECK_EQ(slice->offset, 0x1000u);
-    macho::Image img(std::span(te).subspan(slice->offset, slice->size));
+    macho::Image img{std::span(te).subspan(slice->offset, slice->size)};
     CHECK_EQ(img.filetype(), macho::MH_EXECUTE);
     CHECK_EQ(img.dylinker(), std::string("/usr/lib/dyld"));
     CHECK_EQ(*img.entry(), 0x100000f84ull);
@@ -76,7 +76,7 @@ TEST(macho_textedit_and_dyld) {
 
     auto dy = load(root, "/usr/lib/dyld");
     auto ds = macho::find_x86_64_slice(dy);
-    macho::Image d(std::span(dy).subspan(ds->offset, ds->size));
+    macho::Image d{std::span(dy).subspan(ds->offset, ds->size)};
     CHECK_EQ(d.filetype(), macho::MH_DYLINKER);
     CHECK_EQ(*d.entry(), 0x7fff5fc01028ull);
     CHECK_EQ(d.segment("__DATA")->vmaddr, 0x7fff5fc3c000ull);
@@ -89,7 +89,7 @@ TEST(protected_fontd) {
     auto f = load(root, "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/"
                          "ATS.framework/Versions/A/Support/fontd");
     auto s = macho::find_x86_64_slice(f);
-    macho::Image img(std::span(f).subspan(s->offset, s->size));
+    macho::Image img{std::span(f).subspan(s->offset, s->size)};
     const auto* text = img.segment("__TEXT");
     CHECK(text->flags & macho::SG_PROTECTED_VERSION_1);
     std::vector<uint8_t> seg(f.begin() + long(s->offset + text->fileoff),
