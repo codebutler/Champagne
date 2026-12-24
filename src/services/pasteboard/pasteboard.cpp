@@ -181,9 +181,10 @@ void Pasteboard::give(uint64_t now) {
     }
     if (!next_) return;
     // What the guest itself copied comes back when it is pasted there: left
-    // alone, it keeps its styles.
+    // alone, it keeps its styles. What it copied just now is newer than the
+    // host's, which does not have it yet.
     const auto board = general();
-    const bool there = board && board->change == shared_at_ && *next_ == shared_;
+    const bool there = changed_at_ || taking_ || (board && board->change == shared_at_ && *next_ == shared_);
     if (!there && (giving_ = spare(pbcopy_, true))) {
         text_ = std::move(*next_);
         sent_ = 0;

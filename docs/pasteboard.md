@@ -28,7 +28,8 @@ first spares start five seconds after the applications have the pasteboard.
 | To the guest | `Display::Input::paste_coming` when the user may be about to paste, then `paste` with the text: `pbcopy`. Until it is done, or for at most four seconds, a key with Command waits, and all input behind it. |
 
 Text the guest itself copied is not set again when it comes back to be pasted:
-it would lose its styles.
+it would lose its styles. Nor is the host's text set over something the guest
+copied a moment ago that the host does not have yet.
 
 A text of more than 16 MB is not shared.
 
