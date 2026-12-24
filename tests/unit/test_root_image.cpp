@@ -148,7 +148,8 @@ TEST(root_image_under_vfs) {
     CHECK_EQ(vfs.stat("/usr/bin/tool", &st), 0);
     CHECK_EQ(st.uid, 0u);                       // the system is root's
     // writing copies up, and the mode survives on hosts without Unix modes
-    std::string h = vfs.for_write("/usr/bin/tool");
+    std::string h;
+    CHECK_EQ(vfs.for_write("/usr/bin/tool", &h), 0);
     CHECK(host::fs::exists(h));
     CHECK_EQ(vfs.stat("/usr/bin/tool", &st), 0);
 #if !defined(CHAMPAGNE_HOST_WINDOWS)

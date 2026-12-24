@@ -28,6 +28,7 @@ struct VolumeFile {
     std::shared_ptr<host::Volume> vol;
     std::string path;           // on the volume
     std::string guest;          // the guest's
+    bool gone = false;          // the guest removed it, or put another file in its place
 };
 
 // A file system as statfs and getattrlist describe it: the 10.6 system
@@ -97,11 +98,13 @@ public:
     int getxattr(const std::string& g, const std::string& name, std::vector<uint8_t>* value) const;
     int listxattr(const std::string& g, std::vector<std::string>* names) const;
 
-    // Host path to write canonical guest path `g` at: copies the file up into
-    // the overlay first if it only exists below.
-    std::string for_write(const std::string& g);
-    // Host path where a new entry `g` is created (parents made in the overlay).
-    std::string for_create(const std::string& g);
+    // *host: where canonical guest path `g` is written. Copies the file up into
+    // the overlay first if it only exists below; when that fails (a full disk)
+    // the overlay is as it was. 0 or -errno.
+    int for_write(const std::string& g, std::string* host);
+    // *host: where a new entry `g` is created (parents made in the overlay).
+    // Call created() once it is, or not_created().
+    int for_create(const std::string& g, std::string* host);
     // Call after creating overlay entries other than through for_write and
     // for_create.
     void overlay_changed() {
@@ -123,8 +126,11 @@ public:
     void adjust(const std::string& g, host::FileStat* st);
     uint64_t file_id(const std::string& g);
 
-    // Bookkeeping for namespace changes the syscalls make.
-    void created(const std::string& g, uint32_t uid, uint32_t gid);
+    // Bookkeeping for namespace changes the syscalls make. When it can't be
+    // written down the new entry is taken away again: -errno.
+    int created(const std::string& g, uint32_t uid, uint32_t gid, std::optional<uint32_t> mode = std::nullopt);
+    // Creating g failed with r, and nothing is there. Returns r.
+    int not_created(const std::string& g, int r);
     int rename(const std::string& from, const std::string& to);
     MetaStore& meta() { return meta_; }
 
@@ -143,6 +149,7 @@ public:
     int64_t pread(const VolumeFile& f, void* buf, size_t n, int64_t off);
     int64_t pwrite(const VolumeFile& f, const void* buf, size_t n, int64_t off);
     int ftruncate(const VolumeFile& f, int64_t size);
+    int fsync(const VolumeFile& f);
     int fstat(const VolumeFile& f, host::FileStat* st);
     // volfs on any file system: the guest path of id `id` on the one whose
     // fsid starts with `dev`.
@@ -186,6 +193,7 @@ public:
     // Host character devices the guest opens by their own names.
     static bool is_host_device(const std::string& g);
     static constexpr const char* kMetaFile = ".champagne-meta";
+    int copy_tree_up(const std::string& dir);
 
 private:
     struct Mount {
@@ -226,6 +234,7 @@ private:
     host::FileStat host_stat(Mount& m, const host::VolumeStat& v);
     std::string spell_volume(Mount& m, const std::string& g);
     void moved(const std::string& from, const std::string& to);     // open volume files follow
+    void gone(const std::string& g);                                // the file open volume files at g are of
     FsInfo fs_info(const Mount* m) const;
 
     // What the overlay has at g, cached: most lookups are for the system,

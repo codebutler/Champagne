@@ -175,7 +175,13 @@ std::string Vfs::spell_volume(Mount& m, const std::string& g) {
 
 // ---- open files ---------------------------------------------------------------------
 
+void Vfs::gone(const std::string& g) {
+    for (auto& w : open_files_)
+        if (auto f = w.lock(); f && f->guest == g) f->gone = true;
+}
+
 void Vfs::moved(const std::string& from, const std::string& to) {
+    if (from != to) gone(to);
     Mount* m = mount_of(to);
     std::erase_if(open_files_, [](const std::weak_ptr<VolumeFile>& w) { return w.expired(); });
     for (auto& w : open_files_) {
@@ -242,6 +248,11 @@ int Vfs::ftruncate(const VolumeFile& f, int64_t size) {
     if (size < 0) return -kEINVAL;
     if (Mount* m = mount_of(f.guest)) m->changed();
     return f.vol->truncate(f.path, size);
+}
+
+int Vfs::fsync(const VolumeFile& f) {
+    int r = f.vol->sync(f.path);
+    return r == -kENOENT ? 0 : r;       // removed while open: nothing of it is owed to the disk
 }
 
 int Vfs::fstat(const VolumeFile& f, host::FileStat* st) {

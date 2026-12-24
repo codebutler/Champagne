@@ -80,6 +80,7 @@ void Task::exec(const std::string& guest_path) {
 }
 
 void Task::replace_address_space() {
+    vm_->write_back();                      // shared mappings of files end here
     retired_.emplace_back(std::move(vm_), std::move(cpu_));
     cpu_ = k_.backend().create_cpu();
     vm_ = std::make_unique<vm::AddressSpace>(*cpu_);

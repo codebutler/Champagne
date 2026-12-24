@@ -19,6 +19,7 @@ champagne_layer(kernel SOURCES
     bsd/mman.cpp
     bsd/proc/proc.cpp
     bsd/fd/files.cpp
+    bsd/fd/mapping.cpp
     bsd/fd/stat.cpp
     bsd/fd/kqueue.cpp
     bsd/fd/socket.cpp

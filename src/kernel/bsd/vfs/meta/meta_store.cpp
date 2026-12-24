@@ -3,6 +3,7 @@
 #include <cstdlib>
 
 #include "core/abi/bsd.h"
+#include "core/abi/errno.h"
 #include "core/log.h"
 #include "host/host.h"
 
@@ -75,6 +76,7 @@ std::string moved(const std::string& path, const std::string& from, const std::s
 MetaStore::MetaStore(std::string file) : file_(std::move(file)) { load(); }
 
 MetaStore::~MetaStore() {
+    if (!owed_.empty()) put(owed_);
     if (fd_ >= 0) host::fs::close(fd_);
 }
 
@@ -85,7 +87,11 @@ void MetaStore::load() {
     size_t pos = 0;
     while (pos < text.size()) {
         size_t end = text.find('\n', pos);
-        if (end == std::string::npos) break;          // a torn last line: ignore it
+        if (end == std::string::npos) {
+            torn_ = int64_t(pos);                     // a torn last line: ignored, and cut off before the next one
+            torn_end_ = int64_t(text.size());
+            break;
+        }
         std::string line = text.substr(pos, end - pos);
         pos = end + 1;
         std::vector<std::string> f;
@@ -160,22 +166,73 @@ void MetaStore::compact() {
         for (auto& [n, v] : xs) out += "X\t" + escape(p) + "\t" + escape(n) + "\t" + hex(v) + "\n";
     for (auto& [k, p] : whiteouts_) out += "W\t" + escape(p) + "\n";
     std::string tmp = file_ + ".new";
-    if (host::fs::write_file(tmp, std::span(reinterpret_cast<const uint8_t*>(out.data()), out.size())) == 0)
-        host::fs::rename(tmp, file_);
+    if (host::fs::write_file(tmp, std::span(reinterpret_cast<const uint8_t*>(out.data()), out.size())) < 0 ||
+        host::fs::rename(tmp, file_) < 0) {
+        host::fs::unlink(tmp);
+        return;
+    }
+    torn_ = -1;
     records_ = ids_.size() + owners_.size() + xattrs_.size();
 }
 
-void MetaStore::append(const std::string& line) {
+int MetaStore::open_log() {
     if (fd_ < 0) {
-        fd_ = host::fs::open(file_, abi::kO_WRONLY | abi::kO_APPEND | abi::kO_CREAT, 0644);
-        if (fd_ < 0) {
-            CHP_WARN("[vfs] cannot write the metadata store {}", file_);
-            return;
-        }
+        int fd = host::fs::open(file_, abi::kO_WRONLY | abi::kO_APPEND | abi::kO_CREAT, 0644);
+        if (fd < 0) return fd;
+        fd_ = fd;
     }
-    std::string l = line + "\n";
-    host::fs::write(fd_, l.data(), l.size());
+    if (torn_ >= 0) {
+        host::FileStat st;
+        if (int r = host::fs::fstat(fd_, &st); r < 0) return r;
+        if (st.size == torn_end_)           // (another session may have gone on with it)
+            if (int r = host::fs::ftruncate(fd_, torn_); r < 0) return r;
+        torn_ = -1;
+    }
+    return 0;
+}
+
+// All of `text`, or nothing: half a line would take the next one with it.
+int MetaStore::put(const std::string& text) {
+    int r = open_log();
+    host::FileStat st;
+    if (r == 0) r = host::fs::fstat(fd_, &st);
+    for (size_t done = 0; r == 0 && done < text.size();) {
+        int64_t n = host::fs::write(fd_, text.data() + done, text.size() - done);
+        if (n > 0) {
+            done += size_t(n);
+            continue;
+        }
+        r = n < 0 ? int(n) : -abi::kEIO;
+        if (done) cut(st.size, st.size + int64_t(done));
+    }
+    if (r == 0) end_ = st.size + int64_t(text.size());
+    if (r < 0 && r != told_) CHP_WARN("[vfs] cannot write the metadata store {}: error {}", file_, -r);
+    told_ = r;
+    return r;
+}
+
+// Takes away the end of the file, now or before the next record. Not when
+// another session has written after it.
+void MetaStore::cut(int64_t at, int64_t end) {
+    host::FileStat st;
+    if (host::fs::fstat(fd_, &st) == 0 && st.size != end) return;
+    if (host::fs::ftruncate(fd_, at) == 0) return;
+    torn_ = at;
+    torn_end_ = end;
+}
+
+int MetaStore::append(const std::string& line) {
+    if (!owed_.empty()) {
+        if (int r = put(owed_); r < 0) return r;
+        owed_.clear();
+    }
+    if (int r = put(line + "\n"); r < 0) return r;
     records_++;
+    return 0;
+}
+
+void MetaStore::owe(const std::string& line) {
+    if (append(line) < 0) owed_ += line + "\n";
 }
 
 uint64_t MetaStore::id_for(const std::string& g) {
@@ -185,7 +242,7 @@ uint64_t MetaStore::id_for(const std::string& g) {
     uint64_t id = next_id_++;
     ids_[g] = id;
     paths_[id] = g;
-    append("I\t" + std::to_string(id) + "\t" + escape(g));
+    owe("I\t" + std::to_string(id) + "\t" + escape(g));
     return id;
 }
 
@@ -196,10 +253,20 @@ std::optional<std::string> MetaStore::path_for(uint64_t id) const {
     return it->second;
 }
 
-void MetaStore::renamed(const std::string& from, const std::string& to) {
-    if (from == to) return;
+int MetaStore::rename(const std::string& from, const std::string& to, bool hide, const std::function<int()>& move) {
+    if (from == to) return move();
     // the destination's old entries die with it
-    removed(to);
+    std::string text = "D\t" + escape(to) + "\nR\t" + escape(from) + "\t" + escape(to);
+    hide = hide && !whited_out(from);
+    if (hide) text += "\nW\t" + escape(from);
+    if (int r = append(text); r < 0) return r;
+    if (int r = move(); r < 0) {
+        // nothing was written since: these records are the file's last
+        cut(end_ - int64_t(text.size()) - 1, end_);
+        return r;
+    }
+    if (hide) whiteouts_.emplace(fold_name(from), from);
+    drop(to);
     std::vector<std::pair<std::string, uint64_t>> moves;
     for (auto& [p, id] : ids_)
         if (p == from || under(p, from)) moves.emplace_back(p, id);
@@ -215,10 +282,10 @@ void MetaStore::renamed(const std::string& from, const std::string& to) {
     std::map<std::string, std::map<std::string, std::vector<uint8_t>>> x2;
     for (auto& [p, x] : xattrs_) x2[(p == from || under(p, from)) ? moved(p, from, to) : p] = x;
     xattrs_ = std::move(x2);
-    append("R\t" + escape(from) + "\t" + escape(to));
+    return 0;
 }
 
-void MetaStore::removed(const std::string& g) {
+bool MetaStore::drop(const std::string& g) {
     bool any = false;
     if (auto it = ids_.find(g); it != ids_.end()) {
         paths_.erase(it->second);
@@ -227,7 +294,11 @@ void MetaStore::removed(const std::string& g) {
     }
     any |= owners_.erase(g) > 0;
     any |= xattrs_.erase(g) > 0;
-    if (any) append("D\t" + escape(g));
+    return any;
+}
+
+void MetaStore::removed(const std::string& g) {
+    if (drop(g)) owe("D\t" + escape(g));
 }
 
 MetaStore::Owner MetaStore::owner(const std::string& g) const {
@@ -235,16 +306,18 @@ MetaStore::Owner MetaStore::owner(const std::string& g) const {
     return it == owners_.end() ? Owner{} : it->second;
 }
 
-void MetaStore::set_owner(const std::string& g, std::optional<uint32_t> uid, std::optional<uint32_t> gid) {
+int MetaStore::set_owner(const std::string& g, std::optional<uint32_t> uid, std::optional<uint32_t> gid) {
+    if (int r = append("O\t" + escape(g) + "\t" + opt(uid) + "\t" + opt(gid) + "\t-"); r < 0) return r;
     Owner& o = owners_[g];
     if (uid) o.uid = uid;
     if (gid) o.gid = gid;
-    append("O\t" + escape(g) + "\t" + opt(uid) + "\t" + opt(gid) + "\t-");
+    return 0;
 }
 
-void MetaStore::set_mode(const std::string& g, uint32_t mode) {
+int MetaStore::set_mode(const std::string& g, uint32_t mode) {
+    if (int r = append("O\t" + escape(g) + "\t-\t-\t" + opt(mode & 07777, 8)); r < 0) return r;
     owners_[g].mode = mode & 07777;
-    append("O\t" + escape(g) + "\t-\t-\t" + opt(mode & 07777, 8));
+    return 0;
 }
 
 std::optional<std::vector<uint8_t>> MetaStore::xattr(const std::string& g, const std::string& name) const {
@@ -263,24 +336,37 @@ std::vector<std::string> MetaStore::xattr_names(const std::string& g) const {
     return out;
 }
 
-void MetaStore::set_xattr(const std::string& g, const std::string& name, std::vector<uint8_t> value) {
-    append("X\t" + escape(g) + "\t" + escape(name) + "\t" + hex(value));
+int MetaStore::set_xattr(const std::string& g, const std::string& name, std::vector<uint8_t> value) {
+    if (int r = append("X\t" + escape(g) + "\t" + escape(name) + "\t" + hex(value)); r < 0) return r;
     xattrs_[g][name] = std::move(value);
+    return 0;
 }
 
-void MetaStore::white_out(const std::string& g) {
-    if (whiteouts_.emplace(fold_name(g), g).second) append("W\t" + escape(g));
+bool MetaStore::whited_out(const std::string& g) const {
+    if (whiteouts_.empty()) return false;
+    std::string f = fold_name(g);
+    for (size_t i = f.size(); i > 0; i = f.rfind('/', i - 1))
+        if (whiteouts_.count(f.substr(0, i))) return true;
+    return false;
 }
 
-void MetaStore::restore(const std::string& g) {
-    if (whiteouts_.erase(fold_name(g))) append("w\t" + escape(g));
+int MetaStore::white_out(const std::string& g) {
+    if (whited_out(g)) return 0;
+    if (int r = append("W\t" + escape(g)); r < 0) return r;
+    whiteouts_.emplace(fold_name(g), g);
+    return 0;
 }
 
-bool MetaStore::remove_xattr(const std::string& g, const std::string& name) {
+void MetaStore::must_restore(const std::string& g) {
+    if (whiteouts_.erase(fold_name(g))) owe("w\t" + escape(g));
+}
+
+int MetaStore::remove_xattr(const std::string& g, const std::string& name) {
     auto it = xattrs_.find(g);
-    if (it == xattrs_.end() || !it->second.erase(name)) return false;
-    append("x\t" + escape(g) + "\t" + escape(name));
-    return true;
+    if (it == xattrs_.end() || !it->second.count(name)) return -abi::kENOATTR;
+    if (int r = append("x\t" + escape(g) + "\t" + escape(name)); r < 0) return r;
+    it->second.erase(name);
+    return 0;
 }
 
 }  // namespace champagne::kernel::bsd

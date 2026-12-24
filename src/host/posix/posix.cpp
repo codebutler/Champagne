@@ -412,7 +412,11 @@ int utimes(const std::string& path, int64_t atime_ns, int64_t mtime_ns) {
 
 int copy_file(const std::string& from, const std::string& to) {
 #if defined(__APPLE__)
-    if (::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_ALL | COPYFILE_NOFOLLOW) < 0) return fail();
+    if (::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_ALL | COPYFILE_NOFOLLOW) < 0) {
+        int e = fail();
+        ::unlink(to.c_str());
+        return e;
+    }
     return 0;
 #else
     struct stat s;
@@ -431,12 +435,22 @@ int copy_file(const std::string& from, const std::string& to) {
         return e;
     }
     char buf[65536];
-    ssize_t n;
-    while ((n = ::read(in, buf, sizeof buf)) > 0)
-        if (::write(out, buf, size_t(n)) != n) break;
+    int result = 0;
+    while (result == 0) {
+        ssize_t n = ::read(in, buf, sizeof buf);
+        if (n < 0) result = fail();
+        if (n <= 0) break;
+        for (ssize_t done = 0; done < n && result == 0;) {
+            ssize_t w = ::write(out, buf + done, size_t(n - done));
+            if (w < 0) result = fail();
+            else if (w == 0) result = -abi::kEIO;
+            else done += w;
+        }
+    }
     ::close(in);
-    ::close(out);
-    return 0;
+    if (::close(out) < 0 && result == 0) result = fail();
+    if (result < 0) ::unlink(to.c_str());
+    return result;
 #endif
 }
 

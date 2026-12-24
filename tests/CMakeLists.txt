@@ -5,6 +5,7 @@ add_executable(champagne_unit_tests
     unit/test_macho.cpp
     unit/test_plist.cpp
     unit/test_vm.cpp
+    unit/test_mapping.cpp
     unit/test_meta.cpp
     unit/test_root_image.cpp
     unit/test_vfs.cpp

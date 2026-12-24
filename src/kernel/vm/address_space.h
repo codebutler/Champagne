@@ -45,6 +45,20 @@ public:
     uint64_t size() const { return size_; }
     bool is_shared() const { return static_cast<bool>(shm_); }
 
+    // The file a shared mapping shows, which what the guest writes to the
+    // memory must reach (kernel/bsd/fd/mapping.h).
+    class Backing {
+    public:
+        virtual ~Backing() = default;
+        // The guest may write the memory from now on.
+        virtual void writable() = 0;
+        // Puts what the guest changed in [offset, offset + size) of the
+        // memory into the file; with `to_disk` waits for the disk as fsync
+        // does. 0 or -errno.
+        virtual int write_back(uint64_t offset, uint64_t size, bool to_disk) = 0;
+    };
+    std::shared_ptr<Backing> backing;
+
     // Purgeable memory (VM_FLAGS_PURGABLE): -1 if not purgeable, else
     // VM_PURGABLE_NONVOLATILE (0), VOLATILE (1) or EMPTY (2). Champagne
     // never purges, so volatile memory keeps its contents.
@@ -76,7 +90,14 @@ public:
     void map_anonymous(uint64_t addr, uint64_t size, int prot);
     // Maps `obj` from `offset`, replacing what was there.
     void map_object(uint64_t addr, uint64_t size, int prot, std::shared_ptr<MemObject> obj,
-                    uint64_t offset, bool shared);
+                    uint64_t offset, bool shared, int maxprot = 7);
+    // Puts what the guest wrote to shared mappings of files in the range into
+    // the files (MemObject::Backing). 0 or the first error. Unmapping does it
+    // too, but has nobody to tell of an error.
+    int write_back(uint64_t addr, uint64_t size, bool to_disk);
+    int write_back() { return write_back(0, ~0ull, false); }
+    // Whether every mapping in the range allows `prot`.
+    bool may_protect(uint64_t addr, uint64_t size, int prot) const;
     void unmap(uint64_t addr, uint64_t size);
     void protect(uint64_t addr, uint64_t size, int prot);
     // Keeps [addr, addr+size) out of find_free (e.g. __PAGEZERO).

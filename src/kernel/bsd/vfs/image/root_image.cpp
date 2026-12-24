@@ -308,14 +308,16 @@ int RootImage::copy_out(const std::string& g, const std::string& to) const {
     for (int64_t off = 0; off < f.size;) {
         size_t n = size_t(std::min<int64_t>(int64_t(buf.size()), f.size - off));
         int64_t r = pread_all(fd_, buf.data(), n, f.base + off);
-        if (r <= 0 || pwrite_all(out, buf.data(), size_t(r), off) < 0) {
-            result = r < 0 ? int(r) : -kEIO;
+        int64_t w = r > 0 ? pwrite_all(out, buf.data(), size_t(r), off) : r;
+        if (w <= 0) {
+            result = w < 0 ? int(w) : -kEIO;
             break;
         }
         off += r;
     }
-    host::fs::close(out);
+    if (int r = host::fs::close(out); r < 0 && result == 0) result = r;
     if (result == 0) host::fs::utimes(to, st.mtime_ns, st.mtime_ns);
+    else host::fs::unlink(to);
     return result;
 }
 

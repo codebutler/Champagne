@@ -23,6 +23,7 @@
 namespace champagne::kernel {
 
 namespace bsd {
+class FileMappings;
 class Vfs;
 }
 namespace vm {
@@ -75,6 +76,7 @@ public:
 
     const Config& config() const { return cfg_; }
     bsd::Vfs& vfs() { return *vfs_; }
+    bsd::FileMappings& mappings() { return *mappings_; }
     Scheduler& scheduler() { return sched_; }
     cpu::Backend& backend() { return *backend_; }
     std::recursive_mutex& big_lock() { return lock_; }
@@ -161,6 +163,7 @@ public:
 
 private:
     void poll_volumes();
+    int run_session();
     void loop_once(bool* idle);
     void run_thread(Thread* t);
     void reap();
@@ -171,6 +174,7 @@ private:
     Config cfg_;
     std::unique_ptr<cpu::Backend> backend_;
     std::unique_ptr<bsd::Vfs> vfs_;
+    std::unique_ptr<bsd::FileMappings> mappings_;
     Scheduler sched_;
     std::recursive_mutex lock_;
     std::vector<std::unique_ptr<Task>> tasks_;

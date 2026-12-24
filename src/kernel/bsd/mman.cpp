@@ -5,6 +5,7 @@
 #include "core/log.h"
 #include "core/macho/macho.h"
 #include "core/macho/protect.h"
+#include "kernel/bsd/fd/mapping.h"
 #include "kernel/bsd/syscall.h"
 #include "kernel/bsd/vfs/vfs.h"
 #include "kernel/vm/address_space.h"
@@ -17,6 +18,15 @@ using vm::round_page;
 using vm::trunc_page;
 
 namespace {
+
+void check(int r) {
+    if (r < 0) throw Errno{-r};
+}
+
+bool regular_file(const FileDescription& f) {
+    host::FileStat st;
+    return f.vfile || f.windowed() || (host::fs::fstat(f.host_fd, &st) == 0 && (st.mode & kS_IFMT) == kS_IFREG);
+}
 
 // An executable mapping of a Mach-O: register it for symbolication, and
 // decrypt it if its __TEXT is protected.
@@ -63,6 +73,8 @@ int64_t sys_mmap(Sys& s) {
         if (!a) throw Errno{kENOMEM};
         addr = *a;
     }
+    // what a mapping this one replaces still owes its file
+    if (flags & kMAP_FIXED) check(vm.write_back(addr, size, false));
     if (flags & kMAP_ANON) {
         vm.map_anonymous(addr, size, prot);
         CHP_LOG(Vm, "{}: mmap {:#x}+{:#x} prot={} anon", s.task.name(), addr, size, prot);
@@ -77,7 +89,24 @@ int64_t sys_mmap(Sys& s) {
         return int64_t(addr);
     }
     if (f->host_fd < 0 && !f->vfile) throw Errno{kEBADF};
-    vm.map_anonymous(addr, size, prot);
+    int maxprot = 7;
+    if (flags & kMAP_SHARED) {
+        // What the guest writes there goes to the file. (Never what we would:
+        // a Mach-O is neither registered nor decrypted in such a mapping.)
+        if (FileMappings::writable(*f)) {
+            std::shared_ptr<vm::MemObject> obj;
+            uint64_t start = 0;
+            check(s.k.mappings().map(f, int64_t(off), size, prot & kPROT_WRITE, &obj, &start));
+            vm.map_object(addr, size, prot, std::move(obj), start, true);
+            CHP_LOG(Vm, "{}: mmap shared {:#x}+{:#x} prot={} fd={} off={:#x}", s.task.name(), addr, size, prot, fd, off);
+            return int64_t(addr);
+        }
+        if (regular_file(*f)) {
+            if (prot & kPROT_WRITE) throw Errno{kEACCES};       // the file isn't open for it
+            maxprot = kPROT_READ | kPROT_EXEC;
+        }
+    }
+    vm.map_object(addr, size, prot, vm::MemObject::anonymous(size), 0, false, maxprot);
     uint8_t* dst = vm.contiguous(addr, size, true);
     if (!dst) {                         // prot 0: fill through a writable view
         vm.protect(addr, size, 3);
@@ -96,14 +125,32 @@ int64_t sys_mmap(Sys& s) {
 }
 
 int64_t sys_munmap(Sys& s) {
-    uint64_t a = s.a[0];
-    s.mem.unmap(trunc_page(a), round_page(s.a[1] + (a & kPageMask)));
+    uint64_t a = trunc_page(s.a[0]), size = round_page(s.a[1] + (s.a[0] & kPageMask));
+    // While its file can't take what was written there, a mapping stays.
+    check(s.mem.write_back(a, size, false));
+    s.mem.unmap(a, size);
+    return 0;
+}
+
+// What was written to shared mappings of files goes to the files, and
+// without MS_ASYNC to the disk, as with fsync.
+int64_t sys_msync(Sys& s) {
+    uint64_t a = trunc_page(s.a[0]), size = round_page(s.a[1] + (s.a[0] & kPageMask));
+    if (!s.a[1]) {                                  // all of the mapping that is there
+        const vm::Region* r = s.mem.region_containing(a);
+        if (!r) return 0;
+        a = r->start;
+        size = r->size();
+    }
+    check(s.mem.write_back(a, size, !(s.uarg(2) & kMS_ASYNC)));
     return 0;
 }
 
 int64_t sys_mprotect(Sys& s) {
-    uint64_t a = s.a[0];
-    s.mem.protect(trunc_page(a), round_page(s.a[1] + (a & kPageMask)), s.iarg(2) & 7);
+    uint64_t a = trunc_page(s.a[0]), size = round_page(s.a[1] + (s.a[0] & kPageMask));
+    int prot = s.iarg(2) & 7;
+    if (!s.mem.may_protect(a, size, prot)) throw Errno{kEACCES};
+    s.mem.protect(a, size, prot);
     return 0;
 }
 
@@ -124,9 +171,10 @@ void add_mman_calls(Registry& r) {
     r["mmap"] = sys_mmap;
     r["munmap"] = sys_munmap;
     r["mprotect"] = sys_mprotect;
+    r["msync"] = sys_msync;
     r["mincore"] = sys_mincore;
     r["shared_region_check_np"] = sys_shared_region_check_np;
-    for (const char* n : {"madvise", "msync", "mlock", "munlock", "mlockall", "munlockall", "minherit",
+    for (const char* n : {"madvise", "mlock", "munlock", "mlockall", "munlockall", "minherit",
                           "shared_region_map_np"})
         r[n] = zero;
 }

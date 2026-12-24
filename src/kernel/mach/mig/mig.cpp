@@ -414,8 +414,20 @@ std::optional<KMsg> vm_deallocate(Ctx& c) {
 std::optional<KMsg> vm_protect(Ctx& c) {
     uint64_t a = c.args.u64(), s = c.args.u64();
     int setmax = c.args.i32(), prot = c.args.i32();
-    if (!setmax) c.task.vm().protect(vm::trunc_page(a), vm::round_page(s + (a & vm::kPageMask)), prot & 7);
+    if (setmax) return ok(c.req);
+    uint64_t start = vm::trunc_page(a), size = vm::round_page(s + (a & vm::kPageMask));
+    if (!c.task.vm().may_protect(start, size, prot & 7)) return mig_reply(c.req, KERN_PROTECTION_FAILURE);
+    c.task.vm().protect(start, size, prot & 7);
     return ok(c.req);
+}
+
+// msync's Mach form.
+std::optional<KMsg> vm_msync(Ctx& c) {
+    uint64_t a = c.args.u64(), s = c.args.u64();
+    int flags = c.args.i32();
+    int r = c.task.vm().write_back(vm::trunc_page(a), vm::round_page(s + (a & vm::kPageMask)),
+                                   !(flags & 1));               // VM_SYNC_ASYNCHRONOUS
+    return r < 0 ? mig_reply(c.req, KERN_FAILURE) : ok(c.req);
 }
 
 std::optional<KMsg> vm_map(Ctx& c) {
@@ -689,7 +701,7 @@ const std::unordered_map<int32_t, std::pair<const char*, Handler>>& handlers() {
         {3805, {"vm_read", vm_read}},
         {3808, {"vm_copy", vm_copy}},
         {3809, {"vm_read_overwrite", vm_read_overwrite}},
-        {3810, {"vm_msync", just_ok}},
+        {3810, {"vm_msync", vm_msync}},
         {3811, {"vm_behavior_set", just_ok}},
         {3812, {"vm_map", vm_map}},
         {3822, {"vm_region_recurse_64", vm_region_recurse}},
@@ -704,7 +716,7 @@ const std::unordered_map<int32_t, std::pair<const char*, Handler>>& handlers() {
         {4804, {"mach_vm_read", vm_read}},
         {4807, {"mach_vm_copy", vm_copy}},
         {4808, {"mach_vm_read_overwrite", vm_read_overwrite}},
-        {4809, {"mach_vm_msync", just_ok}},
+        {4809, {"mach_vm_msync", vm_msync}},
         {4810, {"mach_vm_behavior_set", just_ok}},
         {4811, {"mach_vm_map", vm_map}},
         {4815, {"mach_vm_region_recurse", vm_region_recurse}},

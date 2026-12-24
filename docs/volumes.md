@@ -32,6 +32,7 @@ in it. Each call returns 0 (or a count) or a negative Darwin errno.
 | `open` | The guest opens an existing file, for reading or writing: the volume may refuse with `EROFS` or `EACCES`. Nothing is held open |
 | `read`, `write` | A range of a file |
 | `truncate`, `set_times` | |
+| `sync` | (Optional.) The guest's `fsync`, `fdatasync` or `fcntl(F_FULLFSYNC)` of a file, or `msync` of a shared mapping of it: answer once all that was written to it is safe on the disk, or with the error, which the guest gets. A volume without it answers at once |
 | `create`, `mkdir` | A new empty file (`EEXIST` if the name is taken), a new directory |
 | `remove`, `rmdir` | A file, an empty directory |
 | `rename` | In one step. Over an existing file, the file at the destination **keeps the replaced file's id** |
@@ -141,8 +142,34 @@ layer's file calls, so it runs the same on macOS, Linux, Windows and Node.
     back to plain inode numbers.
   * `ls -i` on the host therefore shows the guest's id for a file only until
     the guest first saves it.
-* **Exchange** is `renamex_np(RENAME_SWAP)` on macOS. Elsewhere it is three
-  renames.
+* **Exchange** is one step: `renamex_np(RENAME_SWAP)` on macOS and
+  `renameat2(RENAME_EXCHANGE)` on Linux. On a file system without it, it is
+  three renames.
+* **Several mounts in one tree.** The directory may have other disks mounted
+  in it, or other directories of the same disk (bind mounts, as a sandbox
+  makes them). The host doesn't rename between two mounts, not even on one disk
+  (`EXDEV`), but the guest sees a single disk. TextEdit would be unable to save,
+  as its `.TemporaryItems` is at the top. So what it moves is copied:
+  * The copy is made beside its destination (`.champagne-copy-…`), with
+    attributes, mode and times, synced, and renamed into place. Only then does
+    the original go. Until the rename, whatever fails (a full disk, say) leaves
+    both files as they were, and the guest gets the error.
+  * An exchange copies both files first, and then puts the copies in place.
+  * On a disk without extended attributes a file loses those, as one written
+    there would. One with a resource fork is refused (`ENOTSUP`).
+  * A directory is copied with everything in it, symbolic links too, before the
+    copy gets its name. The original goes only if it is still what was
+    copied. If someone else changed it meanwhile, the guest gets `EBUSY`, or
+    both are there. What is in it keeps its ids. This takes as long as the
+    copy does, and the guest waits. One that holds a mount, a device or a
+    socket is refused (`EXDEV`), as between two disks.
+  * A crash can leave a copy. It is never the only one while it is named
+    `.champagne-copy-<time>-<n>`: the guest isn't shown it, and it is removed
+    once it is a day old, when the guest lists the directory. In an exchange a
+    copy is the only one for a moment. It is `.champagne-exchange-…` then,
+    which is shown and never removed.
+  * Two disks may use the same inode number. A file that isn't on the disk of
+    the top gets an id made of its inode number and the path its disk begins at.
 * **Extended attributes** are the host's. On a host without them, such as
   Node's file systems or a Linux file system without user attributes, they
   go in AppleDouble files (`._name`) beside each file. The layout is
@@ -226,7 +253,7 @@ stat record is 56 bytes:
 
 | `op` | Request fields | Result | Reply |
 | --- | --- | --- | --- |
-| `info` | | 0 | JSON `{ name, readOnly, totalBytes, freeBytes }` |
+| `info` | | 0 | JSON `{ name, readOnly, totalBytes, freeBytes, syncs }` |
 | `stat` | `path` | 0 | a stat record |
 | `list` | `path`, `start` | entries in this reply | u32 1 if more follow, then per entry: u16 name length, the UTF-8 name, a stat record. Repeated with `start` advanced until no more follow |
 | `open` | `path`, `write` | 0 | |
@@ -234,6 +261,7 @@ stat record is 56 bytes:
 | `write` | `path`, `offset`; data | bytes written | |
 | `truncate` | `path`, `size` | 0 | |
 | `setTimes` | `path`, `atime`, `mtime` | 0 | |
+| `sync` | `path` | 0 | (sent only when `info` said `syncs`: the page's volume has the method) |
 | `create`, `mkdir` | `path`, `mode` | 0 | |
 | `remove`, `rmdir` | `path` | 0 | |
 | `rename`, `exchange` | `path`, `to` | 0 | |
