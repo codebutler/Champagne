@@ -12,7 +12,7 @@ message left lying or nobody looking for one, launchd ends it and does not start
 it again (`Bootstrap::allow`), and those that waited for it go on too. It hangs
 when it has run for five seconds like that, or waited for fifteen for something
 else (twice that until its first message). Time in which it could have run and
-did not get to is not counted: a busy host does not end it.
+did not get to is not counted, so that a busy host hardly ever ends it.
 
 ## Knowing that something was copied
 
@@ -52,7 +52,8 @@ copied last has nothing, and not what it had:
 - The host's text is not set over what the guest copied since the host was
   asked for it.
 - A `pbcopy` that takes longer than ten seconds is ended. If its text comes
-  after all, it is not taken for a copy of the guest's.
+  after all, it is not taken for a copy of the guest's, and Command-V does not
+  paste it.
 - Command-V is dropped if the host's text is not there after four seconds.
   (Paste from a menu is not held back.)
 

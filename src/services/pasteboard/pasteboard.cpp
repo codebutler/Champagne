@@ -109,7 +109,9 @@ void Pasteboard::look(uint64_t now) {
     if (board->change == seen_) return;
     seen_ = board->change;
     // The server may still have a text of the host's that was given up.
-    const bool is_guests = board->owner != giver_ && !late_.contains(board->owner);
+    const bool is_late = late_.contains(board->owner);
+    const bool is_guests = board->owner != giver_ && !is_late;
+    if (is_late) lacks_ = true;         // whatever it went over was newer
     // What the host waits for comes even if its own text is there by now.
     if (is_guests || changed_at_) changed_at_ = now;
     if (is_guests) {
