@@ -174,10 +174,16 @@ void Pasteboard::give(uint64_t now) {
         CHP_LOG(Pasteboard, "[pasteboard] {} bytes from the host{}", sent_, stuck ? ": given up" : "");
         drop(*giving_);
         giving_.reset();
+        if (const auto board = general(); !stuck && board && board->owner == giver_) {
+            shared_ = std::move(text_);
+            shared_at_ = board->change;
+        }
     }
     if (!next_) return;
+    // What the guest itself copied comes back when it is pasted there: left
+    // alone, it keeps its styles.
     const auto board = general();
-    const bool there = giver_ && board && board->owner == giver_ && *next_ == text_;
+    const bool there = board && board->change == shared_at_ && *next_ == shared_;
     if (!there && (giving_ = spare(pbcopy_, true))) {
         text_ = std::move(*next_);
         sent_ = 0;
@@ -207,7 +213,10 @@ void Pasteboard::take(uint64_t now) {
     taking_.reset();
     CHP_LOG(Pasteboard, "[pasteboard] {} bytes from the guest", taken_.size());
     // Nothing: what was copied is no text.
-    if (n == 0 && !taken_.empty()) copied_(host_lines(taken_));
+    if (n != 0 || taken_.empty()) return;
+    shared_ = host_lines(taken_);
+    shared_at_ = seen_;
+    copied_(shared_);
 }
 
 }  // namespace champagne::services

@@ -76,6 +76,10 @@ private:
     std::optional<Tool> taking_;
     std::string taken_;
     uint64_t taken_at_ = 0;
+
+    // The text both have, and the change count it is there at.
+    std::string shared_;
+    uint32_t shared_at_ = 0;
 };
 
 }  // namespace champagne::services
