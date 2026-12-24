@@ -24,6 +24,22 @@ FileDescription::~FileDescription() {
 
 const std::string& FileDescription::current_path() const { return vfile ? vfile->guest : path; }
 
+// A regular file of the overlay that was opened to be written.
+static bool overlay_file(const FileDescription& f) {
+    host::FileStat st;
+    return f.kind == FileDescription::Kind::File && (f.flags & kO_ACCMODE) != kO_RDONLY && !f.vfile && !f.windowed() &&
+           f.host_fd >= 0 && f.own_host_fd && host::fs::fstat(f.host_fd, &st) == 0 && (st.mode & kS_IFMT) == kS_IFREG;
+}
+
+// Of an answer to fsync or close, the errors that say something was not
+// written. (Not every host file can be synced, and a close may be interrupted.)
+static int lost(int r) { return r == -kENOSPC || r == -kEDQUOT || r == -kEIO ? r : 0; }
+
+int file_sync(const FileDescription& f) {
+    if (f.vfile) return f.vfile->vfs->fsync(*f.vfile);
+    return overlay_file(f) ? lost(host::fs::fsync(f.host_fd)) : 0;
+}
+
 int64_t file_size(const FileDescription& f) {
     if (f.vfile) {
         host::FileStat st;
@@ -171,11 +187,13 @@ int64_t sys_open(Sys& s) {
         if (e && (flags & kO_CREAT) && (flags & kO_EXCL)) throw Errno{kEEXIST};
         if (!e && !(flags & kO_CREAT)) throw Errno{kENOENT};
         if (e && vfs.is_dir(g)) throw Errno{kEISDIR};
-        std::string h = e ? vfs.for_write(g) : vfs.for_create(g);
+        std::string h;
+        check(e ? vfs.for_write(g, &h) : vfs.for_create(g, &h));
         created = !e;
         // owner-writable on the host whatever the guest asked (its mode is
         // kept below): a file made with mode 0 is still the guest's to reopen
         f->host_fd = host::fs::open(h, host_flags, (mode & ~s.p.umask & 07777) | 0600);
+        if (created && f->host_fd < 0) vfs.not_created(g, f->host_fd);
         check(f->host_fd);
         if (e && (flags & kO_TRUNC)) vfs.changed(FsChange{FsChange::Data | FsChange::Attrib, g});
     } else {
@@ -196,10 +214,7 @@ int64_t sys_open(Sys& s) {
             f->size = of.size;
         }
     }
-    if (created) {
-        vfs.created(g, s.task.uid, s.task.gid);
-        vfs.meta().set_mode(g, mode & ~s.p.umask & 07777);          // (0 too: the host's is 0600)
-    }
+    if (created) check(vfs.created(g, s.task.uid, s.task.gid, mode & ~s.p.umask & 07777));  // (0 too: the host's is 0600)
     if (flags & kO_TRUNC) s.k.mappings().wrote(*f, 0);
     int n = s.p.add_fd(f, 0, flags & kO_CLOEXEC);
     CHP_LOG(File, "{}: open {} -> {}", s.task.name(), p, n);
@@ -215,7 +230,15 @@ int64_t sys_open_extended(Sys& s) {
 int64_t sys_close(Sys& s) {
     auto it = s.p.fds.find(s.iarg(0));
     if (it == s.p.fds.end()) throw Errno{kEBADF};
+    FileRef f = std::move(it->second.file);
     s.p.fds.erase(it);
+    // Some hosts say only now that what was written is not on the disk (a
+    // network disk, a quota). The descriptor is gone all the same.
+    if (f.use_count() == 1 && overlay_file(*f)) {
+        int r = host::fs::close(f->host_fd);
+        f->host_fd = -1;
+        check(lost(r));
+    }
     return 0;
 }
 
@@ -443,10 +466,10 @@ int64_t sys_truncate(Sys& s) {
 }
 
 // fsync, fdatasync and fcntl(F_FULLFSYNC): a file on a volume waits for the
-// volume, and the guest gets its error. The overlay is the session's own.
+// volume, one in the overlay for the host's disk, and the guest gets the error.
 int64_t sync_file(Sys& s, const FileDescription& f) {
     check(s.k.mappings().write_back(f));            // what was written to its shared mappings too
-    if (f.vfile) check(s.k.vfs().fsync(*f.vfile));
+    check(file_sync(f));
     return 0;
 }
 
@@ -783,8 +806,10 @@ int64_t sys_symlink(Sys& s) {
     std::string g = s.resolve(s.path(s.a[1]), false);
     if (s.k.vfs().exists(g)) throw Errno{kEEXIST};
     if (s.k.vfs().on_volume(g)) throw Errno{kENOTSUP};      // volumes hold files and folders only
-    check(host::fs::symlink(target, s.k.vfs().for_create(g)));
-    s.k.vfs().created(g, s.task.uid, s.task.gid);
+    std::string h;
+    check(s.k.vfs().for_create(g, &h));
+    if (int r = host::fs::symlink(target, h); r < 0) check(s.k.vfs().not_created(g, r));
+    check(s.k.vfs().created(g, s.task.uid, s.task.gid));
     return 0;
 }
 
@@ -794,7 +819,11 @@ int64_t sys_link(Sys& s) {
     s.existing(from);
     if (s.k.vfs().on_volume(from) || s.k.vfs().on_volume(to))
         throw Errno{s.k.vfs().fs_info(from).dev == s.k.vfs().fs_info(to).dev ? kENOTSUP : kEXDEV};
-    check(host::fs::link(s.k.vfs().for_write(from), s.k.vfs().for_create(to)));
+    if (s.k.vfs().exists(to)) throw Errno{kEEXIST};
+    std::string hf, ht;
+    check(s.k.vfs().for_write(from, &hf));
+    check(s.k.vfs().for_create(to, &ht));
+    if (int r = host::fs::link(hf, ht); r < 0) check(s.k.vfs().not_created(to, r));
     s.k.vfs().changed(to, FsChange::Created);
     s.k.vfs().changed(from, FsChange::Link);
     return 0;
@@ -803,14 +832,14 @@ int64_t sys_link(Sys& s) {
 int64_t sys_chmod(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
-    if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_mode(g, s.uarg(1) & 07777);
+    if (!s.k.vfs().on_volume(g)) check(s.k.vfs().meta().set_mode(g, s.uarg(1) & 07777));
     s.k.vfs().changed(g, FsChange::Attrib);
     return 0;
 }
 
 int64_t sys_fchmod(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
-    if (!f->path.empty() && f->path[0] == '/' && !f->vfile) s.k.vfs().meta().set_mode(f->path, s.uarg(1) & 07777);
+    if (!f->path.empty() && f->path[0] == '/' && !f->vfile) check(s.k.vfs().meta().set_mode(f->path, s.uarg(1) & 07777));
     if (!f->current_path().empty() && f->current_path()[0] == '/') s.k.vfs().changed(f->current_path(), FsChange::Attrib);
     return 0;
 }
@@ -820,7 +849,7 @@ int64_t sys_fchmod(Sys& s) {
 int64_t sys_chmod_extended(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
-    if (int32_t(s.a[3]) != -1 && !s.k.vfs().on_volume(g)) s.k.vfs().meta().set_mode(g, s.uarg(3) & 07777);
+    if (int32_t(s.a[3]) != -1 && !s.k.vfs().on_volume(g)) check(s.k.vfs().meta().set_mode(g, s.uarg(3) & 07777));
     s.k.vfs().changed(g, FsChange::Attrib);
     return 0;
 }
@@ -828,7 +857,7 @@ int64_t sys_chmod_extended(Sys& s) {
 int64_t sys_fchmod_extended(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
     if (int32_t(s.a[3]) != -1 && !f->path.empty() && f->path[0] == '/' && !f->vfile)
-        s.k.vfs().meta().set_mode(f->path, s.uarg(3) & 07777);
+        check(s.k.vfs().meta().set_mode(f->path, s.uarg(3) & 07777));
     return 0;
 }
 
@@ -840,7 +869,7 @@ std::optional<uint32_t> id_arg(uint64_t v) {
 int64_t sys_chown(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]));
     s.existing(g);
-    if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
+    if (!s.k.vfs().on_volume(g)) check(s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2])));
     s.k.vfs().changed(g, FsChange::Attrib);
     return 0;
 }
@@ -848,14 +877,14 @@ int64_t sys_chown(Sys& s) {
 int64_t sys_lchown(Sys& s) {
     std::string g = s.resolve(s.path(s.a[0]), false);
     s.existing(g);
-    if (!s.k.vfs().on_volume(g)) s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2]));
+    if (!s.k.vfs().on_volume(g)) check(s.k.vfs().meta().set_owner(g, id_arg(s.a[1]), id_arg(s.a[2])));
     s.k.vfs().changed(g, FsChange::Attrib);
     return 0;
 }
 
 int64_t sys_fchown(Sys& s) {
     FileRef f = s.p.fd(s.iarg(0));
-    if (!f->path.empty() && f->path[0] == '/' && !f->vfile) s.k.vfs().meta().set_owner(f->path, id_arg(s.a[1]), id_arg(s.a[2]));
+    if (!f->path.empty() && f->path[0] == '/' && !f->vfile) check(s.k.vfs().meta().set_owner(f->path, id_arg(s.a[1]), id_arg(s.a[2])));
     return 0;
 }
 
@@ -874,7 +903,7 @@ int64_t sys_utimes(Sys& s) {
                                 tv[1].tv_sec * 1000000000 + tv[1].tv_usec * 1000);
     }
     // the system's own times may not be settable (a directory only in the root): ignored
-    if (s.k.vfs().on_volume(g)) check(r);
+    if (s.k.vfs().on_volume(g) || r == -kENOSPC || r == -kEDQUOT) check(r);
     return 0;
 }
 

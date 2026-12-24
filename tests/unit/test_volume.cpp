@@ -252,6 +252,11 @@ struct World {
         return text(v);
     }
     // What open(2) with O_CREAT | O_TRUNC and a write do.
+    std::string made(const std::string& g) {
+        std::string h;
+        CHECK_EQ(vfs->for_create(g, &h), 0);
+        return h;
+    }
     void save(const std::string& g, const std::string& data) {
         std::shared_ptr<VolumeFile> f;
         CHECK_EQ(vfs->open_volume_file(g, kO_RDWR | kO_CREAT | kO_TRUNC, 0644, &f), 0);
@@ -832,7 +837,7 @@ TEST(vfs_reports_guest_changes) {
     int h = w.vfs->watch([&](const FsChange& c) { r.seen.push_back(c); });
     // the overlay
     std::string g = "/Users/alpine/a.txt";
-    CHECK_EQ(host::fs::write_file(w.vfs->for_create(g), bytes("a")), 0);
+    CHECK_EQ(host::fs::write_file(w.made(g), bytes("a")), 0);
     w.vfs->created(g, 501, 20);
     CHECK_EQ(w.vfs->rename(g, "/Users/alpine/b.txt"), 0);
     CHECK_EQ(w.vfs->setxattr("/Users/alpine/b.txt", "k", {1}), 0);
@@ -860,7 +865,7 @@ TEST(vfs_vnode_watches) {
     for (std::string dir : {"/Users/alpine", "/Volumes/Fake"}) {
         std::string f = dir + "/f.txt";
         if (dir[1] == 'U') {
-            CHECK_EQ(host::fs::write_file(w.vfs->for_create(f), bytes("f")), 0);
+            CHECK_EQ(host::fs::write_file(w.made(f), bytes("f")), 0);
             w.vfs->created(f, 501, 20);
         } else {
             w.save(f, "f");

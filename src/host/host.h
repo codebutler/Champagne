@@ -105,7 +105,8 @@ int rename(const std::string& from, const std::string& to);
 int chmod(const std::string& path, uint32_t mode);
 int truncate(const std::string& path, int64_t len);
 int utimes(const std::string& path, int64_t atime_ns, int64_t mtime_ns);
-int copy_file(const std::string& from, const std::string& to);      // data, mode, times, xattrs
+// Data, mode, times, xattrs. A copy that fails leaves nothing at `to`.
+int copy_file(const std::string& from, const std::string& to);
 int list_dir(const std::string& path, std::vector<std::string>* names);
 bool exists(const std::string& path);                              // lstat succeeds
 bool is_dir(const std::string& path);                              // follows links

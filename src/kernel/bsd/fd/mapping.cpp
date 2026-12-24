@@ -146,7 +146,7 @@ int MappedFile::write_back(uint64_t off, uint64_t n, bool to_disk) {
         CHP_WARN("[vm] what a program wrote to a shared mapping of {} is not in the file: error {}",
                  file_->current_path(), -r);
     told_ = r;
-    if (r == 0 && to_disk && file_->vfile) r = all_.vfs_.fsync(*file_->vfile);
+    if (r == 0 && to_disk) r = file_sync(*file_);
     return r;
 }
 
@@ -192,7 +192,9 @@ int FileMappings::map(const FileRef& f, int64_t off, uint64_t size, bool write, 
         own->path = f->path;
         own->flags = kO_RDWR;
         if (!vfs_.exists(f->path)) return -kEINVAL;
-        own->host_fd = host::fs::open(vfs_.for_write(f->path), kO_RDWR, 0);
+        std::string h;
+        if (int r = vfs_.for_write(f->path, &h); r < 0) return r;
+        own->host_fd = host::fs::open(h, kO_RDWR, 0);
         if (own->host_fd < 0) return own->host_fd;
         if (key_of(*own) != key_of(*f)) return -kEINVAL;
     }

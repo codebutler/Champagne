@@ -168,7 +168,9 @@ TEST(mapping_in_the_overlay) {
     auto f = std::make_shared<FileDescription>(FileDescription::Kind::File);
     f->path = "/tmp/log";
     f->flags = kO_RDWR | kO_CREAT | kO_APPEND;
-    f->host_fd = host::fs::open(w.vfs->for_create(f->path), f->flags, 0600);
+    std::string h;
+    CHECK_EQ(w.vfs->for_create(f->path, &h), 0);
+    f->host_fd = host::fs::open(h, f->flags, 0600);
     CHECK(f->host_fd >= 0);
     CHECK_EQ(host::fs::write(f->host_fd, "one two", 7), int64_t(7));
     CHECK(FileMappings::writable(*f));

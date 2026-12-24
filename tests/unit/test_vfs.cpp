@@ -34,6 +34,24 @@ std::string resolved(Vfs& vfs, const std::string& p) {
     return r < 0 ? std::format("error {}", r) : g;
 }
 
+std::string for_write(Vfs& vfs, const std::string& g) {
+    std::string h;
+    CHECK_EQ(vfs.for_write(g, &h), 0);
+    return h;
+}
+
+std::string for_create(Vfs& vfs, const std::string& g) {
+    std::string h;
+    CHECK_EQ(vfs.for_create(g, &h), 0);
+    return h;
+}
+
+std::string text(Vfs& vfs, const std::string& g) {
+    std::vector<uint8_t> v;
+    int r = vfs.read_file(g, &v);
+    return r < 0 ? std::format("error {}", r) : std::string(v.begin(), v.end());
+}
+
 struct Tree {
     std::string root, overlay;
     Tree() {
@@ -75,22 +93,22 @@ TEST(vfs_creating_keeps_the_existing_spelling) {
     // writing a root file under another spelling copies up the same file
     std::string g = resolved(vfs, "/system/library/fonts/GENEVA.dfont");
     CHECK_EQ(g, std::string("/System/Library/Fonts/Geneva.dfont"));
-    put(vfs.for_write(g), "changed");
+    put(for_write(vfs, g), "changed");
     std::vector<std::string> names;
     CHECK_EQ(vfs.list("/System/Library/Fonts", &names), 0);
     CHECK_EQ(names.size(), size_t(1));
     CHECK_EQ(names[0], std::string("Geneva.dfont"));
     // a new file keeps its own spelling, and later lookups find it in any case
     g = resolved(vfs, "/Users/alpine/Documents/Notes.RTF");
-    put(vfs.for_create(g), "notes");
+    put(for_create(vfs, g), "notes");
     vfs.created(g, 501, 20);
     CHECK_EQ(resolved(vfs, "/users/alpine/documents/notes.rtf"), std::string("/Users/alpine/Documents/Notes.RTF"));
     // so does a directory, and what is made in it
     g = resolved(vfs, "/Users/alpine/Projects");
-    CHECK_EQ(host::fs::mkdir(vfs.for_create(g), 0755), 0);
+    CHECK_EQ(host::fs::mkdir(for_create(vfs, g), 0755), 0);
     g = resolved(vfs, "/users/alpine/PROJECTS/Plan.txt");
     CHECK_EQ(g, std::string("/Users/alpine/Projects/Plan.txt"));
-    put(vfs.for_create(g), "plan");
+    put(for_create(vfs, g), "plan");
     CHECK(vfs.exists("/Users/alpine/Projects/Plan.txt"));
 }
 
@@ -111,7 +129,7 @@ TEST(vfs_rename_changing_only_case) {
     Tree t;
     Vfs vfs(t.root, t.overlay);
     std::string g = resolved(vfs, "/Users/alpine/Documents/draft.txt");
-    put(vfs.for_create(g), "draft");
+    put(for_create(vfs, g), "draft");
     vfs.created(g, 501, 20);
     uint64_t id = vfs.file_id(g);
     CHECK_EQ(vfs.rename(g, "/Users/alpine/Documents/Draft.txt"), 0);
@@ -123,8 +141,8 @@ TEST(vfs_rename_changing_only_case) {
     CHECK_EQ(names.size(), size_t(2));
     CHECK_EQ(names[0], std::string("Draft.txt"));
     // a directory too, and its contents follow
-    host::fs::mkdir(vfs.for_create("/Users/alpine/Documents/box"), 0755);
-    put(vfs.for_create("/Users/alpine/Documents/box/in.txt"), "in");
+    host::fs::mkdir(for_create(vfs, "/Users/alpine/Documents/box"), 0755);
+    put(for_create(vfs, "/Users/alpine/Documents/box/in.txt"), "in");
     CHECK_EQ(vfs.rename("/Users/alpine/Documents/box", "/Users/alpine/Documents/Box"), 0);
     CHECK_EQ(resolved(vfs, "/Users/alpine/Documents/BOX/IN.TXT"), std::string("/Users/alpine/Documents/Box/in.txt"));
     CHECK(vfs.exists("/Users/alpine/Documents/Box/in.txt"));
@@ -141,7 +159,7 @@ TEST(vfs_removed_root_name_stays_removed_in_any_case) {
     // made again under another spelling: that spelling
     std::string g = resolved(vfs, "/System/Library/Fonts/GENEVA.DFONT");
     CHECK_EQ(g, std::string("/System/Library/Fonts/GENEVA.DFONT"));
-    put(vfs.for_create(g), "new");
+    put(for_create(vfs, g), "new");
     CHECK_EQ(resolved(vfs, "/System/Library/Fonts/geneva.dfont"), std::string("/System/Library/Fonts/GENEVA.DFONT"));
     names.clear();
     CHECK_EQ(vfs.list("/System/Library/Fonts", &names), 0);
@@ -153,7 +171,7 @@ TEST(vfs_exchange_keeps_ids) {
     Vfs vfs(t.root, t.overlay);
     // one file only in the root, one made in the overlay
     std::string a = "/System/Library/Fonts/Geneva.dfont", b = "/Users/alpine/Documents/new.txt";
-    put(vfs.for_create(b), "new");
+    put(for_create(vfs, b), "new");
     vfs.created(b, 501, 20);
     uint64_t ia = vfs.file_id(a), ib = vfs.file_id(b);
     CHECK_EQ(vfs.exchange(a, b), 0);
@@ -169,4 +187,53 @@ TEST(vfs_exchange_keeps_ids) {
     CHECK_EQ(st.ino, ib);
     CHECK_EQ(vfs.exchange(a, "/System/Library"), -kEINVAL);         // files only
     CHECK_EQ(vfs.check_write(a), 0);                                // the system always may
+}
+
+// A log that can't be written: every change that needs it is refused, and
+// nothing has changed, now or at the next start.
+TEST(vfs_refuses_what_it_cannot_write_down) {
+    Tree t;
+    const std::string font = "/System/Library/Fonts/Geneva.dfont", dir = "/Users/alpine/Documents";
+    CHECK_EQ(host::fs::mkdirs(t.overlay + "/.champagne-meta"), 0);         // no file can be opened there
+    for (int start = 0; start < 2; start++) {
+        Vfs vfs(t.root, t.overlay);
+        std::string h;
+        CHECK(vfs.remove(font, false) < 0);
+        CHECK(vfs.rename(font, dir + "/Geneva.dfont") < 0);
+        CHECK(vfs.for_write(font, &h) < 0);
+        CHECK(vfs.setxattr(font, "k", {1}) < 0);
+        CHECK_EQ(text(vfs, font), std::string("geneva"));
+        CHECK(!vfs.exists(dir + "/Geneva.dfont"));
+        CHECK(vfs.mkdir(dir + "/New", 0700, 501, 20) < 0);
+        CHECK(!vfs.exists(dir + "/New"));
+        host::fs::mkdirs(t.overlay + dir + "/full");
+        host::fs::mkdirs(t.overlay + dir + "/empty");
+        CHECK(vfs.rename(dir + "/full", dir + "/empty") < 0);              // and both are still there
+        CHECK(vfs.exists(dir + "/full"));
+        CHECK(vfs.exists(dir + "/empty"));
+        put(for_create(vfs, dir + "/new.txt"), "new");
+        CHECK(vfs.created(dir + "/new.txt", 501, 20, 0600) < 0);
+        CHECK(!vfs.exists(dir + "/new.txt"));
+    }
+}
+
+TEST(vfs_copy_up_is_whole_or_absent) {
+    Tree t;
+    const std::string font = "/System/Library/Fonts/Geneva.dfont";
+    CHECK_EQ(host::fs::mkdirs(t.overlay + "/.champagne-meta.copy/x"), 0);  // the copy can't be made
+    Vfs vfs(t.root, t.overlay);
+    std::string h;
+    CHECK(vfs.for_write(font, &h) < 0);
+    CHECK(vfs.truncate(font, 0) < 0);
+    CHECK(vfs.rename("/System/Library/Fonts", "/System/Library/Faces") < 0);
+    CHECK_EQ(text(vfs, font), std::string("geneva"));
+    CHECK_EQ(host::fs::rmdir(t.overlay + "/.champagne-meta.copy/x"), 0);
+    CHECK_EQ(host::fs::rmdir(t.overlay + "/.champagne-meta.copy"), 0);
+    // tried again, a directory still takes along what is only in the root
+    host::fs::mkdirs(t.root + "/System/Library/Fonts/Old");
+    put(t.root + "/System/Library/Fonts/Old/Chicago.dfont", "chicago");
+    CHECK_EQ(vfs.rename("/System/Library/Fonts", "/System/Library/Faces"), 0);
+    CHECK_EQ(text(vfs, "/System/Library/Faces/Geneva.dfont"), std::string("geneva"));
+    CHECK_EQ(text(vfs, "/System/Library/Faces/Old/Chicago.dfont"), std::string("chicago"));
+    CHECK(!vfs.exists("/System/Library/Fonts"));
 }

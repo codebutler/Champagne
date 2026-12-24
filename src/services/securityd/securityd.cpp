@@ -31,7 +31,13 @@ SecurityServer::SecurityServer(kernel::Kernel& k) : Service(k, "securityd") {
     std::string g;
     if (k.vfs().resolve("/var/db/mds/messages/se_SecurityMessages", "/", false, &g) == 0 && !k.vfs().exists(g)) {
         std::vector<uint8_t> zeros(0x8000);
-        host::fs::write_file(k.vfs().for_create(g), zeros);
+        std::string h;
+        int r = k.vfs().for_create(g, &h);
+        if (r == 0 && (r = host::fs::write_file(h, zeros)) < 0) {
+            host::fs::unlink(h);
+            k.vfs().not_created(g, r);
+        }
+        if (r < 0) CHP_WARN("[securityd] cannot make {}: error {}", g, -r);
     }
 }
 

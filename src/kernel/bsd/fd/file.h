@@ -87,5 +87,8 @@ int64_t file_read(FileDescription& f, void* buf, size_t n);
 int64_t file_pread(const FileDescription& f, void* buf, size_t n, int64_t off);
 // Volume files keep their size with the volume: f's, for SEEK_END and O_APPEND.
 int64_t file_size(const FileDescription& f);
+// Waits until what was written to a file on a volume or in the overlay is on the
+// disk: 0, or the error the guest gets.
+int file_sync(const FileDescription& f);
 
 }  // namespace champagne::kernel::bsd

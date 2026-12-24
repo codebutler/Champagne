@@ -32,7 +32,8 @@ public:
     virtual int listxattr(const std::string& g, std::vector<std::string>* names) const = 0;
     virtual int open(const std::string& g, OpenFile* f) const = 0;
     virtual int read_file(const std::string& g, std::vector<uint8_t>* data) const = 0;
-    // Copies regular file g to host path `to` (data and times).
+    // Copies regular file g to host path `to` (data and times). One that fails
+    // leaves nothing there.
     virtual int copy_out(const std::string& g, const std::string& to) const = 0;
 
     // The host path of g, for layers that are host directories ("" otherwise).

@@ -278,30 +278,40 @@ int Vfs::resolve(const std::string& path, const std::string& cwd, bool follow, s
     return 0;
 }
 
-std::string Vfs::for_write(const std::string& g) {
-    if (is_host_device(g)) return g;
-    std::string ov = upper_.host_path(g);
+int Vfs::for_write(const std::string& g, std::string* host) {
+    *host = g;
+    if (is_host_device(g)) return 0;
+    *host = upper_.host_path(g);
     upper_cache_.clear();
     bool hidden = meta_.whited_out(g);
-    meta_.restore(g);
-    if (hidden) names_changed(dirname(g));
     if (!upper_.exists(g)) {
-        host::fs::mkdirs(upper_.host_path(dirname(g)));
+        if (int r = host::fs::mkdirs(upper_.host_path(dirname(g))); r < 0) return r;
         host::FileStat st;
         if (!hidden && root_->lstat(g, &st) == 0 && (st.mode & kS_IFMT) == kS_IFREG) {
-            root_->copy_out(g, ov);
-            if (!meta_.owner(g).mode) meta_.set_mode(g, st.mode & 07777);     // the overlay may not keep it
+            // Under another name until it is whole (one that list() leaves out):
+            // half a copy would hide the root's file for good.
+            std::string tmp = upper_.host_path("/") + "/" + kMetaFile + ".copy";
+            host::fs::unlink(tmp);
+            int r = root_->copy_out(g, tmp);
+            if (r == 0 && !meta_.owner(g).mode) r = meta_.set_mode(g, st.mode & 07777);     // the overlay may not keep it
+            if (r == 0) r = host::fs::rename(tmp, *host);
+            if (r < 0) {
+                host::fs::unlink(tmp);
+                return r;
+            }
         }
     }
-    return ov;
+    if (int r = meta_.restore(g); r < 0) return r;
+    if (hidden) names_changed(dirname(g));
+    return 0;
 }
 
-std::string Vfs::for_create(const std::string& g) {
+int Vfs::for_create(const std::string& g, std::string* host) {
+    *host = upper_.host_path(g);
     upper_cache_.clear();
     names_changed(dirname(g));
-    meta_.restore(g);
-    host::fs::mkdirs(upper_.host_path(dirname(g)));
-    return upper_.host_path(g);
+    if (int r = host::fs::mkdirs(upper_.host_path(dirname(g))); r < 0) return r;
+    return meta_.restore(g);
 }
 
 int Vfs::remove(const std::string& g, bool dir) {
@@ -329,19 +339,19 @@ int Vfs::remove_entry(const std::string& g, bool dir) {
     upper_cache_.clear();
     names_changed(dirname(g));
     if (dir) subtree_changed(g);
-    bool had = false;
+    // The root's copy is hidden first: if that can't be written down, it would
+    // come back at the next start, so the file stays.
+    bool below = root_->exists(g) && !meta_.whited_out(g), had = below;
+    if (below)
+        if (int r = meta_.white_out(g); r < 0) return r;
     if (upper_.exists(g)) {
-        int r = dir ? host::fs::rmdir(ov) : host::fs::unlink(ov);
-        if (r < 0) return r;
+        if (int r = dir ? host::fs::rmdir(ov) : host::fs::unlink(ov); r < 0) {
+            if (below) meta_.must_restore(g);
+            return r;
+        }
         had = true;
     }
-    if (root_->exists(g) && !meta_.whited_out(g)) {
-        had = true;
-        meta_.removed(g);
-        meta_.white_out(g);
-    } else if (had) {
-        meta_.removed(g);
-    }
+    if (had) meta_.removed(g);
     return had ? 0 : -kENOENT;
 }
 
@@ -378,36 +388,67 @@ int Vfs::rename_entry(const std::string& from, const std::string& to) {
     subtree_changed(from);
     subtree_changed(to);
     bool dir = is_dir(from);
-    std::string src;
-    if (dir) {
-        // a directory that exists only below must move as a whole: copy it up first
-        src = upper_.host_path(from);
-        if (!upper_.exists(from)) {
-            host::fs::mkdirs(src);
-            std::vector<std::string> names;
-            list(from, &names);
-            for (auto& n : names) {
-                std::string child = join(from, n);
-                if (!exists(child)) continue;
-                if (!is_dir(child)) for_write(child);
-                else host::fs::mkdirs(upper_.host_path(child));   // TODO: deeper trees
-            }
-        }
-    } else {
-        src = for_write(from);
-    }
-    std::string dst = for_create(to);
-    // over an empty directory (not the same one spelled differently)
-    if (dir && host::fs::is_dir(dst) && fold_name(from) != fold_name(to)) host::fs::rmdir(dst);
-    if (int r = host::fs::rename(src, dst); r < 0) return r;
-    meta_.renamed(from, to);
-    if (root_->exists(from)) meta_.white_out(from);
+    std::string src = upper_.host_path(from), dst;
+    // it moves as a whole: what exists only below is copied up first
+    if (int r = dir ? copy_tree_up(from) : for_write(from, &src); r < 0) return r;
+    bool hidden = meta_.whited_out(to);
+    if (int r = for_create(to, &dst); r < 0) return r;
+    auto move = [&] {
+        int r = host::fs::rename(src, dst);
+        host::FileStat st;
+        // over an empty directory (not the same one spelled differently), where
+        // the host doesn't
+        if (r == 0 || !dir || fold_name(from) == fold_name(to) || host::fs::lstat(dst, &st) < 0 ||
+            (st.mode & kS_IFMT) != kS_IFDIR || host::fs::rmdir(dst) < 0)
+            return r;
+        if (r = host::fs::rename(src, dst); r < 0) host::fs::mkdir(dst, st.mode & 07777);
+        return r;
+    };
+    // the one below `from`, if any, is hidden by the same record
+    if (int r = meta_.rename(from, to, root_->exists(from), move); r < 0) return hidden ? not_created(to, r) : r;
     return 0;
 }
 
-void Vfs::created(const std::string& g, uint32_t uid, uint32_t gid) {
-    if (!on_volume(g)) meta_.set_owner(g, uid, gid);
+int Vfs::copy_tree_up(const std::string& dir) {
+    if (int r = host::fs::mkdirs(upper_.host_path(dir)); r < 0) return r;
+    if (!root_->exists(dir) || meta_.whited_out(dir)) return 0;
+    std::vector<std::string> names;
+    list(dir, &names);
+    for (auto& n : names) {
+        std::string child = join(dir, n), at = upper_.host_path(child), target;
+        host::FileStat st;
+        if (lstat(child, &st) < 0) continue;
+        int r = 0;
+        if ((st.mode & kS_IFMT) == kS_IFDIR) r = copy_tree_up(child);
+        else if ((st.mode & kS_IFMT) == kS_IFREG) r = for_write(child, &at);
+        else if ((st.mode & kS_IFMT) == kS_IFLNK && !upper_.exists(child) && (r = readlink(child, &target)) == 0)
+            r = host::fs::symlink(target, at);
+        if (r < 0) return r;
+    }
+    return 0;
+}
+
+int Vfs::created(const std::string& g, uint32_t uid, uint32_t gid, std::optional<uint32_t> mode) {
+    if (!on_volume(g)) {
+        int r = meta_.set_owner(g, uid, gid);
+        if (r == 0 && mode) r = meta_.set_mode(g, *mode);
+        if (r < 0) {
+            std::string ov = upper_.host_path(g);
+            if (is_dir(g)) host::fs::rmdir(ov);
+            else host::fs::unlink(ov);
+            meta_.removed(g);
+            return not_created(g, r);
+        }
+    }
     changed(g, FsChange::Created);
+    return 0;
+}
+
+int Vfs::not_created(const std::string& g, int r) {
+    upper_cache_.clear();
+    names_changed(dirname(g));
+    if (root_->exists(g)) meta_.must_white_out(g);
+    return r;
 }
 
 int Vfs::watch(std::function<void(const FsChange&)> fn) {
@@ -569,10 +610,10 @@ int Vfs::mkdir(const std::string& g, uint32_t mode, uint32_t uid, uint32_t gid) 
         if (r == 0) changed(FsChange{FsChange::Created, g, "", true});
         return r;
     }
-    if (int r = host::fs::mkdir(for_create(g), 0755); r < 0) return r;
-    created(g, uid, gid);
-    meta_.set_mode(g, mode & 07777);
-    return 0;
+    std::string h;
+    if (int r = for_create(g, &h); r < 0) return r;
+    if (int r = host::fs::mkdir(h, 0755); r < 0) return not_created(g, r);
+    return created(g, uid, gid, mode & 07777);
 }
 
 int Vfs::truncate(const std::string& g, int64_t size) {
@@ -584,7 +625,9 @@ int Vfs::truncate(const std::string& g, int64_t size) {
         m->changed();
         r = m->vol->truncate(m->rel(g), size);
     } else {
-        r = host::fs::truncate(for_write(g), size);
+        std::string h;
+        r = for_write(g, &h);
+        if (r == 0) r = host::fs::truncate(h, size);
     }
     if (r == 0) changed(g, FsChange::Data | FsChange::Attrib);
     return r;
@@ -596,7 +639,9 @@ int Vfs::set_times(const std::string& g, int64_t atime_ns, int64_t mtime_ns) {
         m->changed();
         r = m->vol->set_times(m->rel(g), atime_ns, mtime_ns);
     } else {
-        r = host::fs::utimes(for_write(g), atime_ns, mtime_ns);
+        std::string h;
+        r = for_write(g, &h);
+        if (r == 0) r = host::fs::utimes(h, atime_ns, mtime_ns);
     }
     changed(g, FsChange::Attrib);       // (the system's own times may not be settable: changed anyway)
     return r;
@@ -605,7 +650,7 @@ int Vfs::set_times(const std::string& g, int64_t atime_ns, int64_t mtime_ns) {
 int Vfs::setxattr(const std::string& g, const std::string& name, std::vector<uint8_t> value) {
     int r = 0;
     if (Mount* m = mount_of(g)) r = m->vol->setxattr(m->rel(g), name, value);
-    else meta_.set_xattr(g, name, std::move(value));
+    else r = meta_.set_xattr(g, name, std::move(value));
     if (r == 0) changed(g, FsChange::Attrib);
     return r;
 }
@@ -613,7 +658,7 @@ int Vfs::setxattr(const std::string& g, const std::string& name, std::vector<uin
 int Vfs::removexattr(const std::string& g, const std::string& name) {
     int r;
     if (Mount* m = mount_of(g)) r = m->vol->removexattr(m->rel(g), name);
-    else r = meta_.remove_xattr(g, name) ? 0 : -kENOATTR;
+    else r = meta_.remove_xattr(g, name);
     if (r == 0) changed(g, FsChange::Attrib);
     return r;
 }
@@ -636,7 +681,10 @@ int Vfs::exchange(const std::string& a, const std::string& b) {
     if (int r = lstat(a, &sa); r < 0) return r;
     if (int r = lstat(b, &sb); r < 0) return r;
     if ((sa.mode & kS_IFMT) != kS_IFREG || (sb.mode & kS_IFMT) != kS_IFREG) return -kEINVAL;
-    std::string ha = for_write(a), hb = for_write(b), tmp = ha + ".champagne-exchange";
+    std::string ha, hb;
+    if (int r = for_write(a, &ha); r < 0) return r;
+    if (int r = for_write(b, &hb); r < 0) return r;
+    std::string tmp = ha + ".champagne-exchange";
     if (int r = host::fs::rename(ha, tmp); r < 0) return r;
     if (int r = host::fs::rename(hb, ha); r < 0) {
         host::fs::rename(tmp, ha);

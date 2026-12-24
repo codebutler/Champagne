@@ -98,11 +98,13 @@ public:
     int getxattr(const std::string& g, const std::string& name, std::vector<uint8_t>* value) const;
     int listxattr(const std::string& g, std::vector<std::string>* names) const;
 
-    // Host path to write canonical guest path `g` at: copies the file up into
-    // the overlay first if it only exists below.
-    std::string for_write(const std::string& g);
-    // Host path where a new entry `g` is created (parents made in the overlay).
-    std::string for_create(const std::string& g);
+    // *host: where canonical guest path `g` is written. Copies the file up into
+    // the overlay first if it only exists below; when that fails (a full disk)
+    // the overlay is as it was. 0 or -errno.
+    int for_write(const std::string& g, std::string* host);
+    // *host: where a new entry `g` is created (parents made in the overlay).
+    // Call created() once it is, or not_created().
+    int for_create(const std::string& g, std::string* host);
     // Call after creating overlay entries other than through for_write and
     // for_create.
     void overlay_changed() {
@@ -124,8 +126,12 @@ public:
     void adjust(const std::string& g, host::FileStat* st);
     uint64_t file_id(const std::string& g);
 
-    // Bookkeeping for namespace changes the syscalls make.
-    void created(const std::string& g, uint32_t uid, uint32_t gid);
+    // Bookkeeping for namespace changes the syscalls make. When it can't be
+    // written down the new entry is taken away again: -errno.
+    int created(const std::string& g, uint32_t uid, uint32_t gid, std::optional<uint32_t> mode = std::nullopt);
+    // Creating g failed with r: a file of the root that was deleted under that
+    // name stays deleted. Returns r.
+    int not_created(const std::string& g, int r);
     int rename(const std::string& from, const std::string& to);
     MetaStore& meta() { return meta_; }
 
@@ -188,6 +194,7 @@ public:
     // Host character devices the guest opens by their own names.
     static bool is_host_device(const std::string& g);
     static constexpr const char* kMetaFile = ".champagne-meta";
+    int copy_tree_up(const std::string& dir);
 
 private:
     struct Mount {

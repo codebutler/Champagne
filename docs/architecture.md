@@ -123,6 +123,15 @@ session ends. `msync`, `fsync` and `munmap` give the guest the file's error;
 at exec and exit it can only be logged. Mappings of the same part of a file
 share one `MemObject`, in one process or several.
 
+## The overlay when the disk is full
+
+The guest gets the host's error, and what it had stays. A system file that is
+opened to be changed is copied up under another name and renamed when the copy
+is whole. A change that belongs in the metadata store (an owner, a mode, an
+attribute, that a system file was deleted or renamed) is refused when it can't
+be written there. `fsync` waits for the host's disk; it and `close` pass on
+`ENOSPC`, `EDQUOT` and `EIO`.
+
 ### Messages
 
 `mach_msg` copies a message in (rights out of the sender's name space,
