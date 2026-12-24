@@ -208,8 +208,8 @@ void WindowServer::click(double gx, double gy, int clicks) {
 // (a character with modifiers); "pace MS" (later "type" steps send one
 // character every MS milliseconds instead of all at once); "restore [WID]"
 // (a minimized window back, the last one minimized by default, as its Dock
-// tile does); "paste TEXT" (the host's clipboard, with CHAMPAGNE_CLIPBOARD set:
-// the text is then on the guest's pasteboard, for a "chord cmd+v").
+// tile does); "paste TEXT" (the host's clipboard, with --clipboard: the
+// text is then on the guest's pasteboard, for a "chord cmd+v").
 // With CHAMPAGNE_BENCH set, "[bench] input start|end WALL CPU IDLE" mark the
 // script's first step and the end of its last, and "mark NAME" prints
 // "[bench] mark NAME WALL CPU IDLE": host ns; CPU is the kernel thread's,

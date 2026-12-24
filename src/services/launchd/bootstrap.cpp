@@ -22,8 +22,7 @@ namespace {
 
 constexpr int32_t BOOTSTRAP_NOT_PRIVILEGED = 1100;
 constexpr int32_t BOOTSTRAP_UNKNOWN_SERVICE = 1102;
-constexpr const char* kDefaultDaemons =
-    "com.apple.coreservicesd,com.apple.fontd,com.apple.FontWorker,com.apple.pboard";
+constexpr const char* kDefaultDaemons = "com.apple.coreservicesd,com.apple.fontd,com.apple.FontWorker";
 
 std::string name_arg(const KMsg& m) {
     return cstring_field(args(m), std::min<size_t>(128, args_size(m)));
@@ -158,7 +157,7 @@ PortRef Bootstrap::launch(const std::string& name) {
     o.name = job.label.substr(job.label.find_last_of('.') + 1);
     o.uid = job.uid;
     try {
-        k_.spawn(job.argv[0], job.argv, env, o);
+        launched_[k_.spawn(job.argv[0], job.argv, env, o)->pid()] = job.names;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[launchd] %s: %s\n", job.label.c_str(), e.what());
         return nullptr;
@@ -278,6 +277,15 @@ std::optional<KMsg> Bootstrap::wait(KMsg& m) {
 
 void Bootstrap::job_exited(int pid, int status) {
     held_.erase(pid);
+    // Whoever waits for a job that ended before it took its ports hears of it.
+    if (auto it = launched_.find(pid); it != launched_.end()) {
+        const auto names = std::move(it->second);
+        launched_.erase(it);
+        for (auto& name : names) {
+            const PortRef p = registry_[name];
+            if (p && !p->dead && !p->receiver_task && !p->receiver) p->destroy();
+        }
+    }
     for (auto& [port, s] : jobs_by_observer_) {
         if (s.pid != pid || s.exited) continue;
         s.exited = true;

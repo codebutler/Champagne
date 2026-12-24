@@ -242,7 +242,6 @@ public:
     void update(uint32_t id, WindowUpdate u) override;
     void close(uint32_t id) override;
     int run(std::function<int()> work) override;
-    bool shares_clipboard() const override { return data_ != nullptr; }
     void copied(std::string text) override;
 
 private:
@@ -956,6 +955,9 @@ void LinuxDisplay::offer_copied() {
 // does not have it yet.
 void LinuxDisplay::get_pasted() {
     if (!clipboard_ || pasting_ >= 0) return;
+    bool wanted = false;
+    with_input([&](Input& in) { wanted = bool(in.paste); });
+    if (!wanted) return;
     const std::unique_ptr<Offer> offer = std::move(clipboard_);
     const auto type = std::find_if(std::begin(kTextTypes), std::end(kTextTypes),
                                    [&](const char* t) { return offer->types.contains(t); });

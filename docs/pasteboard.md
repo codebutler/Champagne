@@ -1,10 +1,13 @@
 # Pasteboard
 
-10.6's own pasteboard server, `/usr/sbin/pboard`, serves the guest. launchd
-starts it when the first application looks up `com.apple.pasteboard.1`, as on
-10.6. `src/services/pasteboard/` shares the general pasteboard with the host's
-clipboard, as text, both ways, on a display that has a clipboard
-(`Display::shares_clipboard`: the Linux one).
+With `--clipboard`, 10.6's own pasteboard server, `/usr/sbin/pboard`, serves
+the guest: launchd starts it when the first application looks up
+`com.apple.pasteboard.1`, as on 10.6. `src/services/pasteboard/` shares the
+general pasteboard with the host's clipboard, as text, both ways, on a display
+that can (`Display::copied`: the Linux one).
+
+Without it no program can copy or paste, in itself either. The same happens if
+the server does not start: applications go on without it.
 
 ## Knowing that something was copied
 
@@ -37,8 +40,8 @@ On Linux the display takes the clipboard's text at a key with Command or a
 press of a mouse button, once for each new content, not as soon as another
 program copies something: the guest sees only what the user may paste.
 
-`CHAMPAGNE_CLIPBOARD=1` prints what the guest copies when there is no display;
-the input script's `paste TEXT` is then the host's clipboard.
+Without a display, what the guest copies is printed, and the input script's
+`paste TEXT` is the host's clipboard.
 `CHAMPAGNE_LOG=pasteboard` logs changes and transfers.
 
 ## Not there yet

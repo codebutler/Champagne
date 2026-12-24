@@ -28,9 +28,9 @@ def main(binary):
         print('CHAMPAGNE_ROOT is not set: skipping')
         return SKIP
     with tempfile.TemporaryDirectory() as d:
-        env = dict(os.environ, CHAMPAGNE_INPUT=SCRIPT, CHAMPAGNE_LOG='pasteboard', CHAMPAGNE_CLIPBOARD='1')
+        env = dict(os.environ, CHAMPAGNE_INPUT=SCRIPT, CHAMPAGNE_LOG='pasteboard')
         p = subprocess.run([binary, '--root', root, '--overlay', os.path.join(d, 'overlay'), '--idle-exit', '8',
-                            '--watchdog', '240', '/Applications/TextEdit.app/Contents/MacOS/TextEdit'],
+                            '--watchdog', '240', '--clipboard', '/Applications/TextEdit.app/Contents/MacOS/TextEdit'],
                            capture_output=True, text=True, errors='replace', timeout=360, env=env)
     copied = [line.removeprefix('[clipboard] ') for line in p.stderr.splitlines() if line.startswith('[clipboard] ')]
     ok = p.returncode == 0 and copied == [TYPED, GIVEN]

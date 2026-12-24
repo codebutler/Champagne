@@ -22,6 +22,8 @@ class Bootstrap final : public Service {
 public:
     explicit Bootstrap(kernel::Kernel& k);
     void register_name(const std::string& name, PortRef port) { registry_[name] = std::move(port); }
+    // Lets a job start that does not by default.
+    void allow(const std::string& label) { allowed_.insert(label); }
     // Leaves task `pid`'s look-ups of `name` without an answer until let_go.
     void hold(int pid, const std::string& name) { held_[pid].name = name; }
     void let_go(int pid);
@@ -58,6 +60,7 @@ private:
         std::vector<KMsg> asked;
     };
     std::map<int, Held> held_;                  // by pid
+    std::map<int, std::vector<std::string>> launched_;  // the service names of the jobs that run, by pid
 
     std::map<std::string, PortRef> registry_;
     std::map<std::string, Job> jobs_;           // by service name

@@ -20,6 +20,7 @@ namespace champagne::services {
 struct Options {
     std::string screenshot;         // PNG path, or empty
     host::Display* display = nullptr;   // live host windows, or none
+    bool clipboard = false;         // copy and paste, shared with the host
 };
 
 class Services {
@@ -36,7 +37,7 @@ public:
     std::unique_ptr<IoKit> iokit;
     std::unique_ptr<Dock> dock;
     std::unique_ptr<ws::WindowServer> windowserver;
-    std::unique_ptr<Pasteboard> pasteboard;     // when the host's clipboard is shared
+    std::unique_ptr<Pasteboard> pasteboard;     // with Options::clipboard
     std::unique_ptr<ws::PngSink> png;
     std::unique_ptr<ws::HostSink> live;
 };

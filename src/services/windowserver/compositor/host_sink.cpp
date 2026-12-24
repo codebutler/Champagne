@@ -25,15 +25,17 @@ HostSink::HostSink(kernel::Kernel& k, WindowServer& ws, host::Display& display, 
     in.restore = [this](uint32_t id) { post([this, id] { ws_.restore_minimized(id); }); };
     in.front = [this](uint32_t id) { post([this, id] { ws_.bring_to_front(id); }); };
     in.end = [this, &k] { post([&k] { k.request_stop(); }); };
-    in.paste_coming = [this] {
-        std::lock_guard g(mutex_);
-        paste_coming_ = true;
-        paste_until_ = host::monotonic_ns() + kPastePatience;
-    };
-    in.paste = [this](std::string text) {
-        std::lock_guard g(mutex_);
-        pasted_ = std::move(text);
-    };
+    if (pasteboard_) {
+        in.paste_coming = [this] {
+            std::lock_guard g(mutex_);
+            paste_coming_ = true;
+            paste_until_ = host::monotonic_ns() + kPastePatience;
+        };
+        in.paste = [this](std::string text) {
+            std::lock_guard g(mutex_);
+            pasted_ = std::move(text);
+        };
+    }
     display_.set_input(std::move(in));
     k.add_poller([this] {
         display_.pump();

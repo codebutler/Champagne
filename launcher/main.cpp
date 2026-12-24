@@ -1,7 +1,7 @@
 // champagne: run a Mac OS X 10.6 x86-64 program.
 //
 //   champagne --root ROOT [--overlay DIR] [--volume NAME=DIR[:ro]]... [--uid N] [--screenshot PNG]
-//             [--window [--name NAME] [--app-id ID]] PROGRAM [ARGS...]
+//             [--window [--name NAME] [--app-id ID]] [--clipboard] PROGRAM [ARGS...]
 //   champagne --pack-root DIR IMAGE
 #include <cstdio>
 #include <cstdlib>
@@ -25,7 +25,7 @@ void usage() {
     std::fprintf(stderr,
                  "usage: champagne --root ROOT [--overlay DIR] [--volume NAME=DIR[:ro]]... [--uid N]\n"
                  "                 [--idle-exit S] [--watchdog S] [--screenshot PNG]\n"
-                 "                 [--window [--name NAME] [--app-id ID]] PROGRAM [ARGS...]\n"
+                 "                 [--window [--name NAME] [--app-id ID]] [--clipboard] PROGRAM [ARGS...]\n"
                  "       champagne --pack-root DIR IMAGE\n"
                  "\n"
                  "  --root ROOT       the Mac OS X 10.6 system (read-only): a directory or a root image\n"
@@ -37,6 +37,7 @@ void usage() {
                  "  --window          show the program's windows on the desktop\n"
                  "  --name NAME       what the desktop calls them (default: the program's file name)\n"
                  "  --app-id ID       the desktop entry they belong to (Linux)\n"
+                 "  --clipboard       copy and paste, text shared with the desktop's clipboard (Linux)\n"
                  "  --pack-root DIR IMAGE   pack an extracted 10.6 system into a root image\n"
                  "\n"
                  "environment: CHAMPAGNE_LOG=cat,... (sys msg mig asl boot task thread ws wsall file vm attr\n"
@@ -114,7 +115,7 @@ int main(int argc, char** argv) {
     kernel::Config cfg;
     std::vector<std::string> volume_specs;
     std::string screenshot;
-    bool window = false;
+    bool window = false, clipboard = false;
     host::DisplayOptions display_options;
     int i = 1;
     for (; i < argc; i++) {
@@ -134,6 +135,7 @@ int main(int argc, char** argv) {
         else if (a == "--watchdog") cfg.watchdog_s = std::atof(value().c_str());
         else if (a == "--screenshot") screenshot = value();
         else if (a == "--window") window = true;
+        else if (a == "--clipboard") clipboard = true;
         else if (a == "--name") display_options.name = value();
         else if (a == "--app-id") display_options.app_id = value();
         else if (a == "--pack-root") {
@@ -226,6 +228,7 @@ int main(int argc, char** argv) {
             services::Options so;
             so.screenshot = screenshot;
             so.display = display.get();
+            so.clipboard = clipboard;
             services::Services svc(k, so);
             hle::install(k);
             kernel::SpawnOptions o;

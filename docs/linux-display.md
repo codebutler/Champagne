@@ -62,7 +62,7 @@ front, a minimized one is restored. Closing a window from the taskbar sends
 Command-W, and closing the menu bar Command-Q. SIGTERM, SIGINT, SIGHUP and
 the end of the compositor end the session in order.
 
-Text on the clipboard is shared both ways ([pasteboard.md](pasteboard.md)).
+With `--clipboard`, text on the clipboard is shared both ways ([pasteboard.md](pasteboard.md)).
 
 ## Not there yet
 

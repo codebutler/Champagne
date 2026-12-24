@@ -289,7 +289,7 @@ public:
         // The host brought a window to the front past the guest (its taskbar).
         std::function<void(uint32_t id)> front;
         // The user may be about to paste, and the host is getting the text of
-        // its clipboard; then the text, or "" (UTF-8).
+        // its clipboard; then the text, or "" (UTF-8). Not set: none is wanted.
         std::function<void()> paste_coming;
         std::function<void(std::string text)> paste;
     };
@@ -300,9 +300,8 @@ public:
         input_ = std::move(in);
     }
 
-    // Whether the guest's pasteboard and the host's clipboard are one, as text.
-    virtual bool shares_clipboard() const { return false; }
-    // The guest copied this (UTF-8). Thread-safe.
+    // The guest copied this (UTF-8): it goes on the host's clipboard, where the
+    // display can do that. Thread-safe.
     virtual void copied(std::string) {}
 
     // Runs the host UI on this thread (the main thread) while `work` runs on
