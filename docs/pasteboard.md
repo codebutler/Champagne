@@ -62,8 +62,9 @@ On Linux the display takes the clipboard as soon as the guest copies, before the
 text is known; who reads it waits for that. A compositor takes a copy only from
 the program that is used. One that it refuses is offered again at the next key
 or press of a mouse button in the guest, and until then the guest gets nothing
-of the clipboard's. Since nobody says how old that is, it is replaced even if it
-is the newer one.
+of the clipboard's. Nobody says how old that is. So its text is read first: if
+it is not what the clipboard had when it was last read, another program copied
+it since, and the guest gets it instead.
 
 The display takes the clipboard's text at Command-V or a press of a mouse button,
 once for each new content, not as soon as another program copies something: the

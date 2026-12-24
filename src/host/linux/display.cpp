@@ -327,6 +327,7 @@ private:
     void listen_to_clipboard();
     void offer_copied();
     void offer(std::shared_ptr<Copy> copy);
+    void drop_refused();
     void get_pasted();
     void read_pasted();
     void end_pasted(std::optional<std::string> text);
@@ -386,6 +387,10 @@ private:
     uint32_t serial_ = 0;
 
     // The clipboard.
+    struct Offered {
+        LinuxDisplay& display;
+        std::shared_ptr<Copy> copy;
+    };
     std::string own_type_;              // offered with what is copied here, to know it by
     wl_data_source* source_ = nullptr;  // the last one, unless it was refused or replaced
     std::set<wl_data_source*> sources_; // while there is one, the clipboard is the guest's
@@ -396,7 +401,7 @@ private:
     bool taken_ = false, refused_ = false;
     std::unique_ptr<Offer> new_offer_, clipboard_, dragged_;
     int pasting_ = -1;                  // where the clipboard's text comes from
-    std::string pasted_;
+    std::string pasted_, known_;        // `known_`: what it had when it was last read
     Clock::time_point paste_until_{};
 
     // The pointer.
@@ -1007,10 +1012,6 @@ void LinuxDisplay::offer(std::shared_ptr<Copy> copy) {
     if (!data_) return;
     if (pasting_ >= 0) end_pasted(std::nullopt);
     clipboard_.reset();
-    struct Offered {
-        LinuxDisplay& display;
-        std::shared_ptr<Copy> copy;
-    };
     static const wl_data_source_listener kSource = {
         .target = [](void*, wl_data_source*, const char*) {},
         .send =
@@ -1050,7 +1051,7 @@ void LinuxDisplay::offer(std::shared_ptr<Copy> copy) {
             },
     };
     // The one before is cancelled by this one, unless it was refused.
-    wl_data_source* const refused = refused_ ? source_ : nullptr;
+    drop_refused();
     source_ = wl_data_device_manager_create_data_source(data_manager_);
     source_type_ = std::format("{}.{}", own_type_, ++offers_);
     sources_.insert(source_);
@@ -1059,23 +1060,25 @@ void LinuxDisplay::offer(std::shared_ptr<Copy> copy) {
         for (const char* type : kTextTypes) wl_data_source_offer(source_, type);
     wl_data_source_offer(source_, source_type_.c_str());
     wl_data_device_set_selection(data_, source_, serial_);
-    if (refused) {
-        delete static_cast<Offered*>(wl_data_source_get_user_data(refused));
-        wl_data_source_destroy(refused);
-    }
     taken_ = false;
     offered_ = std::move(copy);
-    refused_ = false;
     unanswered_++;
     wl_callback_add_listener(wl_display_sync(display_), &kAnswered, this);
+}
+
+void LinuxDisplay::drop_refused() {
+    if (!std::exchange(refused_, false) || !source_) return;
+    delete static_cast<Offered*>(wl_data_source_get_user_data(source_));
+    wl_data_source_destroy(std::exchange(source_, nullptr));
 }
 
 // The user may be about to paste: gets the text the clipboard has, if the guest
 // does not have it yet and copied nothing itself since. If there is none the
 // guest hears that: what it has from before is not to be pasted.
 void LinuxDisplay::get_pasted() {
-    // It copied something while another program was used: now it can be offered.
-    if (refused_) return offer(offered_);
+    // It copied something while another program was used: now that can be offered,
+    // unless what the clipboard has is not what it had before.
+    if (refused_ && (!clipboard_ || clipboard_->types.empty())) return offer(offered_);
     if (unanswered_ || !clipboard_ || pasting_ >= 0) return;
     {
         std::lock_guard g(mutex_);
@@ -1113,6 +1116,17 @@ void LinuxDisplay::read_pasted() {
 void LinuxDisplay::end_pasted(std::optional<std::string> text) {
     if (pasting_ >= 0) ::close(pasting_);
     pasting_ = -1;
+    if (text && refused_) {
+        if (*text == known_) {
+            offer(offered_);
+            text.reset();
+        } else {
+            // Another program has copied since: that is the last one.
+            drop_refused();
+            taken_ = true;
+        }
+    }
+    if (text) known_ = *text;
     with_input([&](Input& in) {
         if (in.paste) in.paste(std::move(text));
     });
@@ -1149,7 +1163,7 @@ void LinuxDisplay::listen_to_clipboard() {
                 const auto& types = d.clipboard_->types;
                 const bool is_own = std::any_of(types.begin(), types.end(),
                                                 [&](const auto& t) { return t.starts_with(d.own_type_); });
-                if (types.contains(d.source_type_)) d.taken_ = true, d.refused_ = false;
+                if (types.contains(d.source_type_)) d.taken_ = true, d.refused_ = false, d.known_.clear();
                 // What was copied here the guest has.
                 if (is_own || !d.sources_.empty()) d.clipboard_.reset();
             },
