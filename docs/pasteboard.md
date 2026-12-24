@@ -7,7 +7,10 @@ general pasteboard with the host's clipboard, as text, both ways, on a display
 that can (`Display::copied`: the Linux one).
 
 Without it no program can copy or paste, in itself either. The same happens if
-the server does not start: applications go on without it.
+the server does not start: applications go on without it. If it hangs, with a
+message left lying or nobody looking for one for five seconds (ten until its
+first), launchd ends it and does not start it again (`Bootstrap::allow`), and
+those that waited for it go on too.
 
 ## Knowing that something was copied
 
@@ -27,21 +30,41 @@ first spares start five seconds after the applications have the pasteboard.
 
 | | |
 |---|---|
-| From the guest | A change by another process than the bridge's `pbcopy`, 250 ms old: `pbpaste`, then `Display::copied`. Lines that end in CR get LF. |
+| From the guest | A change by another process than the bridge's `pbcopy`: `Display::copying`, at once. When it is 250 ms old: `pbpaste`, then `Display::copied`, without a text if there is none. Lines that end in CR get LF. |
 | To the guest | `Display::Input::paste_coming` when the user may be about to paste, then `paste` with the text: `pbcopy`. Until it is done, or for at most four seconds, a key with Command waits, and all input behind it. |
 
 Text the guest itself copied is not set again when it comes back to be pasted:
-it would lose its styles. Nor is the host's text set over something the guest
-copied a moment ago that the host does not have yet.
+it would lose its styles.
 
 A text of more than 16 MB is not shared.
 
-On Linux the display takes the clipboard's text at a key with Command or a
-press of a mouse button, once for each new content, not as soon as another
-program copies something: the guest sees only what the user may paste.
+## Nothing older is pasted
+
+What was copied before may be a password. So a side that cannot have what was
+copied last has nothing, and not what it had:
+
+- Something the guest copies that is no text, or that cannot be read, takes the
+  host's clipboard all the same: there is nothing to paste there.
+- If the host's clipboard has no text, or was cleared, or is not handed over in
+  time, the guest's pasteboard is emptied when the user pastes.
+- The host's text is not set over what the guest copied since the host was
+  asked for it.
+- Command-V is dropped if the host's text is not there after four seconds.
+  (Paste from a menu is not held back.)
+
+On Linux the display takes the clipboard as soon as the guest copies, before the
+text is known; who reads it waits for that. A compositor takes a copy only from
+the program that is used. One that it refuses is offered again at the next key
+or press of a mouse button in the guest, and until then the guest gets nothing
+of the clipboard's. Since nobody says how old that is, it is replaced even if it
+is the newer one.
+
+The display takes the clipboard's text at Command-V or a press of a mouse button,
+once for each new content, not as soon as another program copies something: the
+guest sees only what the user may paste.
 
 Without a display, what the guest copies is printed, and the input script's
-`paste TEXT` is the host's clipboard.
+`paste TEXT` is the host's clipboard (`paste` alone: it has no text).
 `CHAMPAGNE_LOG=pasteboard` logs changes and transfers.
 
 ## Not there yet

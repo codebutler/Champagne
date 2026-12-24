@@ -37,14 +37,16 @@ private:
     struct Input {
         std::function<void()> run;
         bool shortcut = false;              // waits for what is pasted to be there
+        bool pastes = false;
     };
-    void post(std::function<void()> run, bool shortcut = false);
+    void post(std::function<void()> run, bool shortcut = false, bool pastes = false);
     void take_input();
 
     Pasteboard* pasteboard_;
     std::mutex mutex_;
     std::vector<Input> inbox_;
     bool paste_coming_ = false;             // the host is getting its clipboard's text
+    uint64_t paste_asked_ = 0;              // since when
     uint64_t paste_until_ = 0;              // shortcuts wait no longer than this
     std::optional<std::string> pasted_;
     std::deque<Input> queue_;               // the kernel thread's

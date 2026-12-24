@@ -22,8 +22,14 @@ class Bootstrap final : public Service {
 public:
     explicit Bootstrap(kernel::Kernel& k);
     void register_name(const std::string& name, PortRef port) { registry_[name] = std::move(port); }
-    // Lets a job start that does not by default.
-    void allow(const std::string& label) { allowed_.insert(label); }
+    // Lets a job start that does not by default. With `patience` (ns) it has to
+    // attend to its services: one that leaves a message lying for that long, or
+    // looks for none, is ended and does not start again. Who waits for it goes
+    // on as if it were not allowed. Until its first message it has twice that.
+    void allow(const std::string& label, uint64_t patience = 0) {
+        allowed_.insert(label);
+        patience_[label] = patience;
+    }
     // Leaves task `pid`'s look-ups of `name` without an answer until let_go.
     void hold(int pid, const std::string& name) { held_[pid].name = name; }
     void let_go(int pid);
@@ -45,6 +51,7 @@ private:
     std::optional<KMsg> wait(KMsg& m);
     std::optional<KMsg> kickstart(KMsg& m);
     void job_exited(int pid, int status);
+    bool look_after_jobs();
 
     struct Spawned {
         int pid;
@@ -60,7 +67,17 @@ private:
         std::vector<KMsg> asked;
     };
     std::map<int, Held> held_;                  // by pid
-    std::map<int, std::vector<std::string>> launched_;  // the service names of the jobs that run, by pid
+    struct Launched {
+        std::string label;
+        std::vector<std::string> names;     // of its services
+        uint64_t patience = 0;
+        bool attended = false;              // it was seen waiting for messages
+        uint32_t taken = 0;                 // the messages it has taken
+        uint64_t neglected = 0;             // for how long it has taken none
+    };
+    std::map<int, Launched> launched_;          // the jobs that run, by pid
+    std::map<std::string, uint64_t> patience_;  // by label
+    uint64_t looked_at_ = 0;
 
     std::map<std::string, PortRef> registry_;
     std::map<std::string, Job> jobs_;           // by service name

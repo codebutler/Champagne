@@ -1,7 +1,9 @@
 #include "services/launchd/bootstrap.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <format>
+#include <utility>
 
 #include "core/log.h"
 #include "core/abi/errno.h"
@@ -99,6 +101,7 @@ Bootstrap::Bootstrap(kernel::Kernel& k) : Service(k, "bootstrap") {
     }
     scan_jobs();
     k.add_exit_observer([this](kernel::Task& t, int status) { job_exited(t.pid(), status); });
+    k.add_poller([this] { return look_after_jobs(); });
 }
 
 void Bootstrap::scan_jobs() {
@@ -157,7 +160,9 @@ PortRef Bootstrap::launch(const std::string& name) {
     o.name = job.label.substr(job.label.find_last_of('.') + 1);
     o.uid = job.uid;
     try {
-        launched_[k_.spawn(job.argv[0], job.argv, env, o)->pid()] = job.names;
+        const int pid = k_.spawn(job.argv[0], job.argv, env, o)->pid();
+        const auto patience = patience_.find(job.label);
+        launched_[pid] = {.label = job.label, .names = job.names, .patience = patience == patience_.end() ? 0 : patience->second};
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[launchd] %s: %s\n", job.label.c_str(), e.what());
         return nullptr;
@@ -279,7 +284,7 @@ void Bootstrap::job_exited(int pid, int status) {
     held_.erase(pid);
     // Whoever waits for a job that ended before it took its ports hears of it.
     if (auto it = launched_.find(pid); it != launched_.end()) {
-        const auto names = std::move(it->second);
+        const auto names = std::move(it->second.names);
         launched_.erase(it);
         for (auto& name : names) {
             const PortRef p = registry_[name];
@@ -297,6 +302,41 @@ void Bootstrap::job_exited(int pid, int status) {
         }
         s.waiters.clear();
     }
+}
+
+// Ends the jobs that do not attend to their services. True while one may be
+// such a job.
+bool Bootstrap::look_after_jobs() {
+    const uint64_t now = host::monotonic_ns();
+    // The host may have stood still, and the job with it.
+    const uint64_t passed = std::min<uint64_t>(now - std::exchange(looked_at_, now), 100'000'000);
+    std::vector<int> hung;
+    bool any = false;
+    for (auto& [pid, job] : launched_) {
+        if (!job.patience) continue;
+        uint32_t taken = 0;
+        bool neglects = false;
+        for (auto& name : job.names) {
+            const PortRef p = registry_[name];
+            if (!p || p->dead) continue;
+            const bool attends = p->waitq.has_waiters() ||
+                                 std::any_of(p->sets.begin(), p->sets.end(), [](auto* s) { return s->waitq.has_waiters(); });
+            job.attended |= attends;
+            taken += p->seqno;
+            neglects |= !p->queue.empty() || (job.attended && !attends);
+        }
+        if (!neglects || taken != job.taken) job.neglected = 0;
+        else job.neglected += passed;
+        job.taken = taken;
+        any |= neglects;
+        if (job.neglected > job.patience * (taken ? 1 : 2)) hung.push_back(pid);
+    }
+    for (int pid : hung) {
+        std::fprintf(stderr, "[launchd] %s does not answer: ended\n", launched_[pid].label.c_str());
+        // Its ports and the replies it owed end with it.
+        if (kernel::Task* t = k_.find_task(pid)) k_.task_exit(*t, 128 + 9);
+    }
+    return any;
 }
 
 void Bootstrap::let_go(int pid) {

@@ -22,15 +22,23 @@ namespace champagne::services {
 
 class Pasteboard {
 public:
-    // `copied` gets the text (UTF-8) the guest put on the pasteboard.
-    Pasteboard(kernel::Kernel& k, Bootstrap& bootstrap, std::function<void(std::string text)> copied);
+    // `copied` gets the text (UTF-8) the guest put on the pasteboard, or none
+    // when that was something else.
+    // `copying` is told as soon as the guest puts something there: what the host
+    // has is older from then on.
+    using Copied = std::function<void(std::optional<std::string> text)>;
+    Pasteboard(kernel::Kernel& k, Bootstrap& bootstrap, std::function<void()> copying, Copied copied);
     ~Pasteboard();
     Pasteboard(const Pasteboard&) = delete;
 
-    // Puts text (UTF-8) of the host's on the guest's pasteboard: it is there
-    // once `busy` says no.
-    void paste(std::string text);
+    // Puts text (UTF-8) of the host's on the guest's pasteboard, or takes what
+    // is there away with "": it is done once `busy` says no. `asked`: when the
+    // host was asked for it (monotonic ns). Not if the guest copied something
+    // since: that is newer.
+    void paste(std::string text, uint64_t asked);
     bool busy() const { return giving_ || next_; }
+    // It is not there, and may never be: what is there is older.
+    bool lacks() const { return lacks_; }
 
 private:
     // One of 10.6's tools, and the host's end of its input or output.
@@ -56,7 +64,8 @@ private:
 
     kernel::Kernel& k_;
     Bootstrap& bootstrap_;
-    std::function<void(std::string)> copied_;
+    std::function<void()> copying_;
+    Copied copied_;
     bool broken_ = false;               // this system has no such tools
 
     std::optional<Tool> pbcopy_, pbpaste_;      // the spares
@@ -69,6 +78,8 @@ private:
     uint64_t given_at_ = 0;
     int giver_ = 0;                     // the pbcopy that set `text_`
     std::optional<std::string> next_;
+    bool lacks_ = false;
+    uint64_t asked_at_ = 0;             // when the host was asked for `next_`
 
     // Text on its way from it.
     uint32_t seen_ = 0;                 // the change count
@@ -76,9 +87,10 @@ private:
     std::optional<Tool> taking_;
     std::string taken_;
     uint64_t taken_at_ = 0;
+    uint64_t copied_at_ = 0;            // the guest's last change
 
     // The text both have, and the change count it is there at.
-    std::string shared_;
+    std::optional<std::string> shared_ = std::string();
     uint32_t shared_at_ = 0;
 };
 

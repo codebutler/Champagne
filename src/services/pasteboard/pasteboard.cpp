@@ -9,6 +9,7 @@
 #include "core/log.h"
 #include "core/util/bytes.h"
 #include "host/host.h"
+#include "kernel/task.h"
 #include "kernel/vm/address_space.h"
 
 namespace champagne::services {
@@ -48,8 +49,8 @@ std::string host_lines(const std::string& text) {
 
 }  // namespace
 
-Pasteboard::Pasteboard(kernel::Kernel& k, Bootstrap& bootstrap, std::function<void(std::string)> copied)
-    : k_(k), bootstrap_(bootstrap), copied_(std::move(copied)) {
+Pasteboard::Pasteboard(kernel::Kernel& k, Bootstrap& bootstrap, std::function<void()> copying, Copied copied)
+    : k_(k), bootstrap_(bootstrap), copying_(std::move(copying)), copied_(std::move(copied)) {
     k.add_poller([this] { return poll(); });
 }
 
@@ -101,7 +102,14 @@ void Pasteboard::look(uint64_t now) {
     if (!next_spare_) next_spare_ = now + kFirstSpare;
     if (board->change == seen_) return;
     seen_ = board->change;
-    changed_at_ = board->owner == giver_ ? 0 : now;
+    const bool is_guests = board->owner != giver_;
+    // What the host waits for comes even if its own text is there by now.
+    if (is_guests || changed_at_) changed_at_ = now;
+    if (is_guests) {
+        copied_at_ = now;
+        lacks_ = false;
+        copying_();
+    }
     CHP_LOG(Pasteboard, "[pasteboard] change {} by pid {}", board->change, board->owner);
 }
 
@@ -155,9 +163,12 @@ void Pasteboard::keep_spares(uint64_t now) {
 
 // ---- to the guest -----------------------------------------------------------
 
-void Pasteboard::paste(std::string text) {
-    if (text.empty() || text.size() > kMostText || broken_) return;
+void Pasteboard::paste(std::string text, uint64_t asked) {
+    lacks_ = true;
+    if (broken_) return;
+    if (text.size() > kMostText) text.clear();
     next_ = std::move(text);
+    asked_at_ = asked;
 }
 
 void Pasteboard::give(uint64_t now) {
@@ -177,15 +188,18 @@ void Pasteboard::give(uint64_t now) {
         if (const auto board = general(); !stuck && board && board->owner == giver_) {
             shared_ = std::move(text_);
             shared_at_ = board->change;
+            lacks_ = false;
         }
     }
     if (!next_) return;
     // What the guest itself copied comes back when it is pasted there: left
-    // alone, it keeps its styles. What it copied just now is newer than the
-    // host's, which does not have it yet.
+    // alone, it keeps its styles. What it copied since the host was asked, or
+    // what the host does not have yet, is newer.
     const auto board = general();
-    const bool there = changed_at_ || taking_ || (board && board->change == shared_at_ && *next_ == shared_);
-    if (!there && (giving_ = spare(pbcopy_, true))) {
+    const bool nothing = next_->empty() && !board;
+    const bool there = nothing || changed_at_ || taking_ || asked_at_ <= copied_at_ || (board && board->change == shared_at_ && *next_ == shared_);
+    if (there) lacks_ = false;
+    else if ((giving_ = spare(pbcopy_, true))) {
         text_ = std::move(*next_);
         sent_ = 0;
         given_at_ = now;
@@ -200,7 +214,7 @@ void Pasteboard::take(uint64_t now) {
     if (!taking_) {
         if (!changed_at_ || now - changed_at_ < kSettled) return;
         changed_at_ = 0;
-        if (!(taking_ = spare(pbpaste_, false))) return;
+        if (!(taking_ = spare(pbpaste_, false))) return copied_(std::nullopt);
         taken_.clear();
         taken_at_ = now;
         bootstrap_.let_go(taking_->pid);
@@ -213,9 +227,11 @@ void Pasteboard::take(uint64_t now) {
     drop(*taking_);
     taking_.reset();
     CHP_LOG(Pasteboard, "[pasteboard] {} bytes from the guest", taken_.size());
-    // Nothing: what was copied is no text.
-    if (n != 0 || taken_.empty()) return;
-    shared_ = host_lines(taken_);
+    if (changed_at_) return;        // there is more already
+    // Nothing, or nobody could say: what was copied is no text. The host hears
+    // of it all the same, or it would go on with what was copied before.
+    const bool is_text = n == 0 && !taken_.empty();
+    shared_ = is_text ? std::optional(host_lines(taken_)) : std::nullopt;
     shared_at_ = seen_;
     copied_(shared_);
 }

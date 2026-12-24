@@ -34,10 +34,17 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
+#include <format>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
 #include <set>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -66,6 +73,8 @@ constexpr double kWheelStep = 120, kPixelsPerLine = 10;
 // Text on the clipboard: how it is offered, the best way first.
 constexpr const char* kTextTypes[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"};
 constexpr auto kPasting = milliseconds(2000);
+// The guest says what it copied within this, or nothing comes of it.
+constexpr auto kCopying = milliseconds(8000);
 constexpr size_t kMostText = 16 << 20;
 
 constexpr int kKeyQ = 0x0C, kKeyW = 0x0D, kKeyEscape = 0x35;
@@ -85,6 +94,39 @@ struct Offer {
     ~Offer() {
         if (offer) wl_data_offer_destroy(offer);
     }
+};
+
+// What the guest copied, which is only known a moment after it did.
+class Copy {
+public:
+    void is(std::optional<std::string> text) {
+        {
+            std::lock_guard g(mutex_);
+            known_ = true;
+            text_ = std::move(text);
+        }
+        now_known_.notify_all();
+    }
+    bool is_known() {
+        std::lock_guard g(mutex_);
+        return known_;
+    }
+    bool may_be_text() {
+        std::lock_guard g(mutex_);
+        return !known_ || text_;
+    }
+    // Waits for it. Empty: it is no text, or nobody says.
+    std::string text() {
+        std::unique_lock g(mutex_);
+        now_known_.wait_for(g, kCopying, [this] { return known_; });
+        return text_.value_or(std::string());
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable now_known_;
+    bool known_ = false;
+    std::optional<std::string> text_;
 };
 
 struct Point {
@@ -242,7 +284,8 @@ public:
     void update(uint32_t id, WindowUpdate u) override;
     void close(uint32_t id) override;
     int run(std::function<int()> work) override;
-    void copied(std::string text) override;
+    void copying() override;
+    void copied(std::optional<std::string> text) override;
 
 private:
     static LinuxDisplay& of(void* data) { return *static_cast<LinuxDisplay*>(data); }
@@ -281,9 +324,10 @@ private:
 
     void listen_to_clipboard();
     void offer_copied();
+    void offer(std::shared_ptr<Copy> copy);
     void get_pasted();
     void read_pasted();
-    void end_pasted(std::string text);
+    void end_pasted(std::optional<std::string> text);
 
     std::pair<double, double> guest_point();
     void mouse(int etype, int clicks);
@@ -320,7 +364,8 @@ private:
     std::mutex mutex_;
     std::map<uint32_t, WindowUpdate> pending_;
     std::set<uint32_t> closed_;
-    std::optional<std::string> copied_;
+    std::shared_ptr<Copy> copy_;        // what the guest copied last
+    bool copy_is_new_ = false;          // it goes on the clipboard
 
     std::map<uint32_t, HostWindow> windows_;
     std::vector<HostWindow*> popups_;   // shown, each over the one before
@@ -339,7 +384,11 @@ private:
 
     // The clipboard.
     std::string own_type_;              // offered with what is copied here, to know it by
-    wl_data_source* source_ = nullptr;
+    wl_data_source* source_ = nullptr;  // the last one, unless it was refused or replaced
+    std::set<wl_data_source*> sources_; // while there is one, the clipboard is the guest's
+    int unanswered_ = 0;                // the compositor has not said whether it takes it
+    std::shared_ptr<Copy> offered_;     // what it has; whether that was ever taken, or not at all
+    bool taken_ = false, refused_ = false;
     std::unique_ptr<Offer> new_offer_, clipboard_, dragged_;
     int pasting_ = -1;                  // where the clipboard's text comes from
     std::string pasted_;
@@ -860,7 +909,7 @@ void LinuxDisplay::press_key(uint32_t code, bool down) {
     if (mac < 0 || down == held_.contains(code)) return;
     if (down) held_[code] = mac;
     else held_.erase(code);
-    if (down && (keyboard_.flags() & kFlagCommand)) get_pasted();
+    if (down && (refused_ || ((keyboard_.flags() & kFlagCommand) && (keyboard_.character(code, mac) | 0x20) == 'v'))) get_pasted();
     if (down && repeat_rate_ > 0 && keyboard_.repeats(code)) {
         repeated_ = code;
         repeat_at_ = Clock::now() + milliseconds(repeat_delay_);
@@ -899,34 +948,57 @@ void LinuxDisplay::left() {
 
 // ---- the clipboard ----------------------------------------------------------
 
-void LinuxDisplay::copied(std::string text) {
+void LinuxDisplay::copying() {
     {
         std::lock_guard g(mutex_);
-        copied_ = std::move(text);
+        // It is still being said what the one before is.
+        if (copy_ && !copy_->is_known()) return;
+        copy_ = std::make_shared<Copy>();
+        copy_is_new_ = true;
     }
     wake();
 }
 
-// Puts what the guest copied on the clipboard.
-void LinuxDisplay::offer_copied() {
-    std::optional<std::string> text;
+void LinuxDisplay::copied(std::optional<std::string> text) {
     {
         std::lock_guard g(mutex_);
-        text.swap(copied_);
+        if (!copy_ || copy_->is_known()) copy_ = std::make_shared<Copy>(), copy_is_new_ = true;
+        // It was offered as text.
+        if (!text) copy_is_new_ = true;
+        copy_->is(std::move(text));
     }
-    if (!text || !data_) return;
-    struct Copy {
+    wake();
+}
+
+void LinuxDisplay::offer_copied() {
+    std::shared_ptr<Copy> copy;
+    {
+        std::lock_guard g(mutex_);
+        if (!std::exchange(copy_is_new_, false)) return;
+        copy = copy_;
+    }
+    offer(copy);
+}
+
+// Puts what the guest copied on the clipboard. The compositor takes that only
+// from the program that is used.
+void LinuxDisplay::offer(std::shared_ptr<Copy> copy) {
+    if (!data_) return;
+    if (pasting_ >= 0) end_pasted(std::nullopt);
+    clipboard_.reset();
+    struct Offered {
         LinuxDisplay& display;
-        std::shared_ptr<const std::string> text;
+        std::shared_ptr<Copy> copy;
     };
     static const wl_data_source_listener kSource = {
         .target = [](void*, wl_data_source*, const char*) {},
         .send =
             [](void* data, wl_data_source*, const char*, int32_t fd) {
-                // The reader may take its time.
-                std::thread([text = static_cast<Copy*>(data)->text, fd] {
-                    for (size_t sent = 0; sent < text->size();) {
-                        const ssize_t n = ::write(fd, text->data() + sent, text->size() - sent);
+                // The guest may still be asked, and the reader may take its time.
+                std::thread([copy = static_cast<Offered*>(data)->copy, fd] {
+                    const std::string text = copy->text();
+                    for (size_t sent = 0; sent < text.size();) {
+                        const ssize_t n = ::write(fd, text.data() + sent, text.size() - sent);
                         if (n <= 0) break;
                         sent += size_t(n);
                     }
@@ -935,43 +1007,68 @@ void LinuxDisplay::offer_copied() {
             },
         .cancelled =
             [](void* data, wl_data_source* source) {
-                const std::unique_ptr<Copy> copy(static_cast<Copy*>(data));
-                if (copy->display.source_ == source) copy->display.source_ = nullptr;
+                const std::unique_ptr<Offered> offered(static_cast<Offered*>(data));
+                if (offered->display.source_ == source) offered->display.source_ = nullptr;
+                offered->display.sources_.erase(source);
                 wl_data_source_destroy(source);
             },
         .dnd_drop_performed = [](void*, wl_data_source*) {},
         .dnd_finished = [](void*, wl_data_source*) {},
         .action = [](void*, wl_data_source*, uint32_t) {},
     };
+    static const wl_callback_listener kAnswered = {
+        .done =
+            [](void* data, wl_callback* callback, uint32_t) {
+                wl_callback_destroy(callback);
+                LinuxDisplay& d = *static_cast<LinuxDisplay*>(data);
+                if (--d.unanswered_) return;
+                d.taken_ |= d.source_ != nullptr;
+                d.refused_ = !d.taken_;
+            },
+    };
     // The one before is cancelled by this one.
     source_ = wl_data_device_manager_create_data_source(data_manager_);
-    wl_data_source_add_listener(source_, &kSource, new Copy{*this, std::make_shared<const std::string>(std::move(*text))});
-    for (const char* type : kTextTypes) wl_data_source_offer(source_, type);
+    sources_.insert(source_);
+    wl_data_source_add_listener(source_, &kSource, new Offered{*this, copy});
+    if (copy->may_be_text())
+        for (const char* type : kTextTypes) wl_data_source_offer(source_, type);
     wl_data_source_offer(source_, own_type_.c_str());
     wl_data_device_set_selection(data_, source_, serial_);
+    if (offered_ != copy) taken_ = false;
+    offered_ = std::move(copy);
+    refused_ = false;
+    unanswered_++;
+    wl_callback_add_listener(wl_display_sync(display_), &kAnswered, this);
 }
 
 // The user may be about to paste: gets the text the clipboard has, if the guest
-// does not have it yet.
+// does not have it yet and copied nothing itself since. If there is none the
+// guest hears that: what it has from before is not to be pasted.
 void LinuxDisplay::get_pasted() {
-    if (!clipboard_ || pasting_ >= 0) return;
+    // It copied something while another program was used: now it can be offered.
+    if (refused_) return offer(offered_);
+    if (unanswered_ || !clipboard_ || pasting_ >= 0) return;
+    {
+        std::lock_guard g(mutex_);
+        if (copy_is_new_) return;
+    }
     bool wanted = false;
     with_input([&](Input& in) { wanted = bool(in.paste); });
     if (!wanted) return;
     const std::unique_ptr<Offer> offer = std::move(clipboard_);
     const auto type = std::find_if(std::begin(kTextTypes), std::end(kTextTypes),
                                    [&](const char* t) { return offer->types.contains(t); });
+    with_input([](Input& in) {
+        if (in.paste_coming) in.paste_coming();
+    });
     int fds[2];
-    if (type == std::end(kTextTypes) || ::pipe2(fds, O_CLOEXEC) < 0) return;
+    if (type == std::end(kTextTypes) || ::pipe2(fds, O_CLOEXEC) < 0) return end_pasted(std::string());
     wl_data_offer_receive(offer->offer, *type, fds[1]);
     ::close(fds[1]);
     ::fcntl(fds[0], F_SETFL, O_NONBLOCK);
     pasting_ = fds[0];
     pasted_.clear();
     paste_until_ = Clock::now() + kPasting;
-    with_input([](Input& in) {
-        if (in.paste_coming) in.paste_coming();
-    });
 }
 
 void LinuxDisplay::read_pasted() {
@@ -981,11 +1078,11 @@ void LinuxDisplay::read_pasted() {
     while ((n = ::read(pasting_, part, sizeof part)) > 0 && pasted_.size() <= kMostText)
         pasted_.append(part, size_t(n));
     if (n == 0) end_pasted(std::move(pasted_));
-    else if (n > 0 || errno != EAGAIN || Clock::now() >= paste_until_) end_pasted({});
+    else if (n > 0 || errno != EAGAIN || Clock::now() >= paste_until_) end_pasted(std::string());
 }
 
-void LinuxDisplay::end_pasted(std::string text) {
-    ::close(pasting_);
+void LinuxDisplay::end_pasted(std::optional<std::string> text) {
+    if (pasting_ >= 0) ::close(pasting_);
     pasting_ = -1;
     with_input([&](Input& in) {
         if (in.paste) in.paste(std::move(text));
@@ -1018,14 +1115,17 @@ void LinuxDisplay::listen_to_clipboard() {
         .selection =
             [](void* data, wl_data_device*, wl_data_offer* offer) {
                 LinuxDisplay& d = of(data);
-                d.clipboard_.reset();
-                if (offer) d.clipboard_ = std::move(d.new_offer_);
+                // One without any types: there is nothing.
+                d.clipboard_ = offer ? std::move(d.new_offer_) : std::make_unique<Offer>();
+                const bool is_own = d.clipboard_->types.contains(d.own_type_);
+                d.taken_ |= is_own;
                 // What was copied here the guest has.
-                if (d.clipboard_ && d.clipboard_->types.contains(d.own_type_)) d.clipboard_.reset();
+                if (is_own || !d.sources_.empty()) d.clipboard_.reset();
             },
     };
     if (!data_manager_) return;
-    own_type_ = "application/x-champagne-" + std::to_string(::getpid());
+    std::random_device random;
+    own_type_ = std::format("application/x-champagne-{:08x}{:08x}", random(), random());
     data_ = wl_data_device_manager_get_data_device(data_manager_, seat_);
     wl_data_device_add_listener(data_, &kData, this);
 }
