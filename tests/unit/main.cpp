@@ -21,6 +21,8 @@ void fail(const char* file, int line, const std::string& msg) {
     failures++;
 }
 
+int failed_checks() { return failures; }
+
 std::string guest_root() { return host::getenv("CHAMPAGNE_ROOT"); }
 
 int read_root_file(const std::string& root, const std::string& g, std::vector<uint8_t>* data) {

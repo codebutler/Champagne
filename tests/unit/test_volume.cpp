@@ -15,6 +15,14 @@
 #include "kernel/bsd/vfs/vfs.h"
 #include "test.h"
 
+#ifdef __linux__
+#include <fcntl.h>
+#include <sched.h>
+#include <sys/mount.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 using namespace champagne;
 using namespace champagne::abi;
 using champagne::kernel::bsd::Vfs;
@@ -449,6 +457,181 @@ TEST(directory_volume_keeps_ids) {
     CHECK_EQ(ro->create("/c.txt", 0644), -kEROFS);
     CHECK(!host::fs::exists(dir + "/c.txt"));
 }
+
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+// Runs `body` in a process that may mount, for itself alone. A failed CHECK
+// there fails the test here; skips where the host lets nobody mount.
+void with_mounts(const std::function<void()>& body) {
+    std::fflush(nullptr);
+    pid_t child = ::fork();
+    CHECK(child >= 0);
+    if (child == 0) {
+        uid_t uid = ::getuid();
+        if (::unshare(CLONE_NEWNS | (uid ? CLONE_NEWUSER : 0)) < 0) ::_exit(77);
+        if (uid) {
+            std::string map = "0 " + std::to_string(uid) + " 1";
+            int fd = ::open("/proc/self/uid_map", O_WRONLY);
+            if (fd < 0 || ::write(fd, map.data(), map.size()) != ssize_t(map.size())) ::_exit(77);
+            ::close(fd);
+        }
+        if (::mount("none", "/", nullptr, MS_REC | MS_PRIVATE, nullptr) < 0) ::_exit(77);
+        int before = test::failed_checks();
+        body();
+        std::fflush(nullptr);
+        ::_exit(test::failed_checks() == before ? 0 : 1);
+    }
+    int end = 0;
+    CHECK_EQ(::waitpid(child, &end, 0), child);
+    if (WIFEXITED(end) && WEXITSTATUS(end) == 77) throw test::Skip{"needs to mount"};
+    CHECK_EQ(end, 0);
+}
+
+std::string content(host::Volume& v, const std::string& path) {
+    host::VolumeStat st;
+    if (int r = v.stat(path, &st); r < 0) return "error " + std::to_string(-r);
+    std::string s(size_t(st.size), 0);
+    CHECK_EQ(v.read(path, 0, s.data(), s.size()), int64_t(s.size()));
+    return s;
+}
+void put(host::Volume& v, const std::string& path, const std::string& data) {
+    CHECK_EQ(v.create(path, 0644), 0);
+    CHECK_EQ(v.write(path, 0, data.data(), data.size()), int64_t(data.size()));
+}
+// How many files a host directory has, the volume's own hidden ones too.
+size_t files_in(const std::string& dir) {
+    std::vector<std::string> names;
+    CHECK_EQ(host::fs::list_dir(dir, &names), 0);
+    return names.size();
+}
+
+// Directories of one disk, each a mount of its own in the tree: the device
+// is the same, and the host refuses a rename all the same.
+TEST(directory_volume_saves_across_mounts) {
+    with_mounts([] {
+        std::string d = scratch_dir(), dir = d + "/tree", docs = d + "/docs", state = d + "/ids";
+        for (auto& each : {dir + "/Documents", dir + "/Again", dir + "/tmp", docs}) host::fs::mkdirs(each);
+        CHECK_EQ(::mount(docs.c_str(), (dir + "/Documents").c_str(), nullptr, MS_BIND, nullptr), 0);
+        CHECK_EQ(::mount(docs.c_str(), (dir + "/Again").c_str(), nullptr, MS_BIND, nullptr), 0);
+        CHECK_EQ(host::fs::rename(dir + "/tmp", dir + "/Documents/tmp"), -kEXDEV);
+        auto v = host::directory_volume("Tree", dir, false, state);
+        put(*v, "/Documents/letter", "old");
+        host::VolumeStat st;
+        CHECK_EQ(v->stat("/Documents/letter", &st), 0);
+        uint64_t id = st.id;
+
+        // a safe save, twice
+        for (std::string saved : {"new text", "newer"}) {
+            put(*v, "/tmp/copy", saved);
+            std::vector<uint8_t> fork(3000, 7), got;
+            CHECK_EQ(v->setxattr("/tmp/copy", "com.apple.ResourceFork", fork), 0);
+            CHECK_EQ(v->set_times("/tmp/copy", 1'600'000'000'000'000'000, 1'600'000'001'000'000'000), 0);
+            CHECK_EQ(v->rename("/tmp/copy", "/Documents/letter"), 0);
+            CHECK_EQ(content(*v, "/Documents/letter"), saved);
+            CHECK_EQ(v->stat("/Documents/letter", &st), 0);
+            CHECK_EQ(st.id, id);
+            CHECK_EQ(st.mtime_ns, int64_t(1'600'000'001'000'000'000));
+            CHECK_EQ(st.mode & 0777, 0644u);
+            CHECK_EQ(v->getxattr("/Documents/letter", "com.apple.ResourceFork", &got), 0);
+            CHECK(got == fork);
+            CHECK_EQ(files_in(dir + "/tmp"), size_t(0));
+        }
+        std::string p;
+        CHECK_EQ(v->path_of(id, &p), 0);
+        CHECK_EQ(content(*v, p), std::string("newer"));
+
+        // to a name nobody has: the file keeps its id
+        put(*v, "/tmp/note", "note");
+        CHECK_EQ(v->stat("/tmp/note", &st), 0);
+        id = st.id;
+        CHECK_EQ(v->rename("/tmp/note", "/Documents/note"), 0);
+        CHECK_EQ(v->stat("/Documents/note", &st), 0);
+        CHECK_EQ(st.id, id);
+
+        // the same file by its other mount is not lost
+        CHECK_EQ(v->rename("/Documents/note", "/Again/note"), 0);
+        CHECK_EQ(content(*v, "/Again/note"), std::string("note"));
+
+        // exchange
+        put(*v, "/tmp/a", "at a");
+        CHECK_EQ(v->stat("/tmp/a", &st), 0);
+        uint64_t ida = st.id;
+        CHECK_EQ(v->stat("/Documents/letter", &st), 0);
+        uint64_t idb = st.id;
+        CHECK_EQ(v->exchange("/tmp/a", "/Documents/letter"), 0);
+        CHECK_EQ(content(*v, "/tmp/a"), std::string("newer"));
+        CHECK_EQ(content(*v, "/Documents/letter"), std::string("at a"));
+        CHECK_EQ(v->stat("/tmp/a", &st), 0);
+        CHECK_EQ(st.id, ida);
+        CHECK_EQ(v->stat("/Documents/letter", &st), 0);
+        CHECK_EQ(st.id, idb);
+        CHECK_EQ(v->remove("/tmp/a"), 0);
+        CHECK_EQ(files_in(dir + "/tmp"), size_t(0));
+
+        // a directory is refused, and stays
+        CHECK_EQ(v->mkdir("/tmp/folder", 0755), 0);
+        CHECK_EQ(v->rename("/tmp/folder", "/Documents/folder"), -kEXDEV);
+        CHECK_EQ(v->stat("/tmp/folder", &st), 0);
+    });
+}
+
+// Two disks that number their files alike.
+TEST(directory_volume_ids_of_two_disks) {
+    with_mounts([] {
+        std::string d = scratch_dir(), dir = d + "/tree";
+        for (std::string each : {"/One", "/Two"}) {
+            host::fs::mkdirs(dir + each);
+            CHECK_EQ(::mount("none", (dir + each).c_str(), "tmpfs", 0, "size=64k"), 0);
+        }
+        auto v = host::directory_volume("Tree", dir, false, d + "/ids");
+        put(*v, "/One/a", "one");
+        put(*v, "/Two/a", "two");
+        host::VolumeStat one, two;
+        CHECK_EQ(v->stat("/One/a", &one), 0);
+        CHECK_EQ(v->stat("/Two/a", &two), 0);
+        CHECK(one.id != two.id);
+        for (int opened = 0; opened < 2; opened++) {    // the same the next time
+            std::string p;
+            CHECK_EQ(v->path_of(one.id, &p), 0);
+            CHECK_EQ(p, std::string("/One/a"));
+            CHECK_EQ(v->path_of(two.id, &p), 0);
+            CHECK_EQ(p, std::string("/Two/a"));
+            v = host::directory_volume("Tree", dir, false, d + "/ids");
+        }
+        CHECK_EQ(v->rename("/One/a", "/Two/a"), 0);
+        CHECK_EQ(content(*v, "/Two/a"), std::string("one"));
+        CHECK_EQ(content(*v, "/One/a"), "error " + std::to_string(kENOENT));
+        host::VolumeStat now;
+        CHECK_EQ(v->stat("/Two/a", &now), 0);
+        CHECK_EQ(now.id, two.id);
+    });
+}
+
+// A disk that gets full while a file is copied to it.
+TEST(directory_volume_full_disk_keeps_both_files) {
+    with_mounts([] {
+        std::string d = scratch_dir(), dir = d + "/tree";
+        host::fs::mkdirs(dir + "/Small");
+        CHECK_EQ(::mount("none", (dir + "/Small").c_str(), "tmpfs", 0, "size=64k"), 0);
+        auto v = host::directory_volume("Tree", dir, false, "");
+        std::string big(200'000, 'x');
+        put(*v, "/Small/letter", "old");
+        put(*v, "/big", big);
+        size_t before = files_in(dir + "/Small");
+        CHECK_EQ(v->rename("/big", "/Small/letter"), -kENOSPC);
+        CHECK_EQ(content(*v, "/Small/letter"), std::string("old"));
+        CHECK(content(*v, "/big") == big);
+        CHECK_EQ(v->exchange("/Small/letter", "/big"), -kENOSPC);
+        CHECK_EQ(content(*v, "/Small/letter"), std::string("old"));
+        CHECK(content(*v, "/big") == big);
+        CHECK_EQ(files_in(dir + "/Small"), before);     // no half copy
+        CHECK_EQ(files_in(dir), size_t(2));
+        // and there is room for a small one
+        put(*v, "/note", "new");
+        CHECK_EQ(v->rename("/note", "/Small/letter"), 0);
+        CHECK_EQ(content(*v, "/Small/letter"), std::string("new"));
+    });
+}
+#endif
 
 TEST(directory_volume_extended_attributes) {
     std::string d = scratch_dir(), dir = d + "/tree";

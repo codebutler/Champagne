@@ -188,7 +188,7 @@ public:
             if (hidden(n)) continue;
             std::string p = dir == "/" ? "/" + n : dir + "/" + n;
             FileStat h;
-            if (fs::lstat(host(p), &h) < 0 || !shown(h)) continue;     // links and devices aren't
+            if (look(p, &h) < 0 || !shown(h)) continue;     // links and devices aren't
             VolumeEntry e{n, {}};
             convert(p, h, &e.st);
             entries->push_back(std::move(e));
@@ -289,21 +289,29 @@ public:
         FileStat a, b;
         if (int r = entry(from, &a); r < 0) return r;
         if (int r = parents(to); r < 0) return r;
-        bool over = fs::lstat(host(to), &b) == 0 && a.ino != b.ino;
+        bool over = look(to, &b) == 0 && a.ino != b.ino;
         if (over && !shown(b)) return -kEPERM;          // not over a link
         bool files = over && (a.mode & kS_IFMT) == kS_IFREG && (b.mode & kS_IFMT) == kS_IFREG;
         if (over && (a.mode & kS_IFMT) != (b.mode & kS_IFMT)) return (b.mode & kS_IFMT) == kS_IFDIR ? -kEISDIR : -kENOTDIR;
-        if (int r = fs::rename(host(from), host(to)); r < 0) return r;
-        if (appledouble_) {
+        FileStat now = a;                       // the file that is at `to` then
+        int r = fs::rename(host(from), host(to));
+        if (r == -kEXDEV && (a.mode & kS_IFMT) == kS_IFREG) {
+            r = carry(from, a, to, &now);
+        } else if (r == 0 && appledouble_) {
             if (fs::exists(sidecar(from))) fs::rename(sidecar(from), sidecar(to));
             else fs::unlink(sidecar(to));
         }
-        // the file now at `to` takes the id of the one it replaced
-        if (files) swap_ids(a.ino, b.ino);
-        where_[a.ino] = to;
+        bool copied = now.ino != a.ino;
+        if (r < 0 && !copied) return r;
+        // the file now at `to` takes the id of the one it replaced; a copy
+        // that replaced none, the id of the file it was made of
+        if (files) swap_ids(now.ino, b.ino);
+        else if (copied) swap_ids(now.ino, a.ino);
+        if (copied) where_.erase(a.ino);
+        where_[now.ino] = to;
         own(from);
         own(to);
-        return 0;
+        return r;
     }
 
     int exchange(const std::string& a, const std::string& b) override {
@@ -315,7 +323,21 @@ public:
         if (int r = entry(b, &sb); r < 0) return r;
         if ((sa.mode & kS_IFMT) != kS_IFREG || (sb.mode & kS_IFMT) != kS_IFREG) return -kEINVAL;
         if (sa.ino == sb.ino) return 0;
-        if (int r = swap_paths(host(a), host(b)); r < 0) return r;
+        int r = swap_paths(host(a), host(b));
+        if (r == -kEXDEV) {
+            r = carry_both(a, b);
+            // each path keeps its id, whichever copy it has now
+            for (auto& [path, was] : {std::pair{a, sa.ino}, std::pair{b, sb.ino}}) {
+                FileStat now;
+                if (entry(path, &now) < 0 || now.ino == was) continue;
+                swap_ids(now.ino, was);
+                where_.erase(was);
+                where_[now.ino] = path;
+                own(path);
+            }
+            return r;
+        }
+        if (r < 0) return r;
         if (appledouble_) {
             bool xa = fs::exists(sidecar(a)), xb = fs::exists(sidecar(b));
             if (xa && xb) swap_paths(sidecar(a), sidecar(b));
@@ -386,7 +408,7 @@ public:
         while (!todo.empty() && seen < 200000) {
             std::string d = todo.front();
             todo.pop_front();
-            if (fs::lstat(host(d), &st) < 0 || !shown(st)) continue;
+            if (look(d, &st) < 0 || !shown(st)) continue;
             where_[st.ino] = d;
             if (st.ino == ino) {
                 *path = d;
@@ -449,7 +471,7 @@ private:
         s.exists = true;
         for (auto& n : names) {
             FileStat e;
-            if (hidden(n) || fs::lstat(host(d == "/" ? "/" + n : d + "/" + n), &e) < 0 || !shown(e)) continue;
+            if (hidden(n) || look(d == "/" ? "/" + n : d + "/" + n, &e) < 0 || !shown(e)) continue;
             s.entries[n] = {e.ino, e.mode, e.size, e.mtime_ns};
         }
         return s;
@@ -461,7 +483,7 @@ private:
         auto it = watched_.find(d);
         if (it == watched_.end()) return;
         FileStat e;
-        if (fs::lstat(host(p), &e) == 0 && shown(e) && !hidden(name)) it->second.entries[name] = {e.ino, e.mode, e.size, e.mtime_ns};
+        if (look(p, &e) == 0 && shown(e) && !hidden(name)) it->second.entries[name] = {e.ino, e.mode, e.size, e.mtime_ns};
         else it->second.entries.erase(name);
     }
 
@@ -484,27 +506,59 @@ private:
         uint32_t t = st.mode & kS_IFMT;
         return t == kS_IFREG || t == kS_IFDIR;
     }
+    struct Dir {
+        uint64_t when, dev, disk;           // checked; the host's device; see disk()
+    };
     // Every directory above `p` is a real directory of the tree (not a link
-    // out of it). Checked ones are trusted for a second.
-    int parents(const std::string& p) {
+    // out of it). Checked ones are trusted for a second. `last` is the one
+    // that `p` is in.
+    int parents(const std::string& p, Dir* last = nullptr) {
         if (!valid(p)) return -kENOENT;
         uint64_t now = monotonic_ns();
-        for (size_t i = p.find('/', 1); i != std::string::npos; i = p.find('/', i + 1)) {
-            std::string d = p.substr(0, i);
-            if (auto it = dirs_.find(d); it != dirs_.end() && now - it->second < 1'000'000'000) continue;
+        Dir up{};
+        for (size_t i = 0; i != std::string::npos; i = p.find('/', i + 1)) {
+            std::string d = i ? p.substr(0, i) : "/";
+            if (auto it = dirs_.find(d); it != dirs_.end() && now - it->second.when < 1'000'000'000) {
+                up = it->second;
+                continue;
+            }
             FileStat st;
-            if (int r = fs::lstat(host(d), &st); r < 0) return r;
+            if (int r = i ? fs::lstat(host(d), &st) : fs::stat(dir_, &st); r < 0) return r;
             if ((st.mode & kS_IFMT) != kS_IFDIR) return -kENOTDIR;     // a link counts as none
+            up = {now, st.dev, i ? disk(up, d, st) : 0};
             if (dirs_.size() > 4096) dirs_.clear();
-            dirs_[d] = now;
+            dirs_[d] = up;
+        }
+        if (last) *last = up;
+        return 0;
+    }
+    // What tells the disks in the tree apart: 0 for the one its top is on,
+    // else made of the path the disk begins at, so that it is the same the
+    // next time. `up` is the directory that `p` is in.
+    static uint64_t disk(const Dir& up, const std::string& p, const FileStat& st) {
+        if (st.dev == up.dev) return up.disk;
+        uint64_t h = 0xcbf29ce484222325;    // FNV-1a
+        for (unsigned char c : p) h = (h ^ c) * 0x100000001b3;
+        return h | 1;
+    }
+    // The host's lstat of `p`. Two disks may use the same inode number, so
+    // `ino` is a number made of both outside of the first disk.
+    int look(const std::string& p, FileStat* st) {
+        Dir up;
+        if (int r = parents(p, &up); r < 0) return r;
+        if (int r = fs::lstat(host(p), st); r < 0) return r;
+        if (uint64_t d = p == "/" ? 0 : disk(up, p, *st)) {
+            uint64_t x = st->ino ^ d;       // splitmix64's mixer
+            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9;
+            x = (x ^ (x >> 27)) * 0x94d049bb133111eb;
+            st->ino = (x ^ (x >> 31)) | uint64_t(1) << 63;
         }
         return 0;
     }
     // An existing file or directory at `p`, not a link (-ENOENT then).
     int entry(const std::string& p, FileStat* out = nullptr) {
-        if (int r = parents(p); r < 0) return r;
         FileStat st;
-        if (int r = fs::lstat(host(p), &st); r < 0) return r;
+        if (int r = look(p, &st); r < 0) return r;
         if (!shown(st)) return -kENOENT;
         if (out) *out = st;
         return 0;
@@ -561,6 +615,158 @@ private:
             return r;
         }
         return fs::rename(tmp, b);
+    }
+
+    // ---- from one mount of the tree to another ------------------------------------
+    //
+    // The tree may hold several disks, or several mounts of one. The guest
+    // sees one disk, but the host renames nothing from one mount to another
+    // (EXDEV). A file is then copied to a new one beside its destination,
+    // and that is renamed into place. If anything fails before that, the
+    // guest's files are as they were, and it gets the error.
+    // Directories aren't copied: the guest gets the EXDEV.
+
+    std::string beside(const std::string& p) {
+        return parent_of(host(p)) + std::format("/.champagne-move-{}-{}", monotonic_ns(), ++copies_);
+    }
+
+    // Copies the host file `from` to the new file `to`, down to the disk.
+    // Leaves nothing at `to` when it fails.
+    int copy_whole(const std::string& from, const std::string& to) {
+        int in = fs::open(from, kO_RDONLY | kO_NOFOLLOW, 0);
+        if (in < 0) return in;
+        FileStat st;
+        int r = fs::fstat(in, &st);
+        int out = r < 0 ? r : fs::open(to, kO_WRONLY | kO_CREAT | kO_EXCL | kO_NOFOLLOW, 0600);
+        if (out < 0) {
+            fs::close(in);
+            return out;
+        }
+        std::vector<uint8_t> buf(size_t(1) << 18);
+        while (r == 0) {
+            int64_t n = fs::read(in, buf.data(), buf.size());
+            if (n < 0) r = int(n);
+            if (n <= 0) break;
+            for (int64_t put = 0; put < n && r == 0;) {
+                int64_t w = fs::write(out, buf.data() + put, size_t(n - put));
+                if (w <= 0) r = w < 0 ? int(w) : -kEIO;
+                else put += w;
+            }
+        }
+        if (r == 0 && !appledouble_) r = copy_attributes(from, to);
+        if (r == 0) {
+            // (a disk that keeps no modes or times can't keep these)
+            fs::chmod(to, st.mode & 07777);
+            fs::utimes(to, st.atime_ns, st.mtime_ns);
+            r = fs::fsync(out);
+        }
+        fs::close(in);
+        int closed = fs::close(out);
+        if (r == 0) r = closed;
+        if (r < 0) fs::unlink(to);
+        return r;
+    }
+
+    int copy_attributes(const std::string& from, const std::string& to) {
+        std::vector<std::string> names;
+        if (int r = fs::listxattr(from, &names); r < 0) return r == -kENOTSUP ? 0 : r;
+        for (auto& n : names) {
+            std::vector<uint8_t> value;
+            if (int64_t r = fs::getxattr(from, n, &value); r < 0) return int(r);
+            int r = fs::setxattr(to, n, value);
+            // Where the disk keeps none, or the host lets nobody set this
+            // one, the file goes without, as one written there would. Not
+            // without its resource fork: that is content.
+            if ((r == -kENOTSUP || r == -kEPERM) && n != kResourceFork) continue;
+            if (r < 0) return r;
+        }
+        return 0;
+    }
+
+    // A copy that waits beside its destination, with its AppleDouble file.
+    struct Copy {
+        std::string file, sidecar;
+    };
+    int copy_beside(const std::string& from, const std::string& to, Copy* c) {
+        std::string file = beside(to), side = beside(to);
+        if (int r = copy_whole(host(from), file); r < 0) return r;
+        c->file = file;
+        if (!has_sidecar(from)) return 0;
+        if (int r = copy_whole(sidecar(from), side); r < 0) {
+            discard(*c);
+            return r;
+        }
+        c->sidecar = side;
+        return 0;
+    }
+    void discard(const Copy& c) {
+        if (!c.file.empty()) fs::unlink(c.file);
+        if (!c.sidecar.empty()) fs::unlink(c.sidecar);
+    }
+    // Gives the copy the name `to`: in one step, for the file.
+    int put_in_place(const Copy& c, const std::string& to) {
+        if (int r = fs::rename(c.file, host(to)); r < 0) return r;
+        if (!c.sidecar.empty()) fs::rename(c.sidecar, sidecar(to));
+        else if (appledouble_) fs::unlink(sidecar(to));
+        // the name is on the disk before the other file goes
+        if (int fd = fs::open(parent_of(host(to)), kO_RDONLY | kO_DIRECTORY, 0); fd >= 0) {
+            fs::fsync(fd);
+            fs::close(fd);
+        }
+        return 0;
+    }
+    bool has_sidecar(const std::string& p) const {
+        FileStat st;
+        return appledouble_ && fs::lstat(sidecar(p), &st) == 0 && (st.mode & kS_IFMT) == kS_IFREG;
+    }
+
+    // Moves the file `a` at `from` to `to`, on another mount. `now` is the
+    // file at `to` once there is a copy in place, whatever is returned.
+    int carry(const std::string& from, const FileStat& a, const std::string& to, FileStat* now) {
+        // Nothing is copied out of a directory that the file can't leave.
+        std::string probe = beside(from);
+        int fd = fs::open(probe, kO_WRONLY | kO_CREAT | kO_EXCL | kO_NOFOLLOW, 0600);
+        if (fd < 0) return fd;
+        fs::close(fd);
+        if (int r = fs::unlink(probe); r < 0) return r;
+        Copy c;
+        if (int r = copy_beside(from, to, &c); r < 0) return r;
+        if (int r = put_in_place(c, to); r < 0) {
+            discard(c);
+            return r;
+        }
+        if (int r = entry(to, now); r < 0) return r;
+        // One directory may be mounted twice, and `from` and `to` be one
+        // name: what is there now is the copy.
+        FileStat left;
+        if (entry(from, &left) < 0 || left.ino != a.ino) return 0;
+        bool side = has_sidecar(from);
+        if (int r = fs::unlink(host(from)); r < 0) return r;
+        if (side) fs::unlink(sidecar(from));
+        return 0;
+    }
+
+    // Exchanges two files of different mounts. Both names are there at every
+    // moment, and nothing goes before its copy is on the disk.
+    int carry_both(const std::string& a, const std::string& b) {
+        Copy ca, cb;                                    // of `a`, for `b`; of `b`, for `a`
+        if (int r = copy_beside(a, b, &ca); r < 0) return r;
+        int r = copy_beside(b, a, &cb);
+        if (r == 0) r = put_in_place(cb, a);
+        if (r < 0) {
+            discard(ca);
+            discard(cb);
+            return r;
+        }
+        if (r = put_in_place(ca, b); r == 0) return 0;
+        // `a` back. If that fails too, what it held stays beside `b`.
+        Copy back{beside(a), ca.sidecar.empty() ? "" : beside(a)};
+        if (copy_whole(ca.file, back.file) == 0 &&
+            (ca.sidecar.empty() || copy_whole(ca.sidecar, back.sidecar) == 0) && put_in_place(back, a) == 0)
+            discard(ca);
+        else
+            discard(back);
+        return r;
     }
 
     void convert(const std::string& path, const FileStat& h, VolumeStat* st) {
@@ -662,7 +868,8 @@ private:
     std::unordered_map<uint64_t, uint64_t> to_id_, to_ino_;
     std::unordered_map<uint64_t, std::string> where_;      // last path each inode was seen at
     std::vector<Fd> fds_;
-    std::unordered_map<std::string, uint64_t> dirs_;      // checked directories, when
+    uint64_t copies_ = 0;                                  // names given by beside()
+    std::unordered_map<std::string, Dir> dirs_;           // checked directories
     std::map<std::string, Snapshot> watched_;             // what the watched directories held
 };
 

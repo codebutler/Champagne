@@ -16,6 +16,7 @@ struct Case {
 };
 std::vector<Case>& registry();
 void fail(const char* file, int line, const std::string& msg);
+int failed_checks();                    // so far
 // The Snow Leopard root (CHAMPAGNE_ROOT), or empty: tests that need it skip.
 std::string guest_root();
 // Reads guest path g from the root (a directory or a root image); -errno.
