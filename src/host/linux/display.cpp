@@ -330,7 +330,7 @@ private:
     void drop_refused();
     void get_pasted();
     void read_pasted();
-    void end_pasted(std::optional<std::string> text);
+    void end_pasted(std::optional<std::string> text, bool is_read = true);
 
     std::pair<double, double> guest_point();
     void mouse(int etype, int clicks);
@@ -1076,10 +1076,11 @@ void LinuxDisplay::drop_refused() {
 // does not have it yet and copied nothing itself since. If there is none the
 // guest hears that: what it has from before is not to be pasted.
 void LinuxDisplay::get_pasted() {
+    if (pasting_ >= 0) return;
     // It copied something while another program was used: now that can be offered,
     // unless what the clipboard has is not what it had before.
     if (refused_ && (!clipboard_ || clipboard_->types.empty())) return offer(offered_);
-    if (unanswered_ || !clipboard_ || pasting_ >= 0) return;
+    if (unanswered_ || !clipboard_) return;
     {
         std::lock_guard g(mutex_);
         if (copy_is_new_) return;
@@ -1110,23 +1111,24 @@ void LinuxDisplay::read_pasted() {
     while ((n = ::read(pasting_, part, sizeof part)) > 0 && pasted_.size() <= kMostText)
         pasted_.append(part, size_t(n));
     if (n == 0) end_pasted(std::move(pasted_));
-    else if (n > 0 || errno != EAGAIN || Clock::now() >= paste_until_) end_pasted(std::string());
+    else if (n > 0 || errno != EAGAIN || Clock::now() >= paste_until_) end_pasted(std::string(), false);
 }
 
-void LinuxDisplay::end_pasted(std::optional<std::string> text) {
+// Without `is_read` there may have been a text: nobody knows what it was.
+void LinuxDisplay::end_pasted(std::optional<std::string> text, bool is_read) {
     if (pasting_ >= 0) ::close(pasting_);
     pasting_ = -1;
     if (text && refused_) {
-        if (*text == known_) {
+        if (is_read && *text == known_) {
             offer(offered_);
             text.reset();
         } else {
-            // Another program has copied since: that is the last one.
+            // Another program has copied since, or may have: that is the last one.
             drop_refused();
             taken_ = true;
         }
     }
-    if (text) known_ = *text;
+    if (text && is_read) known_ = *text;
     with_input([&](Input& in) {
         if (in.paste) in.paste(std::move(text));
     });
