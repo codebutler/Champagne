@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "kernel/kernel.h"
@@ -61,6 +62,7 @@ private:
     std::optional<Tool> start(bool copies);
     std::optional<Tool> spare(std::optional<Tool>& kept, bool copies);
     static void drop(Tool& t);
+    void give_up(Tool& t);
 
     kernel::Kernel& k_;
     Bootstrap& bootstrap_;
@@ -77,6 +79,7 @@ private:
     size_t sent_ = 0;
     uint64_t given_at_ = 0;
     int giver_ = 0;                     // the pbcopy that set `text_`
+    std::set<int> late_;                // those before it that were given up
     std::optional<std::string> next_;
     bool lacks_ = false;
     uint64_t asked_at_ = 0;             // when the host was asked for `next_`

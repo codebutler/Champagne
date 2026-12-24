@@ -12,6 +12,7 @@
 #include "host/host.h"
 #include "kernel/bsd/vfs/vfs.h"
 #include "kernel/task.h"
+#include "kernel/thread.h"
 
 namespace champagne::services {
 
@@ -325,9 +326,17 @@ bool Bootstrap::look_after_jobs() {
             taken += p->seqno;
             neglects |= !p->queue.empty() || (job.attended && !attends);
         }
+        uint64_t ran = 0;
+        bool can_run = false;
+        if (const kernel::Task* t = k_.find_task(pid))
+            for (const auto& thread : t->threads) {
+                ran += thread->cpu_ns;
+                can_run |= thread->run == kernel::Thread::State::Runnable;
+            }
         if (!neglects || taken != job.taken) job.neglected = 0;
-        else job.neglected += passed;
+        else job.neglected += (ran > job.ran ? ran - job.ran : 0) + (can_run ? 0 : passed / 3);
         job.taken = taken;
+        job.ran = ran;
         any |= neglects;
         if (job.neglected > job.patience * (taken ? 1 : 2)) hung.push_back(pid);
     }

@@ -23,9 +23,12 @@ public:
     explicit Bootstrap(kernel::Kernel& k);
     void register_name(const std::string& name, PortRef port) { registry_[name] = std::move(port); }
     // Lets a job start that does not by default. With `patience` (ns) it has to
-    // attend to its services: one that leaves a message lying for that long, or
-    // looks for none, is ended and does not start again. Who waits for it goes
-    // on as if it were not allowed. Until its first message it has twice that.
+    // attend to its services: one that leaves a message lying, or looks for
+    // none, while it runs for that long is ended and does not start again. Who
+    // waits for it goes on as if it were not allowed. What counts is the time
+    // it had, so that a busy host does not end it, and a third of the time in
+    // which it waits for something else. Until its first message it has twice
+    // that. For jobs with one service: any that it does not look at counts.
     void allow(const std::string& label, uint64_t patience = 0) {
         allowed_.insert(label);
         patience_[label] = patience;
@@ -73,7 +76,8 @@ private:
         uint64_t patience = 0;
         bool attended = false;              // it was seen waiting for messages
         uint32_t taken = 0;                 // the messages it has taken
-        uint64_t neglected = 0;             // for how long it has taken none
+        uint64_t ran = 0;                   // for how long its threads have run
+        uint64_t neglected = 0;             // for how long of it it has taken none
     };
     std::map<int, Launched> launched_;          // the jobs that run, by pid
     std::map<std::string, uint64_t> patience_;  // by label

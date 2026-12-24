@@ -64,6 +64,12 @@ void Pasteboard::drop(Tool& t) {
     t.fd = -1;
 }
 
+// What it was to do is not to happen later either.
+void Pasteboard::give_up(Tool& t) {
+    drop(t);
+    if (kernel::Task* task = k_.find_task(t.pid)) k_.task_exit(*task, 128 + 9);
+}
+
 bool Pasteboard::poll() {
     const uint64_t now = host::monotonic_ns();
     look(now);
@@ -102,7 +108,8 @@ void Pasteboard::look(uint64_t now) {
     if (!next_spare_) next_spare_ = now + kFirstSpare;
     if (board->change == seen_) return;
     seen_ = board->change;
-    const bool is_guests = board->owner != giver_;
+    // The server may still have a text of the host's that was given up.
+    const bool is_guests = board->owner != giver_ && !late_.contains(board->owner);
     // What the host waits for comes even if its own text is there by now.
     if (is_guests || changed_at_) changed_at_ = now;
     if (is_guests) {
@@ -183,7 +190,12 @@ void Pasteboard::give(uint64_t now) {
         const bool stuck = now - given_at_ > kGiveUp;
         if (k_.find_task(giving_->pid) && !stuck) return;
         CHP_LOG(Pasteboard, "[pasteboard] {} bytes from the host{}", sent_, stuck ? ": given up" : "");
-        drop(*giving_);
+        if (stuck) {
+            late_.insert(giving_->pid);
+            give_up(*giving_);
+        } else {
+            drop(*giving_);
+        }
         giving_.reset();
         if (const auto board = general(); !stuck && board && board->owner == giver_) {
             shared_ = std::move(text_);
@@ -224,7 +236,8 @@ void Pasteboard::take(uint64_t now) {
     while ((n = host::fs::read(taking_->fd, part, sizeof part)) > 0 && taken_.size() <= kMostText)
         taken_.append(part, size_t(n));
     if (n == -abi::kEAGAIN && now - taken_at_ < kGiveUp) return;
-    drop(*taking_);
+    if (n == 0) drop(*taking_);
+    else give_up(*taking_);
     taking_.reset();
     CHP_LOG(Pasteboard, "[pasteboard] {} bytes from the guest", taken_.size());
     if (changed_at_) return;        // there is more already

@@ -366,6 +366,7 @@ private:
     std::set<uint32_t> closed_;
     std::shared_ptr<Copy> copy_;        // what the guest copied last
     bool copy_is_new_ = false;          // it goes on the clipboard
+    bool copied_again_ = false;         // before it was known what the one before is
 
     std::map<uint32_t, HostWindow> windows_;
     std::vector<HostWindow*> popups_;   // shown, each over the one before
@@ -951,9 +952,9 @@ void LinuxDisplay::left() {
 void LinuxDisplay::copying() {
     {
         std::lock_guard g(mutex_);
-        // It is still being said what the one before is.
-        if (copy_ && !copy_->is_known()) return;
-        copy_ = std::make_shared<Copy>();
+        // It is still being said what the one before is: that will be this.
+        if (copy_ && !copy_->is_known()) copied_again_ = true;
+        else copy_ = std::make_shared<Copy>();
         copy_is_new_ = true;
     }
     wake();
@@ -972,10 +973,19 @@ void LinuxDisplay::copied(std::optional<std::string> text) {
 
 void LinuxDisplay::offer_copied() {
     std::shared_ptr<Copy> copy;
+    bool again;
     {
         std::lock_guard g(mutex_);
         if (!std::exchange(copy_is_new_, false)) return;
+        again = std::exchange(copied_again_, false);
         copy = copy_;
+    }
+    if (copy == offered_) {
+        // Another program has copied since, which is newer, unless the guest
+        // did so once more.
+        const bool is_replaced = taken_ && !source_;
+        if (is_replaced ? !again : copy->may_be_text()) return;
+        if (is_replaced) taken_ = false;
     }
     offer(copy);
 }
