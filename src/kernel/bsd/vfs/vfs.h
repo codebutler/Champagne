@@ -143,6 +143,7 @@ public:
     int64_t pread(const VolumeFile& f, void* buf, size_t n, int64_t off);
     int64_t pwrite(const VolumeFile& f, const void* buf, size_t n, int64_t off);
     int ftruncate(const VolumeFile& f, int64_t size);
+    int fsync(const VolumeFile& f);
     int fstat(const VolumeFile& f, host::FileStat* st);
     // volfs on any file system: the guest path of id `id` on the one whose
     // fsid starts with `dev`.

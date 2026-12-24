@@ -18,6 +18,8 @@
 //   read(path, offset, length)   -> Uint8Array (shorter at the end of the file)
 //   write(path, offset, bytes)   -> bytes written (default: all)
 //   truncate(path, size)  setTimes(path, atimeNs, mtimeNs)
+//   sync(path)                   optional: return once all that was written to the file is safe
+//                                on the disk, or throw. Without it, the guest's fsync answers at once.
 //   create(path, mode)    mkdir(path, mode)    remove(path)    rmdir(path)
 //   rename(from, to)             over an existing file, `to` keeps that file's id
 //   exchange(a, b)               swap contents; each keeps its id
@@ -75,7 +77,8 @@ async function answer(volume, request, data, capacity) {
     case 'info': {
       const i = await volume.info();
       return [0, encoder.encode(JSON.stringify({ name: String(i.name), readOnly: !!i.readOnly,
-        totalBytes: Math.max(0, Math.floor(Number(i.totalBytes || 0))), freeBytes: Math.max(0, Math.floor(Number(i.freeBytes || 0))) }))];
+        totalBytes: Math.max(0, Math.floor(Number(i.totalBytes || 0))), freeBytes: Math.max(0, Math.floor(Number(i.freeBytes || 0))),
+        syncs: typeof volume.sync === 'function' }))];
     }
     case 'stat': {
       const out = new Uint8Array(STAT);
@@ -111,6 +114,7 @@ async function answer(volume, request, data, capacity) {
     }
     case 'truncate': await volume.truncate(path, Number(request.size)); return [0, null];
     case 'setTimes': await volume.setTimes(path, BigInt(request.atime), BigInt(request.mtime)); return [0, null];
+    case 'sync': await volume.sync(path); return [0, null];
     case 'create': await volume.create(path, request.mode); return [0, null];
     case 'mkdir': await volume.mkdir(path, request.mode); return [0, null];
     case 'remove': await volume.remove(path); return [0, null];
@@ -290,6 +294,7 @@ export class MemoryVolume {
     n.mtimeNs = mtimeNs;
     this.#changed(n, false);
   }
+  async sync(p) { this.#get(p); }               // (memory: there is no disk)
   async create(p, mode) {
     this.#writable();
     this.#parent(p);

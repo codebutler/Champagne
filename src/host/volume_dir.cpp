@@ -235,6 +235,23 @@ public:
         return r;
     }
 
+    int sync(const std::string& path) override {
+        if (ro_) return 0;                      // nothing was written
+        int fd = descriptor(path, true);
+        if (fd == -kEACCES) fd = descriptor(path, false);       // one the user may only read
+        if (fd < 0) return fd;
+        if (int r = fs::fsync(fd); r < 0) return r;
+        if (has_sidecar(path)) {
+            int side = fs::open(sidecar(path), kO_RDWR | kO_NOFOLLOW, 0);
+            if (side < 0) return side;
+            int r = fs::fsync(side);
+            fs::close(side);
+            if (r < 0) return r;
+        }
+        names_on_disk(path);                    // a new file's name
+        return 0;
+    }
+
     int create(const std::string& path, uint32_t mode) override {
         if (ro_) return -kEROFS;
         if (!valid(path) || path == "/" || hidden(leaf_of(path))) return -kEINVAL;
@@ -709,11 +726,15 @@ private:
         if (!c.sidecar.empty()) fs::rename(c.sidecar, sidecar(to));
         else if (appledouble_) fs::unlink(sidecar(to));
         // the name is on the disk before the other file goes
-        if (int fd = fs::open(parent_of(host(to)), kO_RDONLY | kO_DIRECTORY, 0); fd >= 0) {
-            fs::fsync(fd);
-            fs::close(fd);
-        }
+        names_on_disk(to);
         return 0;
+    }
+    // Puts the directory `p` is in on the disk, where the host can.
+    void names_on_disk(const std::string& p) const {
+        int fd = fs::open(parent_of(host(p)), kO_RDONLY | kO_DIRECTORY, 0);
+        if (fd < 0) return;
+        fs::fsync(fd);
+        fs::close(fd);
     }
     bool has_sidecar(const std::string& p) const {
         FileStat st;

@@ -244,6 +244,11 @@ int Vfs::ftruncate(const VolumeFile& f, int64_t size) {
     return f.vol->truncate(f.path, size);
 }
 
+int Vfs::fsync(const VolumeFile& f) {
+    int r = f.vol->sync(f.path);
+    return r == -kENOENT ? 0 : r;       // removed while open: nothing of it is owed to the disk
+}
+
 int Vfs::fstat(const VolumeFile& f, host::FileStat* st) {
     Mount* m = mount_of(f.guest);
     if (!m) return -kENOENT;

@@ -72,6 +72,12 @@ export interface Volume {
   write(path: string, offset: number, bytes: Uint8Array): Promise<number | void> | number | void;
   truncate(path: string, size: number): Promise<void> | void;
   setTimes(path: string, atimeNs: bigint, mtimeNs: bigint): Promise<void> | void;
+  /**
+   * Optional: the guest's fsync. Return once all that was written to the file is
+   * safe on the disk; throw (ENOSPC, EIO, ...) if it can't be, and the guest gets
+   * that error. Without this method the guest's fsync answers at once.
+   */
+  sync?(path: string): Promise<void> | void;
   /** A new empty file: EEXIST if the name is taken. */
   create(path: string, mode: number): Promise<void> | void;
   mkdir(path: string, mode: number): Promise<void> | void;
@@ -171,6 +177,7 @@ export declare class MemoryVolume implements Volume {
   write(path: string, offset: number, bytes: Uint8Array): Promise<number>;
   truncate(path: string, size: number): Promise<void>;
   setTimes(path: string, atimeNs: bigint, mtimeNs: bigint): Promise<void>;
+  sync(path: string): Promise<void>;
   create(path: string, mode: number): Promise<void>;
   mkdir(path: string, mode: number): Promise<void>;
   remove(path: string): Promise<void>;

@@ -128,6 +128,13 @@ public:
         nodes_[p].mtime = mtime;
         return 0;
     }
+    std::vector<std::string> synced;
+    int sync_error = 0;
+    int sync(const std::string& p) override {
+        if (!nodes_.count(p)) return -kENOENT;
+        synced.push_back(p);
+        return sync_error;
+    }
     int create(const std::string& p, uint32_t) override {
         if (ro_) return -kEROFS;
         if (nodes_.count(p)) return -kEEXIST;
@@ -337,6 +344,34 @@ TEST(volume_open_files_follow_renames) {
     CHECK_EQ(w.fake->nodes_["/dir/b.txt"].data, std::string("x"));
     CHECK_EQ(w.vfs->rename("/Volumes/Fake/dir", "/Volumes/Fake/Folder"), 0);
     CHECK_EQ(f->path, std::string("/Folder/b.txt"));
+}
+
+TEST(volume_fsync_asks_the_volume) {
+    World w;
+    std::shared_ptr<VolumeFile> f;
+    CHECK_EQ(w.vfs->open_volume_file("/Volumes/Fake/a.txt", kO_RDWR | kO_CREAT, 0644, &f), 0);
+    CHECK_EQ(w.vfs->pwrite(*f, "x", 1, 0), int64_t(1));
+    CHECK(w.fake->synced.empty());
+    CHECK_EQ(w.vfs->fsync(*f), 0);
+    CHECK_EQ(w.vfs->rename("/Volumes/Fake/a.txt", "/Volumes/Fake/b.txt"), 0);
+    w.fake->sync_error = -kENOSPC;
+    CHECK_EQ(w.vfs->fsync(*f), -kENOSPC);           // the guest hears it
+    CHECK(w.fake->synced == (std::vector<std::string>{"/a.txt", "/b.txt"}));
+    CHECK_EQ(w.vfs->remove("/Volumes/Fake/b.txt", false), 0);
+    CHECK_EQ(w.vfs->fsync(*f), 0);                  // an open file that was removed
+}
+
+TEST(directory_volume_syncs_a_file) {
+    std::string d = scratch_dir(), dir = d + "/tree";
+    host::fs::mkdirs(dir);
+    auto v = host::directory_volume("Tree", dir, false, "");
+    CHECK_EQ(v->create("/doc.txt", 0644), 0);
+    CHECK_EQ(v->write("/doc.txt", 0, "one", 3), int64_t(3));
+    CHECK_EQ(v->sync("/doc.txt"), 0);
+    CHECK_EQ(v->setxattr("/doc.txt", "com.apple.FinderInfo", std::vector<uint8_t>(32, 1)), 0);
+    CHECK_EQ(v->sync("/doc.txt"), 0);               // with its AppleDouble file, where it has one
+    CHECK_EQ(v->sync("/none"), -kENOENT);
+    CHECK_EQ(host::directory_volume("Tree", dir, true, "")->sync("/doc.txt"), 0);
 }
 
 TEST(volume_read_only_answers_erofs) {

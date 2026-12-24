@@ -102,6 +102,7 @@ public:
         v.read_only = j.find("\"readOnly\":true") != std::string::npos;
         v.total_bytes = uint64_t(std::strtoull(number_field(j, "totalBytes").c_str(), nullptr, 10));
         v.free_bytes = uint64_t(std::strtoull(number_field(j, "freeBytes").c_str(), nullptr, 10));
+        syncs_ = j.find("\"syncs\":true") != std::string::npos;
         return v;
     }
 
@@ -167,6 +168,10 @@ public:
     int set_times(const std::string& path, int64_t atime_ns, int64_t mtime_ns) override {
         return call(req("setTimes", path, std::format(",\"atime\":\"{}\",\"mtime\":\"{}\"", atime_ns, mtime_ns)), nullptr);
     }
+
+    // Asked only of a page that says it can: one that can't would answer
+    // ENOTSUP, which the guest couldn't tell from a disk that can't.
+    int sync(const std::string& path) override { return syncs_ ? call(req("sync", path), nullptr) : 0; }
 
     int create(const std::string& path, uint32_t mode) override {
         return call(req("create", path, std::format(",\"mode\":{}", mode)), nullptr);
@@ -292,6 +297,7 @@ private:
 
     int index_;
     size_t cap_;
+    bool syncs_ = false;            // info: the page's volume has a sync method
 };
 
 }  // namespace

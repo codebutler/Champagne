@@ -32,6 +32,7 @@ in it. Each call returns 0 (or a count) or a negative Darwin errno.
 | `open` | The guest opens an existing file, for reading or writing: the volume may refuse with `EROFS` or `EACCES`. Nothing is held open |
 | `read`, `write` | A range of a file |
 | `truncate`, `set_times` | |
+| `sync` | (Optional.) The guest's `fsync`, `fdatasync` or `fcntl(F_FULLFSYNC)` of a file: answer once all that was written to it is safe on the disk, or with the error, which the guest gets. A volume without it answers at once |
 | `create`, `mkdir` | A new empty file (`EEXIST` if the name is taken), a new directory |
 | `remove`, `rmdir` | A file, an empty directory |
 | `rename` | In one step. Over an existing file, the file at the destination **keeps the replaced file's id** |
@@ -241,7 +242,7 @@ stat record is 56 bytes:
 
 | `op` | Request fields | Result | Reply |
 | --- | --- | --- | --- |
-| `info` | | 0 | JSON `{ name, readOnly, totalBytes, freeBytes }` |
+| `info` | | 0 | JSON `{ name, readOnly, totalBytes, freeBytes, syncs }` |
 | `stat` | `path` | 0 | a stat record |
 | `list` | `path`, `start` | entries in this reply | u32 1 if more follow, then per entry: u16 name length, the UTF-8 name, a stat record. Repeated with `start` advanced until no more follow |
 | `open` | `path`, `write` | 0 | |
@@ -249,6 +250,7 @@ stat record is 56 bytes:
 | `write` | `path`, `offset`; data | bytes written | |
 | `truncate` | `path`, `size` | 0 | |
 | `setTimes` | `path`, `atime`, `mtime` | 0 | |
+| `sync` | `path` | 0 | (sent only when `info` said `syncs`: the page's volume has the method) |
 | `create`, `mkdir` | `path`, `mode` | 0 | |
 | `remove`, `rmdir` | `path` | 0 | |
 | `rename`, `exchange` | `path`, `to` | 0 | |

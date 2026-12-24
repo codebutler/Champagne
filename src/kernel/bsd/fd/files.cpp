@@ -414,10 +414,14 @@ int64_t sys_truncate(Sys& s) {
     return 0;
 }
 
-int64_t sys_fsync(Sys& s) {
-    s.p.fd(s.iarg(0));
+// fsync, fdatasync and fcntl(F_FULLFSYNC): a file on a volume waits for the
+// volume, and the guest gets its error. The overlay is the session's own.
+int64_t sync_file(Sys& s, const FileDescription& f) {
+    if (f.vfile) check(s.k.vfs().fsync(*f.vfile));
     return 0;
 }
+
+int64_t sys_fsync(Sys& s) { return sync_file(s, *s.p.fd(s.iarg(0))); }
 
 // ---- POSIX shared memory -----------------------------------------------------------
 
@@ -502,8 +506,10 @@ int64_t sys_fcntl(Sys& s) {
     case 7:                                         // F_GETLK: unlocked
         s.mem.store<int16_t>(arg + 20, 2);
         return 0;
+    case 51:                                        // F_FULLFSYNC
+        return sync_file(s, *f);
     case 5: case 6: case 8: case 9: case 40: case 41: case 42: case 43: case 44: case 45: case 46:
-    case 47: case 48: case 51: case 55: case 59: case 62:
+    case 47: case 48: case 55: case 59: case 62:
         return 0;
     default:
         CHP_LOG(File, "fcntl cmd {}", cmd);

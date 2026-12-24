@@ -177,6 +177,10 @@ public:
     virtual int64_t write(const std::string& path, int64_t offset, const void* buf, size_t n) = 0;
     virtual int truncate(const std::string& path, int64_t size) = 0;
     virtual int set_times(const std::string& path, int64_t atime_ns, int64_t mtime_ns) = 0;
+    // fsync: returns once everything written to the file is where a power
+    // cut can't take it, or says why it isn't. A volume whose writes are
+    // that safe already, or that can't tell, keeps this one.
+    virtual int sync(const std::string& path) { return 0; }
 
     // A new empty file (-EEXIST if `path` exists), or a new directory.
     virtual int create(const std::string& path, uint32_t mode) = 0;
