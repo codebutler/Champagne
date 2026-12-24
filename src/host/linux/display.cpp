@@ -44,6 +44,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -317,6 +318,7 @@ private:
     void entered(HostWindow* w);
     void left();
     void press_key(uint32_t code, bool down);
+    void release_all_but(std::span<const uint32_t> still);
     void send_key(uint32_t code, int mac, bool down);
     void shortcut(int mac, uint32_t ch, uint32_t flags);
     void close_menus();
@@ -387,6 +389,8 @@ private:
     std::string own_type_;              // offered with what is copied here, to know it by
     wl_data_source* source_ = nullptr;  // the last one, unless it was refused or replaced
     std::set<wl_data_source*> sources_; // while there is one, the clipboard is the guest's
+    std::string source_type_;           // the type only `source_` has
+    int offers_ = 0;
     int unanswered_ = 0;                // the compositor has not said whether it takes it
     std::shared_ptr<Copy> offered_;     // what it has; whether that was ever taken, or not at all
     bool taken_ = false, refused_ = false;
@@ -920,6 +924,14 @@ void LinuxDisplay::press_key(uint32_t code, bool down) {
     send_key(code, mac, down);
 }
 
+// Those of the held keys that are not among `still` were released where nobody
+// said so.
+void LinuxDisplay::release_all_but(std::span<const uint32_t> still) {
+    const auto held = held_;
+    for (const auto& [code, mac] : held)
+        if (std::find(still.begin(), still.end(), code) == still.end()) press_key(code, false);
+}
+
 // A window has the keyboard, or, with nullptr, one that is gone by now.
 void LinuxDisplay::entered(HostWindow* w) {
     focus_ = w;
@@ -942,8 +954,7 @@ void LinuxDisplay::left() {
     leaving_.reset();
     active_ = false;
     repeat_at_.reset();
-    for (const auto& [code, mac] : held_) send_key(code, mac, false);
-    held_.clear();
+    release_all_but({});
     close_menus();
 }
 
@@ -1032,19 +1043,27 @@ void LinuxDisplay::offer(std::shared_ptr<Copy> copy) {
                 wl_callback_destroy(callback);
                 LinuxDisplay& d = *static_cast<LinuxDisplay*>(data);
                 if (--d.unanswered_) return;
-                d.taken_ |= d.source_ != nullptr;
+                // One it takes is the selection by now. That it refuses one a
+                // compositor need not say: it does not hold up the others'.
                 d.refused_ = !d.taken_;
+                if (d.refused_) d.sources_.erase(d.source_);
             },
     };
-    // The one before is cancelled by this one.
+    // The one before is cancelled by this one, unless it was refused.
+    wl_data_source* const refused = refused_ ? source_ : nullptr;
     source_ = wl_data_device_manager_create_data_source(data_manager_);
+    source_type_ = std::format("{}.{}", own_type_, ++offers_);
     sources_.insert(source_);
     wl_data_source_add_listener(source_, &kSource, new Offered{*this, copy});
     if (copy->may_be_text())
         for (const char* type : kTextTypes) wl_data_source_offer(source_, type);
-    wl_data_source_offer(source_, own_type_.c_str());
+    wl_data_source_offer(source_, source_type_.c_str());
     wl_data_device_set_selection(data_, source_, serial_);
-    if (offered_ != copy) taken_ = false;
+    if (refused) {
+        delete static_cast<Offered*>(wl_data_source_get_user_data(refused));
+        wl_data_source_destroy(refused);
+    }
+    taken_ = false;
     offered_ = std::move(copy);
     refused_ = false;
     unanswered_++;
@@ -1127,8 +1146,10 @@ void LinuxDisplay::listen_to_clipboard() {
                 LinuxDisplay& d = of(data);
                 // One without any types: there is nothing.
                 d.clipboard_ = offer ? std::move(d.new_offer_) : std::make_unique<Offer>();
-                const bool is_own = d.clipboard_->types.contains(d.own_type_);
-                d.taken_ |= is_own;
+                const auto& types = d.clipboard_->types;
+                const bool is_own = std::any_of(types.begin(), types.end(),
+                                                [&](const auto& t) { return t.starts_with(d.own_type_); });
+                if (types.contains(d.source_type_)) d.taken_ = true, d.refused_ = false;
                 // What was copied here the guest has.
                 if (is_own || !d.sources_.empty()) d.clipboard_.reset();
             },
@@ -1266,8 +1287,9 @@ void LinuxDisplay::listen_to_seat() {
         .keymap = [](void* data, wl_keyboard*, uint32_t, int32_t fd,
                      uint32_t size) { of(data).keyboard_.set_keymap(fd, size); },
         .enter =
-            [](void* data, wl_keyboard*, uint32_t serial, wl_surface* surface, wl_array*) {
+            [](void* data, wl_keyboard*, uint32_t serial, wl_surface* surface, wl_array* keys) {
                 of(data).serial_ = serial;
+                of(data).release_all_but({static_cast<const uint32_t*>(keys->data), keys->size / sizeof(uint32_t)});
                 of(data).entered(of(data).on(surface));
             },
         .leave =
@@ -1380,7 +1402,9 @@ int LinuxDisplay::run(std::function<int()> work) {
         read_pasted();
         if (leaving_ && Clock::now() >= *leaving_) left();
         if (repeat_at_ && Clock::now() >= *repeat_at_) {
-            *repeat_at_ += milliseconds(1000 / std::max(repeat_rate_, 1));
+            // After a halt it does not make up for the ones it missed.
+            const milliseconds between(1000 / std::max(repeat_rate_, 1));
+            repeat_at_ = std::max(*repeat_at_ + between, Clock::now());
             if (auto it = held_.find(repeated_); it != held_.end()) send_key(it->first, it->second, true);
         }
     }

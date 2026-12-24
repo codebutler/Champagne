@@ -102,6 +102,11 @@ std::optional<Pasteboard::Board> Pasteboard::general() const {
     return std::nullopt;
 }
 
+// It is a text of the host's, one that was given up included.
+bool Pasteboard::is_hosts(const Board& board) const {
+    return board.owner == giver_ || late_.contains(board.owner);
+}
+
 void Pasteboard::look(uint64_t now) {
     const auto board = general();
     if (!board) return;
@@ -110,13 +115,19 @@ void Pasteboard::look(uint64_t now) {
     seen_ = board->change;
     // The server may still have a text of the host's that was given up.
     const bool is_late = late_.contains(board->owner);
-    const bool is_guests = board->owner != giver_ && !is_late;
+    const bool is_guests = !is_hosts(*board);
     if (is_late) lacks_ = true;         // whatever it went over was newer
     // What the host waits for comes even if its own text is there by now.
     if (is_guests || changed_at_) changed_at_ = now;
     if (is_guests) {
         copied_at_ = now;
         lacks_ = false;
+        // What is still on its way there is older.
+        if (giving_) {
+            late_.insert(giving_->pid);
+            give_up(*giving_);
+            giving_.reset();
+        }
         copying_();
     }
     CHP_LOG(Pasteboard, "[pasteboard] change {} by pid {}", board->change, board->owner);
@@ -212,7 +223,7 @@ void Pasteboard::give(uint64_t now) {
     const auto board = general();
     const bool nothing = next_->empty() && !board;
     const bool there = nothing || changed_at_ || taking_ || asked_at_ <= copied_at_ || (board && board->change == shared_at_ && *next_ == shared_);
-    if (there) lacks_ = false;
+    if (there) lacks_ = board && late_.contains(board->owner);
     else if ((giving_ = spare(pbcopy_, true))) {
         text_ = std::move(*next_);
         sent_ = 0;
@@ -245,7 +256,12 @@ void Pasteboard::take(uint64_t now) {
     if (changed_at_) return;        // there is more already
     // Nothing, or nobody could say: what was copied is no text. The host hears
     // of it all the same, or it would go on with what was copied before.
-    const bool is_text = n == 0 && !taken_.empty();
+    // So it is if a text of the host's went over it before it was read: that one
+    // is older.
+    const auto board = general();
+    const bool is_gone = board && is_hosts(*board);
+    if (is_gone) lacks_ = true;
+    const bool is_text = n == 0 && !taken_.empty() && !is_gone;
     shared_ = is_text ? std::optional(host_lines(taken_)) : std::nullopt;
     shared_at_ = seen_;
     copied_(shared_);

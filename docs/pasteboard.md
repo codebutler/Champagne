@@ -51,9 +51,10 @@ copied last has nothing, and not what it had:
   time, the guest's pasteboard is emptied when the user pastes.
 - The host's text is not set over what the guest copied since the host was
   asked for it.
-- A `pbcopy` that takes longer than ten seconds is ended. If its text comes
-  after all, it is not taken for a copy of the guest's, and Command-V does not
-  paste it.
+- A `pbcopy` that takes longer than ten seconds is ended, and so is one that is
+  not done when the guest copies something. If its text comes after all, it is
+  not taken for a copy of the guest's, and Command-V does not paste it. If it
+  went over what the guest copied before that was read, neither side has it.
 - Command-V is dropped if the host's text is not there after four seconds.
   (Paste from a menu is not held back.)
 

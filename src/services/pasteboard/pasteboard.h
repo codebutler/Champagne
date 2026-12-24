@@ -59,6 +59,7 @@ private:
     void take(uint64_t now);
     void keep_spares(uint64_t now);
     std::optional<Board> general() const;
+    bool is_hosts(const Board& board) const;
     std::optional<Tool> start(bool copies);
     std::optional<Tool> spare(std::optional<Tool>& kept, bool copies);
     static void drop(Tool& t);
