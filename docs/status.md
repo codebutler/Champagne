@@ -71,9 +71,9 @@ match what the emulated CPU reports through `cpuid`.
   spelling they were created with, as on HFS+, whatever the host's file
   system does (`src/kernel/bsd/vfs/fold.cpp`: ASCII, Latin, Greek and
   Cyrillic letters; HFS+ folds all of Unicode and compares decomposed
-  forms). Still missing: whiteouts that persist across runs
-  (deleting a file from the read-only root lasts one run), and renaming
-  directory trees deeper than one level that exist only in the root.
+  forms). What the guest deletes or renames of the read-only root is hidden
+  there for good, with everything below it (a whiteout in the metadata
+  store); an entry made again under that name is the overlay's alone.
 * **Volumes** ([volumes.md](volumes.md)): an embedder's file tree shows as
   a disk at `/Volumes/<name>` (`--volume NAME=DIR`, or a page's files in the
   browser host). TextEdit opens, edits and saves documents on one, and a

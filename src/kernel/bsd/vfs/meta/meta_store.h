@@ -60,14 +60,13 @@ public:
     int set_xattr(const std::string& g, const std::string& name, std::vector<uint8_t> value);
     int remove_xattr(const std::string& g, const std::string& name);    // -ENOATTR if there is none
 
-    // ---- whiteouts: entries of the read-only root the guest deleted ----------------
-    // Compared ignoring case, as names are.
-    bool whited_out(const std::string& g) const { return !whiteouts_.empty() && whiteouts_.count(fold_name(g)) > 0; }
+    // ---- whiteouts: entries of the read-only root the guest deleted or moved ------
+    // One hides what the root has at that path and below it, for good: a new
+    // entry of that name is the overlay's, and never hidden. Compared
+    // ignoring case, as names are.
+    bool whited_out(const std::string& g) const;
     int white_out(const std::string& g);
-    int restore(const std::string& g);      // created again
-    // For what has happened already: in effect at once, written when it can be.
-    void must_white_out(const std::string& g);
-    void must_restore(const std::string& g);
+    void must_restore(const std::string& g);    // in effect at once, written when it can be
 
 private:
     void load();

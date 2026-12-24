@@ -342,6 +342,14 @@ int MetaStore::set_xattr(const std::string& g, const std::string& name, std::vec
     return 0;
 }
 
+bool MetaStore::whited_out(const std::string& g) const {
+    if (whiteouts_.empty()) return false;
+    std::string f = fold_name(g);
+    for (size_t i = f.size(); i > 0; i = f.rfind('/', i - 1))
+        if (whiteouts_.count(f.substr(0, i))) return true;
+    return false;
+}
+
 int MetaStore::white_out(const std::string& g) {
     if (whited_out(g)) return 0;
     if (int r = append("W\t" + escape(g)); r < 0) return r;
@@ -349,19 +357,8 @@ int MetaStore::white_out(const std::string& g) {
     return 0;
 }
 
-void MetaStore::must_white_out(const std::string& g) {
-    if (whiteouts_.emplace(fold_name(g), g).second) owe("W\t" + escape(g));
-}
-
 void MetaStore::must_restore(const std::string& g) {
     if (whiteouts_.erase(fold_name(g))) owe("w\t" + escape(g));
-}
-
-int MetaStore::restore(const std::string& g) {
-    if (!whited_out(g)) return 0;
-    if (int r = append("w\t" + escape(g)); r < 0) return r;
-    whiteouts_.erase(fold_name(g));
-    return 0;
 }
 
 int MetaStore::remove_xattr(const std::string& g, const std::string& name) {

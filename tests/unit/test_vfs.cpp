@@ -237,3 +237,44 @@ TEST(vfs_copy_up_is_whole_or_absent) {
     CHECK_EQ(text(vfs, "/System/Library/Faces/Old/Chicago.dfont"), std::string("chicago"));
     CHECK(!vfs.exists("/System/Library/Fonts"));
 }
+
+// A whiteout hides what the root has, there and below, and nothing else.
+TEST(vfs_whiteouts_hide_only_the_root) {
+    Tree t;
+    const std::string fonts = "/System/Library/Fonts", capitals = fonts + "/GENEVA.dfont";
+    auto names = [&](Vfs& vfs, const std::string& dir) {
+        std::vector<std::string> v;
+        CHECK_EQ(vfs.list(dir, &v), 0);
+        std::string all;
+        for (auto& n : v) all += n + " ";
+        return all;
+    };
+    {   // a file of the root, renamed only in case
+        Vfs vfs(t.root, t.overlay);
+        CHECK_EQ(vfs.rename(fonts + "/Geneva.dfont", capitals), 0);
+        CHECK_EQ(text(vfs, resolved(vfs, fonts + "/geneva.dfont")), std::string("geneva"));
+    }
+    {
+        Vfs vfs(t.root, t.overlay);
+        CHECK_EQ(names(vfs, fonts), std::string("GENEVA.dfont "));
+        CHECK_EQ(text(vfs, capitals), std::string("geneva"));
+        CHECK_EQ(vfs.remove(capitals, false), 0);
+        CHECK_EQ(names(vfs, fonts), std::string());
+    }
+    put(t.root + fonts + "/Monaco.dfont", "monaco");
+    {   // a directory that has moved is gone with all that was in it
+        Vfs vfs(t.root, t.overlay);
+        CHECK(!vfs.exists(resolved(vfs, fonts + "/Geneva.dfont")));     // deleted for good
+        CHECK_EQ(vfs.rename(fonts, "/System/Library/Faces"), 0);
+        CHECK_EQ(text(vfs, "/System/Library/Faces/Monaco.dfont"), std::string("monaco"));
+        CHECK(!vfs.exists(fonts + "/Monaco.dfont"));
+        CHECK_EQ(vfs.mkdir(fonts, 0755, 501, 20), 0);
+        CHECK_EQ(names(vfs, fonts), std::string());                     // and a new one is empty
+    }
+    Vfs vfs(t.root, t.overlay);
+    CHECK_EQ(names(vfs, fonts), std::string());
+    CHECK_EQ(names(vfs, "/System/Library/Faces"), std::string("Monaco.dfont "));
+    CHECK_EQ(vfs.remove(fonts, true), 0);
+    CHECK_EQ(vfs.rename("/System/Library/Faces", fonts), 0);            // and back
+    CHECK_EQ(names(vfs, fonts), std::string("Monaco.dfont "));
+}

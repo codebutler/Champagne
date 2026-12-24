@@ -129,8 +129,7 @@ public:
     // Bookkeeping for namespace changes the syscalls make. When it can't be
     // written down the new entry is taken away again: -errno.
     int created(const std::string& g, uint32_t uid, uint32_t gid, std::optional<uint32_t> mode = std::nullopt);
-    // Creating g failed with r: a file of the root that was deleted under that
-    // name stays deleted. Returns r.
+    // Creating g failed with r, and nothing is there. Returns r.
     int not_created(const std::string& g, int r);
     int rename(const std::string& from, const std::string& to);
     MetaStore& meta() { return meta_; }

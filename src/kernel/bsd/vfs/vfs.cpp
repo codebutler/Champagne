@@ -115,9 +115,8 @@ const Vfs::UpperEntry& Vfs::upper_entry(const std::string& g) const {
 }
 
 const Layer* Vfs::layer_of(const std::string& g) const {
-    if (meta_.whited_out(g)) return nullptr;
     if (in_overlay(g)) return &upper_;
-    if (root_->exists(g) || g == "/") return root_.get();
+    if (g == "/" || (root_->exists(g) && !meta_.whited_out(g))) return root_.get();
     return nullptr;
 }
 
@@ -283,11 +282,10 @@ int Vfs::for_write(const std::string& g, std::string* host) {
     if (is_host_device(g)) return 0;
     *host = upper_.host_path(g);
     upper_cache_.clear();
-    bool hidden = meta_.whited_out(g);
     if (!upper_.exists(g)) {
         if (int r = host::fs::mkdirs(upper_.host_path(dirname(g))); r < 0) return r;
         host::FileStat st;
-        if (!hidden && root_->lstat(g, &st) == 0 && (st.mode & kS_IFMT) == kS_IFREG) {
+        if (!meta_.whited_out(g) && root_->lstat(g, &st) == 0 && (st.mode & kS_IFMT) == kS_IFREG) {
             // Under another name until it is whole (one that list() leaves out):
             // half a copy would hide the root's file for good.
             std::string tmp = upper_.host_path("/") + "/" + kMetaFile + ".copy";
@@ -301,8 +299,6 @@ int Vfs::for_write(const std::string& g, std::string* host) {
             }
         }
     }
-    if (int r = meta_.restore(g); r < 0) return r;
-    if (hidden) names_changed(dirname(g));
     return 0;
 }
 
@@ -310,8 +306,7 @@ int Vfs::for_create(const std::string& g, std::string* host) {
     *host = upper_.host_path(g);
     upper_cache_.clear();
     names_changed(dirname(g));
-    if (int r = host::fs::mkdirs(upper_.host_path(dirname(g))); r < 0) return r;
-    return meta_.restore(g);
+    return host::fs::mkdirs(upper_.host_path(dirname(g)));
 }
 
 int Vfs::remove(const std::string& g, bool dir) {
@@ -391,7 +386,6 @@ int Vfs::rename_entry(const std::string& from, const std::string& to) {
     std::string src = upper_.host_path(from), dst;
     // it moves as a whole: what exists only below is copied up first
     if (int r = dir ? copy_tree_up(from) : for_write(from, &src); r < 0) return r;
-    bool hidden = meta_.whited_out(to);
     if (int r = for_create(to, &dst); r < 0) return r;
     auto move = [&] {
         int r = host::fs::rename(src, dst);
@@ -405,20 +399,24 @@ int Vfs::rename_entry(const std::string& from, const std::string& to) {
         return r;
     };
     // the one below `from`, if any, is hidden by the same record
-    if (int r = meta_.rename(from, to, root_->exists(from), move); r < 0) return hidden ? not_created(to, r) : r;
-    return 0;
+    return meta_.rename(from, to, root_->exists(from), move);
 }
 
 int Vfs::copy_tree_up(const std::string& dir) {
     if (int r = host::fs::mkdirs(upper_.host_path(dir)); r < 0) return r;
     if (!root_->exists(dir) || meta_.whited_out(dir)) return 0;
+    // What can't be listed must not be lost: the root's is hidden once this
+    // has moved, so it is asked by itself (list() takes what it gets).
     std::vector<std::string> names;
-    list(dir, &names);
+    if (int r = root_->list(dir, &names); r < 0 && r != -kENOTDIR) return r;
+    names.clear();
+    if (int r = list(dir, &names); r < 0) return r;
     for (auto& n : names) {
         std::string child = join(dir, n), at = upper_.host_path(child), target;
         host::FileStat st;
-        if (lstat(child, &st) < 0) continue;
-        int r = 0;
+        int r = lstat(child, &st);
+        if (r == -kENOENT) continue;
+        if (r < 0) return r;
         if ((st.mode & kS_IFMT) == kS_IFDIR) r = copy_tree_up(child);
         else if ((st.mode & kS_IFMT) == kS_IFREG) r = for_write(child, &at);
         else if ((st.mode & kS_IFMT) == kS_IFLNK && !upper_.exists(child) && (r = readlink(child, &target)) == 0)
@@ -447,7 +445,6 @@ int Vfs::created(const std::string& g, uint32_t uid, uint32_t gid, std::optional
 int Vfs::not_created(const std::string& g, int r) {
     upper_cache_.clear();
     names_changed(dirname(g));
-    if (root_->exists(g)) meta_.must_white_out(g);
     return r;
 }
 
@@ -518,7 +515,7 @@ void Vfs::adjust(const std::string& g, host::FileStat* st) {
     // to the user; the 10.6 system is root's (admin's under /Applications
     // and /Library), as on a real installation.
     uint32_t uid, gid;
-    bool overlay_only = !root_->exists(g);
+    bool overlay_only = !root_->exists(g) || meta_.whited_out(g);
     if (at_or_under(g, user_.home) || (overlay_only && !at_or_under(g, "/private"))) {
         uid = user_.uid;
         gid = user_.gid;
@@ -564,18 +561,19 @@ int Vfs::list(const std::string& g, std::vector<std::string>* names) const {
             names->push_back(m->info.name);
             seen.insert(fold_name(m->info.name));
         }
-    if (meta_.whited_out(g)) return -kENOENT;
+    bool gone = meta_.whited_out(g);
     for (const Layer* l : {static_cast<const Layer*>(&upper_), static_cast<const Layer*>(root_.get())}) {
         std::vector<std::string> v;
-        if ((l == &upper_ && !in_overlay(g)) || l->list(g, &v) < 0) continue;
+        if ((l == &upper_ ? !in_overlay(g) : gone) || l->list(g, &v) < 0) continue;
         any = true;
         for (auto& n : v) {
             if (g == "/" && l == &upper_ && n.rfind(kMetaFile, 0) == 0) continue;
-            if (meta_.whited_out(join(g, n)) || !seen.insert(fold_name(n)).second) continue;
+            if (l != &upper_ && meta_.whited_out(join(g, n))) continue;
+            if (!seen.insert(fold_name(n)).second) continue;
             names->push_back(n);
         }
     }
-    return any ? 0 : -kENOTDIR;
+    return any ? 0 : gone && !in_overlay(g) ? -kENOENT : -kENOTDIR;
 }
 
 std::string Vfs::spell(const std::string& dir, const std::string& name) const {
